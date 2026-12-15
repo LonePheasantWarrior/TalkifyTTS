@@ -1,9 +1,11 @@
 package com.github.lonepheasantwarrior.talkify.service.delivery
 
+import android.media.AudioFormat
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechSegment
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge.FailureKind
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
+import com.github.lonepheasantwarrior.talkify.service.provider.PcmFrameAssembler
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
@@ -57,7 +59,7 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
                     config.bridge.cancel()
                     return@launch
                 }
-                val text = config.plan.text.substring(segment.start, segment.endExclusive)
+                val text = config.plan.spokenText(segment)
                 if (text.isEmpty()) continue
                 val remainingMs = (deadline - System.nanoTime()) / 1_000_000
                 if (remainingMs <= 0) {
@@ -110,6 +112,9 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
             config.params.copy(voiceOverride = segment.voiceId)
         }
         val listener = object : TtsSynthesisListener {
+            // 每次 synthesize 都是独立 PCM 流。允许回调在帧中间切分，但不能跨声部补帧。
+            private var frames: PcmFrameAssembler? = null
+
             override fun onSynthesisStarted() = Unit
 
             override fun onAudioAvailable(
@@ -120,25 +125,29 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
             ) {
                 if (done.get() || isCancelled()) return
                 if (audioData.isEmpty()) return
-                if (format.get() == null) {
-                    format.compareAndSet(null, AudioConfig(sampleRate, audioFormat, channelCount))
+                if (sampleRate <= 0 || channelCount !in 1..2 || !isSupportedPcm(audioFormat)) {
+                    fail(FailureKind.FORMAT_MISMATCH)
+                    return
                 }
-                val expected = checkNotNull(format.get())
+                var expected = format.get()
+                if (expected == null) {
+                    format.compareAndSet(null, AudioConfig(sampleRate, audioFormat, channelCount))
+                    expected = format.get() ?: return
+                }
                 if (expected.sampleRate != sampleRate || expected.audioFormat != audioFormat ||
                     expected.channelCount != channelCount
                 ) {
-                    if (done.compareAndSet(false, true)) {
-                        deferred.complete(
-                            SegmentOutcome.Failure(FailureKind.FORMAT_MISMATCH)
-                        )
-                    }
+                    fail(FailureKind.FORMAT_MISMATCH)
                     return
                 }
+                val assembler = frames ?: PcmFrameAssembler(expected.frameSizeBytes).also { frames = it }
+                val aligned = assembler.feed(audioData)
+                if (aligned.isEmpty()) return
                 val published = config.bridge.publishAudio(
-                    audioData, sampleRate, audioFormat, channelCount
+                    aligned, sampleRate, audioFormat, channelCount
                 )
                 if (published) {
-                    segmentBytes.addAndGet(audioData.size.toLong())
+                    segmentBytes.addAndGet(aligned.size.toLong())
                 } else if (done.compareAndSet(false, true)) {
                     deferred.complete(SegmentOutcome.Failure(FailureKind.PROVIDER_ERROR, null))
                 }
@@ -146,8 +155,9 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
 
             override fun onSynthesisCompleted() {
                 if (!done.compareAndSet(false, true)) return
-                val bytes = segmentBytes.get()
-                if (bytes <= 0) {
+                if (frames?.hasPendingBytes == true) {
+                    deferred.complete(SegmentOutcome.Failure(FailureKind.FORMAT_MISMATCH))
+                } else if (segmentBytes.get() == 0L) {
                     deferred.complete(
                         SegmentOutcome.Failure(FailureKind.ZERO_AUDIO)
                     )
@@ -162,34 +172,38 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
                     SegmentOutcome.Failure(FailureKind.PROVIDER_ERROR, error)
                 )
             }
-        }
 
-        try {
-            config.provider.synthesize(text, segmentParams, config.providerConfig, listener)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return SegmentOutcome.Failure(
-                FailureKind.PROVIDER_ERROR,
-                e.message,
-            )
+            private fun fail(kind: FailureKind) {
+                if (done.compareAndSet(false, true)) {
+                    deferred.complete(SegmentOutcome.Failure(kind))
+                }
+            }
         }
 
         return try {
-            withTimeoutOrNull(remainingMs.milliseconds) { deferred.await() }
-                ?: SegmentOutcome.Failure(FailureKind.TIMEOUT)
+            withTimeoutOrNull(remainingMs.milliseconds) {
+                config.provider.synthesize(text, segmentParams, config.providerConfig, listener)
+                deferred.await()
+            } ?: SegmentOutcome.Failure(FailureKind.TIMEOUT)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            SegmentOutcome.Failure(
-                FailureKind.PROVIDER_ERROR,
-                e.message,
-            )
+            SegmentOutcome.Failure(FailureKind.PROVIDER_ERROR, e.message)
+        } finally {
+            // 超时、取消、同步抛错也要关闭回调入口，防止迟到的音频进入交付桥。
+            done.set(true)
         }
     }
 
     private sealed interface SegmentOutcome {
         data object Success : SegmentOutcome
         data class Failure(val kind: FailureKind, val message: String? = null) : SegmentOutcome
+    }
+
+    private companion object {
+        fun isSupportedPcm(audioFormat: Int): Boolean =
+            audioFormat == AudioFormat.ENCODING_PCM_16BIT ||
+                audioFormat == AudioFormat.ENCODING_PCM_8BIT ||
+                audioFormat == AudioFormat.ENCODING_PCM_FLOAT
     }
 }

@@ -118,7 +118,7 @@ object MultiRoleRuntimeValidator {
         if (distinctFormats.size > 1) {
             issues += MultiRoleIssue(MultiRoleIssueCode.OUTPUT_FORMAT_MISMATCH, profile.id)
         }
-        val audioConfig = distinctFormats.singleOrNull()?.takeIf { issues.isEmpty() }
+        val audioConfig = if (negotiated) null else distinctFormats.singleOrNull()?.takeIf { issues.isEmpty() }
         return Result(issues, audioConfig, negotiated)
     }
 }

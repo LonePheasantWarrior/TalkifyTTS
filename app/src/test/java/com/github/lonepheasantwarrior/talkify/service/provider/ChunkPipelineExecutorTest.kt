@@ -16,6 +16,35 @@ class ChunkPipelineExecutorTest {
         ChunkPipelineExecutor(window = window, bufferCapacity = capacity)
 
     @Test
+    fun `stop while draining last chunk suppresses already buffered audio`() = runBlocking {
+        var stopped = false
+        val emitted = mutableListOf<Byte>()
+        val ok = executor().execute(1, { stopped }, { _, sink ->
+            repeat(5) { sink(byteArrayOf(it.toByte())) }
+            true
+        }) {
+            emitted.add(it.single())
+            stopped = true
+        }
+        assertFalse(ok)
+        assertEquals(listOf(0.toByte()), emitted)
+    }
+
+    @Test
+    fun `long request keeps prefetch inside its window`() = runBlocking {
+        var consumed = 0
+        val ok = executor(window = 2, capacity = 1).execute(4096, { false }, { index, sink ->
+            assertTrue(index < consumed + 2)
+            sink(byteArrayOf(index.toByte()))
+            true
+        }) {
+            assertEquals(consumed++.toByte(), it.single())
+        }
+        assertTrue(ok)
+        assertEquals(4096, consumed)
+    }
+
+    @Test
     fun `flush order strictly follows chunk order`() = runBlocking {
         val emitted = mutableListOf<Int>()
         val result = executor().execute(

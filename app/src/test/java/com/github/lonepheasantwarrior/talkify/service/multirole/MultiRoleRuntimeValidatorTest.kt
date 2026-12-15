@@ -123,6 +123,20 @@ class MultiRoleRuntimeValidatorTest {
         azure.release()
     }
 
+    @Test
+    fun `mixed negotiated voice keeps runtime format negotiation instead of a fixed format`() {
+        val provider = FakeTtsProvider { _, _, _ -> }
+        provider.capability = { voiceId ->
+            if (voiceId == "narrator") VoiceOutputCapability.Negotiated
+            else VoiceOutputCapability.Known(AudioConfig(sampleRate = 24000))
+        }
+        val result = MultiRoleRuntimeValidator.validateWithProvider(
+            profile(), provider, FakeTtsProvider.FakeConfig()
+        )
+        assertTrue(result.ok)
+        assertTrue(result.audioConfig == null)
+    }
+
     @Test fun incompatibleResponseOnlyBlocksModesThatUseIt() {
         val provider = FakeTtsProvider { _, _, _ -> }
         provider.capability = { id ->

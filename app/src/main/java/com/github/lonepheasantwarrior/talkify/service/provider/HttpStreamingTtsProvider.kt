@@ -21,6 +21,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * HTTP 流式合成供应商模板基类
@@ -183,14 +184,15 @@ abstract class HttpStreamingTtsProvider(
         // 入口取消上一会话（对齐 MiniMax/LocalModelProvider）：stop() 是异步语义，
         // 上一次"尚未完全终止的合成"的协程若不显式取消，会在 isCancelled 复位后复活（P1-15）
         synthesisJob?.cancel()
+        val guarded = SessionListener(session, listener)
         synthesisJob = providerScope.launch {
             try {
-                synthesizePipelined(textChunks, config, params, listener, session)
+                synthesizePipelined(textChunks, config, params, guarded)
             } catch (e: Exception) {
                 if (!isCancelled && e !is CancellationException && isSynthesisSessionActive(session)) {
                     logError("Synthesis error", e)
                     withContext(callbackDispatcher) {
-                        listener.onError(TtsErrorMessages.synthesisFailed())
+                        guarded.onError(TtsErrorMessages.synthesisFailed())
                     }
                 }
             }
@@ -256,33 +258,71 @@ abstract class HttpStreamingTtsProvider(
 
     // ==================== 流水线合成 ====================
 
+    /** 预取失败、正常完成与兜底错误共享同一终态，不能覆盖另一会话。 */
+    private inner class SessionListener(
+        val session: Long,
+        private val delegate: TtsSynthesisListener,
+    ) : TtsSynthesisListener by delegate {
+        private val terminal = AtomicBoolean()
+        val active: Boolean get() = !terminal.get() && !isCancelled && isSynthesisSessionActive(session)
+
+        override fun onSynthesisStarted() {
+            if (active) delegate.onSynthesisStarted()
+        }
+
+        override fun onAudioAvailable(
+            audioData: ByteArray,
+            sampleRate: Int,
+            audioFormat: Int,
+            channelCount: Int,
+        ) {
+            if (active) delegate.onAudioAvailable(audioData, sampleRate, audioFormat, channelCount)
+        }
+
+        override fun onError(error: String) {
+            if (active && terminal.compareAndSet(false, true)) delegate.onError(error)
+        }
+
+        override fun onSynthesisCompleted() {
+            if (active && terminal.compareAndSet(false, true)) {
+                delegate.onSynthesisCompleted()
+                logInfo("Synthesis completed successfully")
+            }
+        }
+    }
+
     private suspend fun synthesizePipelined(
         chunks: List<String>,
         config: BaseProviderConfig,
         params: SynthesisParams,
-        listener: TtsSynthesisListener,
-        session: Long
+        listener: SessionListener,
     ) {
         val executor = ChunkPipelineExecutor()
 
         val allSucceeded = executor.execute(
             chunkCount = chunks.size,
-            isCancelled = { isCancelled },
+            isCancelled = { !listener.active },
             fetch = { index, sink ->
+                var hasAudio = false
                 // 每块 HTTP 响应独立成流：帧对齐器随 fetch 协程隔离，
                 // 并发预取不会互相串扰
                 withContext(
                     Dispatchers.IO +
-                        AudioSinkElement(sink) +
+                        AudioSinkElement { data ->
+                            sink(data)
+                            hasAudio = true
+                        } +
                         PcmAlignmentElement(PcmFrameAssembler(getAudioConfig().frameSizeBytes))
                 ) {
-                    fetchChunk(chunks[index], index, config, params, listener, session)
+                    val success = fetchChunk(chunks[index], index, config, params, listener, listener.session)
+                    // 其他块已有音频不能证明本块成功。纯标点尾块允许静音。
+                    success && (hasAudio || !containsReadableText(chunks[index]))
                 }
             },
             emit = { data ->
                 // 过期会话的残留音频静默丢弃：取消是协作式的，旧协程在取消
                 // 信号生效前可能已产出音频（P1-15）
-                if (isSynthesisSessionActive(session)) {
+                if (listener.active) {
                     if (isFirstChunk) {
                         isFirstChunk = false
                         listener.onSynthesisStarted()
@@ -298,11 +338,9 @@ abstract class HttpStreamingTtsProvider(
             }
         )
 
-        if (allSucceeded && !isCancelled && isSynthesisSessionActive(session)) {
-            withContext(callbackDispatcher) {
-                listener.onSynthesisCompleted()
-            }
-            logInfo("Synthesis completed successfully")
+        withContext(callbackDispatcher) {
+            if (allSucceeded) listener.onSynthesisCompleted()
+            else listener.onError(TtsErrorMessages.synthesisFailed())
         }
     }
 
@@ -327,13 +365,15 @@ abstract class HttpStreamingTtsProvider(
             inFlightCalls.add(call)
 
             try {
+                // stop 可能发生在构造请求和登记 Call 之间，此时取消扫描看不到它。
+                if (isCancelled || !isSynthesisSessionActive(session)) return false
                 // use{} 收拢 Response 生命周期：成功路径的关闭不再依赖子类自觉，
                 // body-null 早退与异常路径不再泄漏连接（P2-B1）
                 val response = call.execute()
                 response.use { resp ->
                     if (!resp.isSuccessful) {
                         val errorBody = resp.body?.string() ?: "No error body"
-                        logError("HTTP error: ${resp.code}, body: $errorBody")
+                        logError("HTTP error: ${resp.code}")
 
                         val errorMessage = mapHttpError(errorBody)
                         if (isSynthesisSessionActive(session)) {

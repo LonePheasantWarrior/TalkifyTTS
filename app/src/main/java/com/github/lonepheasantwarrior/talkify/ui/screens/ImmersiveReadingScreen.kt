@@ -346,6 +346,7 @@ fun ImmersiveReadingScreen(
                                 }
                             }
                         } else {
+                            item { SystemReadingSwitch(state, viewModel::setEnabled) }
                             item {
                                 CurrentProfileCard(
                                     state = state,
@@ -463,7 +464,6 @@ fun ImmersiveReadingScreen(
             profile = profile,
             state = state,
             onDismiss = { copyTarget = null },
-            onLoadVoices = viewModel::loadVoices,
             onConfirm = { name, providerId ->
                 viewModel.copyProfile(profile, name, providerId)
                 copyTarget = null
@@ -673,13 +673,18 @@ private fun CurrentProfileCard(
             }
             if (active == null) {
                 Text(
-                    text = stringResource(R.string.multirole_no_profile),
+                    text = stringResource(
+                        if (state.settings.profiles.isEmpty()) R.string.multirole_no_profile
+                        else R.string.multirole_no_active_profile
+                    ),
                     style = MaterialTheme.typography.titleMedium
                 )
             } else {
                 if (state.creating) {
                     OutlinedTextField(
-                        value = active.name, onValueChange = onName, singleLine = true,
+                        value = active.name,
+                        onValueChange = { onName(it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS)) },
+                        singleLine = true,
                         label = { Text(stringResource(R.string.multirole_profile_name_label)) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -730,7 +735,7 @@ private fun CurrentProfileCard(
                     Text(stringResource(R.string.multirole_open_provider_settings))
                 }
             }
-            if (state.settings.enabled && state.draft == null) {
+            if (active != null && state.settings.enabled && state.draft == null) {
                 Text(
                     text = stringResource(R.string.multirole_enabled_message),
                     style = MaterialTheme.typography.bodySmall,
@@ -759,8 +764,12 @@ private fun VoiceRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(text = label, style = MaterialTheme.typography.bodyLarge)
             Text(
-                text = voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                    ?: stringResource(R.string.multirole_voice_unset),
+                text = if (state.voices[providerId]?.loading == true) {
+                    stringResource(R.string.multirole_voice_loading)
+                } else {
+                    voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
+                        ?: stringResource(R.string.multirole_voice_unset)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -915,8 +924,11 @@ private fun RoleRow(
             )
         }
         Text(
-            text = role.voice?.voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                ?: stringResource(R.string.multirole_voice_unset),
+            text = when {
+                state.voices[providerId]?.loading == true -> stringResource(R.string.multirole_voice_loading)
+                else -> role.voice?.voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
+                    ?: stringResource(R.string.multirole_voice_unset)
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -1105,13 +1117,16 @@ private fun RenameProfileDialog(
         text = {
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.take(80) },
+                onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS) },
                 label = { Text(stringResource(R.string.multirole_profile_name_label)) },
                 singleLine = true,
             )
         },
         confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onConfirm(name) }) {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onConfirm(name.trim()) },
+            ) {
                 Text(stringResource(R.string.multirole_dialog_rename))
             }
         },
@@ -1128,13 +1143,11 @@ private fun CopyProfileDialog(
     profile: ReadingProfile,
     state: ImmersiveReadingState,
     onDismiss: () -> Unit,
-    onLoadVoices: (String) -> Unit,
     onConfirm: (String, String) -> Unit,
 ) {
     val defaultName = stringResource(R.string.multirole_copy_default_name, profile.name)
-    var name by remember(profile.id) { mutableStateOf(defaultName) }
+    var name by remember(profile.id) { mutableStateOf(MultiRoleValidator.uniqueProfileName(defaultName, state.settings.profiles)) }
     var providerId by remember(profile.id) { mutableStateOf(profile.providerId) }
-    LaunchedEffect(providerId) { onLoadVoices(providerId) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.multirole_copy_profile)) },
@@ -1147,7 +1160,7 @@ private fun CopyProfileDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(80) },
+                    onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS) },
                     label = { Text(stringResource(R.string.multirole_profile_name_label)) },
                     singleLine = true,
                 )
@@ -1165,7 +1178,10 @@ private fun CopyProfileDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onConfirm(name, providerId) }) {
+            TextButton(
+                enabled = name.isNotBlank() && MultiRoleValidator.codepointCount(name.trim()) <= MultiRoleLimits.MAX_NAME_CODE_POINTS,
+                onClick = { onConfirm(name.trim(), providerId) },
+            ) {
                 Text(stringResource(R.string.multirole_dialog_copy))
             }
         },
@@ -1249,7 +1265,7 @@ private fun RoleEditorDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(80); error = null },
+                    onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS); error = null },
                     label = { Text(stringResource(R.string.multirole_role_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1463,10 +1479,10 @@ private fun VoicePickerDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 when {
-                    voiceState?.loading == true -> {
+                    voiceState == null || voiceState.loading -> {
                         Text(stringResource(R.string.multirole_voice_loading))
                     }
-                    voiceState?.failed == true -> {
+                    voiceState.failed -> {
                         Text(
                             text = stringResource(R.string.multirole_voice_failed),
                             color = MaterialTheme.colorScheme.error
@@ -1635,14 +1651,14 @@ private fun DelimiterEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = customOpen,
-                        onValueChange = { customOpen = it.take(4); error = null },
+                        onValueChange = { customOpen = it.takeCodePoints(1); error = null },
                         label = { Text(stringResource(R.string.multirole_delimiter_custom_open)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = customClose,
-                        onValueChange = { customClose = it.take(4); error = null },
+                        onValueChange = { customClose = it.takeCodePoints(1); error = null },
                         label = { Text(stringResource(R.string.multirole_delimiter_custom_close)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -1793,6 +1809,14 @@ private fun singleCodePoint(text: String): Int? {
     val width = Character.charCount(first)
     if (width != text.length) return null
     return first
+}
+
+/** 按 Unicode 码点截断输入，避免 `take(80)` 切断代理对或让 40 码点上限无法输入。 */
+private fun String.takeCodePoints(max: Int): String {
+    if (isEmpty() || max <= 0) return ""
+    val count = codePointCount(0, length)
+    if (count <= max) return this
+    return substring(0, offsetByCodePoints(0, max))
 }
 
 private fun issueText(context: Context, issue: MultiRoleIssue): String {

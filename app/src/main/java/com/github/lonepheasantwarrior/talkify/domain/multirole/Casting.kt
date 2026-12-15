@@ -20,11 +20,17 @@ object Casting {
         val alternatives = catalog.asSequence().filter { it.matches(anchor) && it.voiceId.isNotBlank() }
             .map { VoiceRef(it.voiceId) }.filter { it != narrator }.distinct()
         val dialogue = profile.defaultRoleVoice ?: alternatives.firstOrNull() ?: narrator
-        return profile.copy(
+        val seeded = profile.copy(
             narratorVoice = narrator,
             defaultRoleVoice = dialogue,
             responseVoice = profile.responseVoice ?: alternatives.firstOrNull { it != dialogue },
         )
+        if (seeded.roles.none { it.voice == null }) return seeded
+        val pool = voicePool(seeded, catalog)
+        var next = 0
+        return seeded.copy(roles = seeded.roles.map { role ->
+            if (role.voice != null) role else role.copy(voice = pool[next++ % pool.size])
+        })
     }
 
     /** 先让每个新人物有不同的声音，尽量留出旁白。没有相同分组的候选时仍可用基础配音。 */

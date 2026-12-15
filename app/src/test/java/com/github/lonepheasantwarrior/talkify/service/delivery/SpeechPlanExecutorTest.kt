@@ -231,6 +231,71 @@ class SpeechPlanExecutorTest {
     }
 
     @Test
+    fun `split frames are assembled within a segment before delivery`() {
+        val provider = FakeTtsProvider { _, _, listener ->
+            listener.onAudioAvailable(byteArrayOf(1), 24000, 2, 1)
+            listener.onAudioAvailable(byteArrayOf(0, 2, 0), 24000, 2, 1)
+            listener.onSynthesisCompleted()
+        }
+        val (result, callback) = execute(
+            plan("甲", SpeechSegment(0, 1, SegmentKind.SPEECH, null, "a")), provider
+        )
+        assertEquals(SynthesisCallbackConsumer.Status.SUCCESS, result.status)
+        assertEquals(listOf(4), callback.writes.toList())
+    }
+
+    @Test
+    fun `truncated frame cannot borrow a byte from the next voice`() {
+        val provider = FakeTtsProvider { _, _, listener ->
+            listener.onAudioAvailable(byteArrayOf(1, 0, 2), 24000, 2, 1)
+            listener.onSynthesisCompleted()
+        }
+        val (result, callback) = execute(plan("甲乙",
+            SpeechSegment(0, 1, SegmentKind.SPEECH, null, "a"),
+            SpeechSegment(1, 2, SegmentKind.SPEECH, null, "b"),
+        ), provider)
+        assertEquals(SynthesisCallbackConsumer.Status.FORMAT_MISMATCH, result.status)
+        assertEquals(listOf("甲"), provider.calls.map { it.text })
+        assertEquals(listOf(2), callback.writes.toList())
+    }
+
+    @Test
+    fun `script speaker label is not sent to provider`() {
+        val profile = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile(
+            id = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId("p"),
+            name = "p",
+            providerId = "fake",
+            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("n"),
+            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("d"),
+            mode = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode.SCRIPT,
+        )
+        val built = com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
+            .parse("阿晴：你好。", profile).plan
+        val provider = FakeTtsProvider { _, _, listener ->
+            listener.onAudioAvailable(byteArrayOf(1, 0), 24000, 2, 1)
+            listener.onSynthesisCompleted()
+        }
+        val (result, _) = execute(built, provider)
+        assertEquals(SynthesisCallbackConsumer.Status.SUCCESS, result.status)
+        assertEquals(listOf("你好。"), provider.calls.map { it.text })
+    }
+
+    @Test
+    fun `invalid first audio format does not poison the shared format`() {
+        val provider = FakeTtsProvider { _, _, listener ->
+            listener.onAudioAvailable(byteArrayOf(1, 0), 0, 2, 1)
+            listener.onAudioAvailable(byteArrayOf(1, 0), 24000, 2, 1)
+            listener.onSynthesisCompleted()
+        }
+        val (result, _) = execute(plan("甲乙",
+            SpeechSegment(0, 1, SegmentKind.SPEECH, null, "a"),
+            SpeechSegment(1, 2, SegmentKind.SPEECH, null, "b"),
+        ), provider)
+        assertEquals(SynthesisCallbackConsumer.Status.FORMAT_MISMATCH, result.status)
+        assertEquals(1, provider.calls.size)
+    }
+
+    @Test
     fun `writes never exceed callback max buffer and stay frame aligned`() {
         val provider = FakeTtsProvider { _, _, listener ->
             listener.onAudioAvailable(ByteArray(10) { 1 }, 24000, 2, 1)

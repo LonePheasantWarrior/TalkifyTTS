@@ -28,19 +28,27 @@ data class AnalyzedSegment(
     val speakerLabel: String? = null,
     /** 无署名独立行的自动轮读；与说话人证据正交。 */
     val automaticTurn: Boolean = false,
+    /** 实际送给 TTS 的区间；默认与展示区间相同。对话稿用它跳过“人物：”标签。 */
+    val speakStart: Int = start,
+    val speakEndExclusive: Int = endExclusive,
 ) {
     // 分析仍保留引语及原因；执行时可与相邻旁白合并，避免额外请求。
     val narrationFallback: Boolean
         get() = kind == SegmentKind.SPEECH && layer == ReadingLayer.NARRATOR
 }
 
-/** 实际交给顺序执行器的区间；相邻同角色同音色区间已合并，纯标点已附着。 */
+/**
+ * 实际交给顺序执行器的区间；相邻同角色同音色区间已合并，纯标点已附着。
+ * 展示区间始终覆盖原文；[speakStart]/[speakEndExclusive] 可跳过不朗读的标签。
+ */
 data class SpeechSegment(
     val start: Int,
     val endExclusive: Int,
     val kind: SegmentKind,
     val roleId: RoleId?,
     val voiceId: String,
+    val speakStart: Int = start,
+    val speakEndExclusive: Int = endExclusive,
 )
 
 data class PlanWarnings(
@@ -55,7 +63,11 @@ data class SpeechPlan(
     val analysis: List<AnalyzedSegment>,
     val warnings: PlanWarnings,
     val hasReadableContent: Boolean,
-)
+) {
+    /** 实际送入供应商的文本；展示区间可以比它更宽（含对话稿标签）。 */
+    fun spokenText(segment: SpeechSegment): String =
+        text.substring(segment.speakStart, segment.speakEndExclusive)
+}
 
 data class ParsedReading(
     val profileId: ProfileId,
@@ -83,23 +95,57 @@ object SpeechPlanBuilder {
         // 先检查来源区间，再读取字符。回退时预览和实际合成必须使用同一份旁白计划。
         val segments = ArrayList<SpeechSegment>()
         var cursor = 0
+        var includeLeading = true
         for (part in analysis) {
             val end = part.endExclusive
-            if (part.start != cursor || end <= cursor || end > text.length) {
+            if (part.start != cursor || end <= cursor || end > text.length ||
+                part.speakStart < part.start || part.speakEndExclusive > end ||
+                part.speakStart > part.speakEndExclusive
+            ) {
                 return narrationFallback(text, profile, warnings)
             }
             cursor = end
             val last = segments.lastOrNull()
-            if (!MultiRoleValidator.hasReadableContent(text, part.start, end)) {
-                // 开头的标点随首个可读段；其余附到左侧。
-                if (last != null) segments[segments.lastIndex] = last.copy(endExclusive = end)
+            if (!MultiRoleValidator.hasReadableContent(text, part.speakStart, part.speakEndExclusive)) {
+                // 开头的标点随首个可读段；其余附到左侧。标签等不可朗读片段不并入朗读范围。
+                if (last != null) {
+                    val extendsSpeech = last.speakEndExclusive == last.endExclusive &&
+                        part.speakStart == part.start
+                    segments[segments.lastIndex] = last.copy(
+                        endExclusive = end,
+                        speakEndExclusive = if (extendsSpeech) end else last.speakEndExclusive,
+                    )
+                } else if (part.speakStart != part.start || part.speakEndExclusive != part.endExclusive) {
+                    // 前导空白/标点可随首段进入朗读范围；显式跳过标签的前导片段不可。
+                    includeLeading = false
+                }
                 continue
             }
             val kind = if (part.narrationFallback) SegmentKind.NARRATION else part.kind
-            if (last != null && last.voiceId == part.voiceId && last.roleId == part.roleId && last.kind == kind) {
-                segments[segments.lastIndex] = last.copy(endExclusive = end)
+            val spokenStart = if (last == null) {
+                if (includeLeading && part.speakStart == part.start) 0 else part.speakStart
             } else {
-                segments += SpeechSegment(last?.endExclusive ?: 0, end, kind, part.roleId, part.voiceId)
+                part.speakStart
+            }
+            val mergeable = last != null &&
+                last.voiceId == part.voiceId && last.roleId == part.roleId && last.kind == kind &&
+                last.endExclusive == part.start && last.speakEndExclusive == part.speakStart
+            if (mergeable) {
+                val tail = segments.last()
+                segments[segments.lastIndex] = tail.copy(
+                    endExclusive = end,
+                    speakEndExclusive = part.speakEndExclusive,
+                )
+            } else {
+                segments += SpeechSegment(
+                    start = last?.endExclusive ?: 0,
+                    endExclusive = end,
+                    kind = kind,
+                    roleId = part.roleId,
+                    voiceId = part.voiceId,
+                    speakStart = spokenStart,
+                    speakEndExclusive = part.speakEndExclusive,
+                )
             }
         }
         if (cursor != text.length) return narrationFallback(text, profile, warnings)
@@ -111,11 +157,21 @@ object SpeechPlanBuilder {
 
     /** 片段试听保留全篇分析时的归属；单独重解析会丢失引号前后的说话人。 */
     fun excerpt(plan: SpeechPlan, segment: AnalyzedSegment): SpeechPlan {
-        val source = plan.text.substring(segment.start, segment.endExclusive)
-        val clip = segment.copy(start = 0, endExclusive = source.length)
+        val source = plan.text.substring(segment.speakStart, segment.speakEndExclusive)
+        val clip = segment.copy(
+            start = 0,
+            endExclusive = source.length,
+            speakStart = 0,
+            speakEndExclusive = source.length,
+        )
         return SpeechPlan(
             source,
-            listOf(SpeechSegment(0, source.length, clip.kind, clip.roleId, clip.voiceId)),
+            listOf(
+                SpeechSegment(
+                    0, source.length, clip.kind, clip.roleId, clip.voiceId,
+                    speakStart = 0, speakEndExclusive = source.length,
+                )
+            ),
             listOf(clip), PlanWarnings(), MultiRoleValidator.hasReadableContent(source),
         )
     }

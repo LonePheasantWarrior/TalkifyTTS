@@ -46,6 +46,20 @@ object MultiRoleValidator {
         return sb.toString()
     }
 
+    /** 为自动生成的副本名及编号预留码点，不截断扩展汉字或 emoji。 */
+    fun uniqueProfileName(base: String, profiles: List<ReadingProfile>): String {
+        val used = profiles.mapTo(mutableSetOf()) { normalizeForMatch(it.name) }
+        val stem = base.trim()
+        var index = 1
+        while (true) {
+            val suffix = if (index == 1) "" else " ($index)"
+            val count = minOf(codepointCount(stem), MultiRoleLimits.MAX_NAME_CODE_POINTS - suffix.length)
+            val candidate = stem.substring(0, stem.offsetByCodePoints(0, count)).trimEnd() + suffix
+            if (normalizeForMatch(candidate) !in used) return candidate
+            index++
+        }
+    }
+
     fun isUnicodeWhitespace(cp: Int): Boolean =
         Character.isWhitespace(cp) || Character.isSpaceChar(cp)
 
@@ -132,7 +146,10 @@ object MultiRoleValidator {
             }
         }
 
-        issues += validateDelimiters(profile.delimiters, profile.id)
+        // 台词符号只影响小说解析；对话稿按行首冒号匹配，不要求启用符号对。
+        if (profile.mode == ReadingMode.NOVEL) {
+            issues += validateDelimiters(profile.delimiters, profile.id)
+        }
         return issues
     }
 

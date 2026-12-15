@@ -57,36 +57,36 @@ internal class ChunkPipelineExecutor(
         fetch: suspend (index: Int, sink: suspend (ByteArray) -> Unit) -> Boolean,
         emit: suspend (audioData: ByteArray) -> Unit
     ): Boolean = coroutineScope {
-        val buffers = Array(chunkCount) { Channel<ByteArray>(bufferCapacity) }
-        val results = arrayOfNulls<Boolean>(chunkCount)
-        var launchedUpTo = -1
-
+        require(chunkCount >= 0)
+        // 只有窗口内的块拥有通道。关闭通道前写入结果，消费完毕后立即移出窗口。
+        class PendingChunk {
+            val audio = Channel<ByteArray>(bufferCapacity)
+            var succeeded = false
+        }
+        val pending = ArrayDeque<PendingChunk>()
+        var next = 0
         try {
-            for (index in 0 until chunkCount) {
+            while (next < chunkCount || pending.isNotEmpty()) {
                 if (isCancelled()) return@coroutineScope false
-
-                // 滑动窗口：保证 [index, index + window) 范围内的块都已在飞
-                while (launchedUpTo < minOf(index + window - 1, chunkCount - 1)) {
-                    launchedUpTo++
-                    val fetchIndex = launchedUpTo
+                while (next < chunkCount && pending.size < window) {
+                    val index = next++
+                    val chunk = PendingChunk()
+                    pending.addLast(chunk)
                     launch {
                         try {
-                            results[fetchIndex] = fetch(fetchIndex) { data -> buffers[fetchIndex].send(data) }
+                            if (!isCancelled()) chunk.succeeded = fetch(index) { chunk.audio.send(it) }
                         } finally {
-                            // 取消/异常路径也必须 close，否则消费端永久挂起
-                            buffers[fetchIndex].close()
+                            chunk.audio.close()
                         }
                     }
                 }
-
-                // 按序消费第 index 块：阻塞至该块全部音频 flush 完毕
-                for (data in buffers[index]) {
+                val current = pending.first()
+                for (data in current.audio) {
+                    if (isCancelled()) return@coroutineScope false
                     emit(data)
                 }
-
-                if (results[index] != true) {
-                    return@coroutineScope false
-                }
+                if (!current.succeeded || isCancelled()) return@coroutineScope false
+                pending.removeFirst()
             }
             true
         } catch (e: CancellationException) {
@@ -96,7 +96,7 @@ internal class ChunkPipelineExecutor(
             false
         } finally {
             // 停止所有仍在飞的 fetch（失败/取消路径）
-            if (results.any { it != true } || isCancelled()) {
+            if (pending.isNotEmpty()) {
                 currentCoroutineContext().cancelChildren()
             }
         }

@@ -158,13 +158,13 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         val needsDefaults = _uiState.value.creating && draft?.providerId == providerId &&
             (draft.narratorVoice == null || draft.defaultRoleVoice == null)
         if (current != null && !current.failed && !needsDefaults) return
-        viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(providerId, force = true) }
+        viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(providerId) }
     }
 
-    private suspend fun loadVoicesBlocking(providerId: String, force: Boolean = false) {
+    private suspend fun loadVoicesBlocking(providerId: String) {
         _uiState.update {
             val current = it.voices[providerId] ?: VoiceLoadState()
-            if (current.loading || (!force && current.voices.isNotEmpty())) return
+            if (current.loading) return
             it.copy(voices = it.voices + (providerId to current.copy(loading = true)))
         }
         val provider = TtsProviderRegistry.getProvider(providerId)
@@ -203,10 +203,18 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             val draft = it.draft
             val seed = draft != null && it.creating && draft.providerId == providerId &&
                 (draft.narratorVoice == null || draft.defaultRoleVoice == null)
-            val next = if (seed && draft != null) Casting.seed(draft, voices, providerConfig?.voiceId) else draft
+            val next = draft?.let { current ->
+                if (seed) Casting.seed(current, voices, providerConfig?.voiceId) else current
+            }
+            // 首次运行初始草稿同样完成自动配音；用户加载期间的编辑不应让“还原”回到缺音色状态。
+            val seededInitial = it.initialDraft?.let { base ->
+                val needsSeed = it.creating && base.id == draft?.id && base.providerId == providerId &&
+                    (base.narratorVoice == null || base.defaultRoleVoice == null)
+                if (needsSeed) Casting.seed(base, voices, providerConfig?.voiceId) else base
+            }
             it.copy(
                 analysis = if (next != draft) null else it.analysis,
-                initialDraft = if (seed && it.initialDraft == draft) next else it.initialDraft,
+                initialDraft = seededInitial,
                 draft = next,
                 voices = it.voices + (providerId to VoiceLoadState(
                     loading = false,
@@ -224,7 +232,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
     fun refreshRuntimeCheck() {
         scheduleRuntimeCheck(_uiState.value.storage)
         _uiState.value.editingProfile?.let { profile ->
-            viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(profile.providerId, force = true) }
+            viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(profile.providerId) }
         }
     }
 
@@ -261,7 +269,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         stopPreview()
         val draft = ReadingProfile(
             MultiRoleValidator.newProfileId(),
-            uniqueProfileName(app.getString(R.string.studio_default_name), state.settings.profiles),
+            MultiRoleValidator.uniqueProfileName(app.getString(R.string.studio_default_name), state.settings.profiles),
             state.defaultProviderId,
         )
         _uiState.update {
@@ -363,8 +371,14 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         stopPreview()
         _uiState.update {
             val sample = it.previewText == sampleFor(it.editingProfile)
-            it.copy(draft = null, initialDraft = null, analysis = null,
-                previewText = if (sample) sampleFor(it.settings.activeProfile()) else it.previewText)
+            // 首次运行尚无已保存方案时，“还原”回到自动生成的初始草稿，而不是让页面失去编辑对象。
+            val restored = if (it.settings.activeProfile() == null) it.initialDraft ?: it.draft else null
+            it.copy(
+                draft = restored,
+                initialDraft = it.initialDraft,
+                analysis = null,
+                previewText = if (sample) sampleFor(restored ?: it.settings.activeProfile()) else it.previewText,
+            )
         }
     }
 
@@ -420,7 +434,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 return@launchMutation
             }
             val providerChanged = source.providerId != newProviderId
-            val name = uniqueProfileName(
+            val name = MultiRoleValidator.uniqueProfileName(
                 newName.ifBlank { app.getString(R.string.multirole_copy_default_name, source.name) },
                 current.profiles,
             )
@@ -438,12 +452,18 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                     )
                 },
             )
+            if (providerChanged) {
+                // 旧供应商的音色无法复用。先在新建草稿中完成配音，避免保存无法启用的半成品。
+                stopPreview()
+                stopVoicePreview()
+                _uiState.update { it.copy(draft = copy, initialDraft = null, analysis = null) }
+                return@launchMutation
+            }
             val result = repository.update {
                 it.copy(profiles = it.profiles + copy)
             }
             handleUpdateResult(result)
             if (result is MultiRoleUpdateResult.Success) {
-                withContext(Dispatchers.IO) { loadVoicesBlocking(newProviderId) }
                 showMessage(app.getString(R.string.multirole_profile_copied), error = false)
             }
         }
@@ -705,17 +725,6 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
 
     private fun showMessage(message: String, error: Boolean) {
         _uiState.update { it.copy(message = message, messageIsError = error) }
-    }
-
-    private fun uniqueProfileName(base: String, profiles: List<ReadingProfile>): String {
-        val used = profiles.map { MultiRoleValidator.normalizeForMatch(it.name) }.toSet()
-        if (MultiRoleValidator.normalizeForMatch(base) !in used) return base
-        var index = 2
-        while (true) {
-            val candidate = "$base ($index)"
-            if (MultiRoleValidator.normalizeForMatch(candidate) !in used) return candidate
-            index++
-        }
     }
 
     override fun onCleared() {

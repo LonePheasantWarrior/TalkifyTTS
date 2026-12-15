@@ -26,6 +26,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 class HttpStreamingTtsProviderAlignmentTest {
 
     @Test
+    fun `empty readable response cannot silently skip a chunk`() {
+        val provider = AlignmentTestProvider(readBufferSize = 3, emptySecond = true)
+        val listener = CollectingListener()
+        try {
+            provider.synthesize("测试测试", SynthesisParams(), TestConfig(), listener)
+            assertTrue(listener.completion.await(5, TimeUnit.SECONDS))
+            assertTrue(listener.audio.isNotEmpty())
+            assertEquals(1, listener.errors.size)
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test
     fun `production pipeline aligns each chunk with an isolated assembler`() {
         val provider = AlignmentTestProvider(readBufferSize = 3)
         val listener = CollectingListener()
@@ -62,12 +76,43 @@ class HttpStreamingTtsProviderAlignmentTest {
         }
     }
 
+    @Test
+    fun `silent punctuation suffix is not a missing sentence`() {
+        val provider = AlignmentTestProvider(readBufferSize = 3, emptySecond = true)
+        val listener = CollectingListener()
+        try {
+            provider.synthesize("测试测。", SynthesisParams(), TestConfig(), listener)
+            assertTrue(listener.completion.await(5, TimeUnit.SECONDS))
+            assertTrue(listener.errors.isEmpty())
+            assertTrue(listener.audio.isNotEmpty())
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test
+    fun `specific provider error wins over duplicate errors and pipeline fallback`() {
+        val provider = AlignmentTestProvider(readBufferSize = 3, failExplicitly = true)
+        val listener = CollectingListener()
+        try {
+            provider.synthesize("测试测试", SynthesisParams(), TestConfig(), listener)
+            assertTrue(listener.completion.await(5, TimeUnit.SECONDS))
+            assertTrue(provider.errorsSent.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("specific"), listener.errors.toList())
+        } finally {
+            provider.release()
+        }
+    }
+
     private class TestConfig : BaseProviderConfig()
 
     private class AlignmentTestProvider(
-        private val readBufferSize: Int
+        private val readBufferSize: Int,
+        private val emptySecond: Boolean = false,
+        private val failExplicitly: Boolean = false,
     ) : HttpStreamingTtsProvider(callbackDispatcher = Dispatchers.Unconfined) {
 
+        val errorsSent = CountDownLatch(1)
         override val chunkMaxLength: Int = 3
 
         override fun getProviderId(): String = "alignment-test"
@@ -99,6 +144,12 @@ class HttpStreamingTtsProviderAlignmentTest {
             params: SynthesisParams,
             listener: TtsSynthesisListener
         ): Boolean {
+            if (failExplicitly) {
+                listener.onError("specific")
+                listener.onError("duplicate")
+                errorsSent.countDown()
+                return false
+            }
             val body = response.body ?: return false
             val buffer = ByteArray(readBufferSize)
             body.byteStream().use { input ->
@@ -120,6 +171,8 @@ class HttpStreamingTtsProviderAlignmentTest {
                 .addInterceptor { chain ->
                     val payload = if (chain.request().header(CHUNK_HEADER) == FIRST_CHUNK) {
                         byteArrayOf(0, 1, 2, 3, 4)
+                    } else if (emptySecond) {
+                        byteArrayOf()
                     } else {
                         byteArrayOf(10, 11, 12, 13, 14)
                     }

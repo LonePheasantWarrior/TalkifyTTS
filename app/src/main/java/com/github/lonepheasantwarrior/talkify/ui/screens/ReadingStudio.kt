@@ -47,7 +47,7 @@ internal fun StudioActions(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (state.dirty && state.settings.profiles.isNotEmpty()) {
+            if (state.dirty && (state.settings.profiles.isNotEmpty() || state.initialDraft != null)) {
                 TextButton(onClick = onDiscard, enabled = !state.busy) {
                     Text(stringResource(R.string.studio_revert))
                 }
@@ -211,7 +211,7 @@ internal fun LazyListScope.readingResults(
                 }
                 FilledTonalButton(
                     onClick = { choosing = true },
-                    enabled = profile.defaultRoleVoice != null && profile.narratorVoice != null,
+                    enabled = profile.defaultRoleVoice != null && profile.narratorVoice != null && voices.isNotEmpty(),
                 ) { Text(stringResource(R.string.studio_assign, minOf(names.size, available))) }
             }
         }

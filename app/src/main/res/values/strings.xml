@@ -83,7 +83,7 @@
     <string name="multirole_error_audio_format">朗读音色的音频格式不一致，已停止合成；请在沉浸式朗读设置中检查音色兼容性。</string>
 
     <!-- 沉浸式朗读：入口与页面 -->
-    <string name="studio_provider_change">切换供应商会清除草稿中已选的角色音色，姓名和别名保留。</string>
+    <string name="studio_provider_change">切换供应商将重新配音，保留人物和别名。</string>
     <string name="studio_choose">确认说话人</string>
     <string name="studio_choose_hint">仅添加勾选的名字，优先分配不同音色，不足时轮用。还可添加 %1$d 人。</string>
     <string name="studio_confirm">分配给 %1$d 人</string>
@@ -125,6 +125,7 @@
     <string name="multirole_switch_title">用于系统朗读</string>
     <string name="multirole_current_profile">当前方案</string>
     <string name="multirole_no_profile">尚未创建方案</string>
+    <string name="multirole_no_active_profile">还没有激活的方案，请点击“切换方案”选择。</string>
     <string name="multirole_profile_meta">%1$s · %2$s</string>
     <string name="multirole_switch_profile">切换方案</string>
     <string name="multirole_narrator_voice">旁白音色</string>
@@ -154,8 +155,8 @@
     <string name="multirole_delete_active_profile_note">这是当前生效方案；删除会同时关闭沉浸式朗读。</string>
     <string name="multirole_profile_name_label">方案名称</string>
     <string name="multirole_provider_label">供应商</string>
-    <string name="multirole_provider_locked">已创建方案的供应商不可直接修改；如需更换，请复制为新方案并重新选择音色。</string>
-    <string name="multirole_copy_provider_changed_hint">更换供应商会保留角色名称与别名，但清空旁白、默认角色及所有人物音色，需要重新配置。</string>
+    <string name="multirole_provider_locked">已创建方案的供应商不可直接修改；如需更换，请复制为新方案，系统会用新供应商的音色自动配音。</string>
+    <string name="multirole_copy_provider_changed_hint">保留人物和别名，用新供应商的音色自动配音。保存草稿后切换方案。</string>
     <string name="multirole_current_tag">当前</string>
     <string name="multirole_select_profile_title">切换方案</string>
     <string name="multirole_select_profile_disabled_hint">启用状态下切换到无效方案会被拒绝，并保留上一个有效方案。</string>
@@ -225,7 +226,7 @@
 每次请求单独处理。阅读器如果逐句发送，听到的轮换可能与整段试听不同。空行或中间的叙述也会打断轮换。
 
 ### 对话稿
-在音色下方选择「对话稿」。按行识别「姓名：内容」，姓名也会读出。没有标签的行按旁白读。
+在音色下方选择「对话稿」。按行识别「姓名：内容」，行首姓名只用于匹配音色，朗读时跳过「姓名：」标签。没有标签的行按旁白读。
 
 ### 人物配音（可选）
 像「小林说」这样的明确提示可以在台词前、中、后。点「批量配音」选择候选名字，或在进阶设置中添加姓名和别名。同一段内，未绑定的不同署名可轮用对白和应答声；跨段固定音色需手动绑定。不推断人物关系、代词或性别。

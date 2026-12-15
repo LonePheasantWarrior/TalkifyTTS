@@ -6,6 +6,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleLi
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.Role
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.RoleId
@@ -182,6 +183,16 @@ class MultiRoleValidatorTest {
         val none = listOf(DelimiterPair('“'.code, '”'.code, enabled = false))
         assertTrue(MultiRoleValidator.validateDelimiters(none)
             .any { it.code == MultiRoleIssueCode.DELIMITER_NONE_ENABLED })
+    }
+
+    @Test
+    fun `script mode does not depend on dialogue delimiters`() {
+        val disabled = listOf(DelimiterPair('“'.code, '”'.code, enabled = false))
+        assertTrue(MultiRoleValidator.validateProfile(profile(delimiters = disabled))
+            .any { it.code == MultiRoleIssueCode.DELIMITER_NONE_ENABLED })
+        assertTrue(MultiRoleValidator.validateProfile(
+            profile(delimiters = disabled).copy(mode = ReadingMode.SCRIPT)
+        ).isEmpty())
     }
 
     @Test

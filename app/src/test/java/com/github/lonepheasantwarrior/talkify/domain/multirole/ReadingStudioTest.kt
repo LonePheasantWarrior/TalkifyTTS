@@ -12,6 +12,24 @@ class ReadingStudioTest {
         mode = ReadingMode.SCRIPT,
     )
 
+    @Test fun copyNamesStayUniqueWithinUnicodeLimit() {
+        val full = "𠀀".repeat(MultiRoleLimits.MAX_NAME_CODE_POINTS)
+        val first = profile.copy(name = full)
+        val second = MultiRoleValidator.uniqueProfileName("$full 副本", listOf(first))
+        val third = MultiRoleValidator.uniqueProfileName("$full 副本", listOf(first, profile.copy(name = second)))
+        assertEquals("𠀀".repeat(36) + " (2)", second)
+        assertEquals("𠀀".repeat(36) + " (3)", third)
+    }
+
+    @Test fun providerChangeSeedsUnassignedRolesAndKeepsExistingBindings() {
+        val draft = profile.copy(narratorVoice = null, defaultRoleVoice = null,
+            roles = profile.roles + Role(RoleId("b"), "小林", listOf("林")))
+        val seeded = Casting.seed(draft, listOf("n", "d", "q").map { VoiceInfo(it, it) }, "n")
+        assertEquals(profile.roles.first(), seeded.roles.first())
+        assertEquals(draft.roles.last().copy(voice = VoiceRef("d")), seeded.roles.last())
+        assertEquals(seeded, Casting.seed(seeded, emptyList(), null))
+    }
+
     @Test fun scriptPreservesOffsetsAliasesAndLineEndings() {
         val text = "雨停了。\r\n  QING : 好！🌟\n小林：出发吧。\r旁白：上车了。"
         val reading = MultiRoleParser.parse(text, profile)
@@ -31,8 +49,45 @@ class ReadingStudioTest {
     @Test fun invalidLabelsDoNotCreateRoles() {
         val text = "12:30\nhttps://example.org\n：空\n小林：…\n旁白：天亮了。\n" + "人".repeat(41) + "：好"
         val plan = MultiRoleParser.parse(text, profile).plan
-        assertEquals("n", plan.segments.single().voiceId)
+        assertTrue(plan.segments.isNotEmpty())
+        assertTrue(plan.segments.all { it.voiceId == "n" })
         assertTrue(Casting.suggestions(plan).isEmpty())
+    }
+
+    @Test fun scriptSpeechSkipsSpeakerLabelsButKeepsSourceOffsets() {
+        val text = "雨停了。\n阿晴：好！\n旁白：天亮了。\n小林：出发吧。"
+        val reading = MultiRoleParser.parse(text, profile)
+        val plan = reading.plan
+        assertEquals(text, plan.segments.joinToString("") { text.substring(it.start, it.endExclusive) })
+        assertEquals(listOf("雨停了。\n", "好！", "天亮了。", "出发吧。"), plan.segments.map { plan.spokenText(it) })
+
+        val speech = plan.analysis.single { it.layer == ReadingLayer.CHARACTER }
+        val clip = SpeechPlanBuilder.excerpt(plan, speech)
+        assertEquals("好！", clip.text)
+        assertEquals("好！", clip.spokenText(clip.segments.single()))
+    }
+
+    @Test fun sameRoleAdjacentScriptLinesDoNotMergeAcrossLabels() {
+        val text = "阿晴：好。\n阿晴：走吧。"
+        val plan = MultiRoleParser.parse(text, profile).plan
+        assertEquals(listOf("好。", "走吧。"), plan.segments.map { plan.spokenText(it) })
+    }
+
+    @Test fun adjacentUnlabeledScriptNarrationKeepsFullSpokenText() {
+        val text = "第一行。\n第二行。\n"
+        val plan = MultiRoleParser.parse(text, profile).plan
+        assertEquals(listOf(text), plan.segments.map { plan.spokenText(it) })
+    }
+
+    @Test fun silentLabeledScriptLineNeverLeaksLabelIntoTts() {
+        val text = "阿晴：\n雨停了。\n小林：……\n旁白：天亮了。"
+        val plan = MultiRoleParser.parse(text, profile).plan
+        val spoken = plan.segments.joinToString("") { plan.spokenText(it) }
+        assertFalse(spoken.contains("阿晴"))
+        assertFalse(spoken.contains("小林"))
+        assertFalse(spoken.contains("旁白"))
+        assertTrue(spoken.contains("雨停了。"))
+        assertTrue(spoken.contains("天亮了。"))
     }
 
     @Test fun scriptAndNovelAreIndependent() {

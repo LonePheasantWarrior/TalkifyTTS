@@ -18,6 +18,7 @@ internal class PcmFrameAssembler(private val frameSizeBytes: Int) {
 
     /** 尚未凑满一帧的尾字节；null 表示无余量 */
     private var carry: ByteArray? = null
+    val hasPendingBytes: Boolean get() = carry != null
 
     /**
      * 输入一段任意长度的 PCM 字节，返回其中可安全按帧消费的完整前缀。
