@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.service.multirole
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssueCode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.Role
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.RoleId
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
@@ -107,12 +108,31 @@ class MultiRoleRuntimeValidatorTest {
     }
 
     @Test
-    fun `azure capability is explicitly unsupported`() {
+    fun `azure negotiates actual decoded format without claiming a fixed rate`() {
         val azure = com.github.lonepheasantwarrior.talkify.service.provider.impl.AzureProvider()
         val capability = azure.getVoiceOutputCapability(
             com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig(voiceId = "zh-CN-XiaoxiaoNeural"),
             "zh-CN-XiaoxiaoNeural",
         )
-        assertTrue(capability is VoiceOutputCapability.Unsupported)
+        assertEquals(VoiceOutputCapability.Negotiated, capability)
+        val provider = FakeTtsProvider { _, _, _ -> }
+        provider.capability = { capability }
+        val result = MultiRoleRuntimeValidator.validateWithProvider(profile(), provider, FakeTtsProvider.FakeConfig())
+        assertTrue(result.ok)
+        assertTrue(result.audioConfig == null)
+        azure.release()
+    }
+
+    @Test fun incompatibleResponseOnlyBlocksModesThatUseIt() {
+        val provider = FakeTtsProvider { _, _, _ -> }
+        provider.capability = { id ->
+            VoiceOutputCapability.Known(AudioConfig(sampleRate = if (id == "reply") 16000 else 24000))
+        }
+        val novel = profile().copy(responseVoice = VoiceRef("reply"))
+        fun check(mode: ReadingMode) = MultiRoleRuntimeValidator.validateWithProvider(
+            novel.copy(mode = mode), provider, FakeTtsProvider.FakeConfig()
+        )
+        assertFalse(check(ReadingMode.NOVEL).ok)
+        assertTrue(check(ReadingMode.SCRIPT).ok)
     }
 }

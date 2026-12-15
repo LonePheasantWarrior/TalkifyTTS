@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -48,6 +49,8 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
         isCancelled: () -> Boolean,
     ): Job = scope.launch {
         try {
+            // 格式属于整次朗读，而非单个角色。动态解码时仅首个非空包有权确定格式。
+            val format = AtomicReference(config.expectedAudioConfig)
             val deadline = System.nanoTime() + config.timeoutMs * 1_000_000
             for (segment in config.plan.segments) {
                 if (isCancelled() || config.bridge.isCancelled) {
@@ -64,6 +67,7 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
                 val outcome = executeSegment(
                     config = config,
                     segment = segment,
+                    format = format,
                     text = text,
                     remainingMs = remainingMs,
                     isCancelled = isCancelled,
@@ -92,6 +96,7 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
     private suspend fun executeSegment(
         config: Config,
         segment: SpeechSegment,
+        format: AtomicReference<AudioConfig?>,
         text: String,
         remainingMs: Long,
         isCancelled: () -> Boolean,
@@ -114,11 +119,13 @@ class SpeechPlanExecutor(private val scope: CoroutineScope) {
                 channelCount: Int,
             ) {
                 if (done.get() || isCancelled()) return
-                val expected = config.expectedAudioConfig
-                if (expected != null &&
-                    (expected.sampleRate != sampleRate ||
-                        expected.audioFormat != audioFormat ||
-                        expected.channelCount != channelCount)
+                if (audioData.isEmpty()) return
+                if (format.get() == null) {
+                    format.compareAndSet(null, AudioConfig(sampleRate, audioFormat, channelCount))
+                }
+                val expected = checkNotNull(format.get())
+                if (expected.sampleRate != sampleRate || expected.audioFormat != audioFormat ||
+                    expected.channelCount != channelCount
                 ) {
                     if (done.compareAndSet(false, true)) {
                         deferred.complete(

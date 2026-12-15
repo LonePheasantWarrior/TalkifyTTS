@@ -22,7 +22,7 @@ internal class AttributionEvidenceExtractor(
     enum class Rule { POSTPOSED, PREPOSED, SHARED_COLON, SHARED_COMMA }
 
     data class Evidence(
-        val speakerRoleId: RoleId,
+        val speakerRoleId: RoleId?,
         val speakerName: String,
         val direction: Direction,
         val rule: Rule,
@@ -39,7 +39,7 @@ internal class AttributionEvidenceExtractor(
     )
 
     private data class Label(
-        val roleId: RoleId,
+        val roleId: RoleId?,
         val roleName: String,
         val start: Int,
         val endExclusive: Int,
@@ -141,52 +141,40 @@ internal class AttributionEvidenceExtractor(
     ): GapEvidence {
         val gapCodePoints = text.codePointCount(gapStart, gapEndExclusive)
         if (gapCodePoints > MAX_SIDE_CODE_POINTS) return GapEvidence()
-        var labelStart = gapStart
-        while (labelStart < gapEndExclusive) {
-            val cp = text.codePointAt(labelStart)
-            if (!MultiRoleValidator.isUnicodeWhitespace(cp)) break
-            labelStart += Character.charCount(cp)
+        var start = skipWhitespace(text, gapStart, gapEndExclusive)
+        if (start < gapEndExclusive && text[start] in ",，") {
+            start = skipWhitespace(text, start + 1, gapEndExclusive)
         }
-        val label = parseLabelAt(text, matchText, labelStart, gapEndExclusive) ?: return GapEvidence()
-        if (label.endExclusive > gapEndExclusive) return GapEvidence()
-        if (!isAllowedRoleStart(text, labelStart, realWindowStart = gapStart)) return GapEvidence()
-
-        var tail = label.endExclusive
-        while (tail < gapEndExclusive) {
-            val cp = text.codePointAt(tail)
-            if (!MultiRoleValidator.isUnicodeWhitespace(cp)) break
-            tail += Character.charCount(cp)
-        }
-        if (tail >= gapEndExclusive) return GapEvidence()
-        val punctuation = text.codePointAt(tail)
-        val punctWidth = Character.charCount(punctuation)
-        var after = tail + punctWidth
-        while (after < gapEndExclusive) {
-            val cp = text.codePointAt(after)
-            if (!MultiRoleValidator.isUnicodeWhitespace(cp)) return GapEvidence()
-            after += Character.charCount(cp)
-        }
-        val rule = when (punctuation) {
-            ':'.code, '：'.code -> Rule.SHARED_COLON
-            ','.code, '，'.code, '、'.code -> Rule.SHARED_COMMA
-            else -> return GapEvidence()
-        }
-        val evidence = Evidence(
-            speakerRoleId = label.roleId,
-            speakerName = label.roleName,
-            direction = if (rule == Rule.SHARED_COMMA) Direction.BOTH else Direction.RIGHT,
-            rule = rule,
-            speakerStart = label.start,
-            speakerEndExclusive = label.endExclusive,
-            labelStart = label.start,
-            labelEndExclusive = label.endExclusive,
-        )
-        return if (rule == Rule.SHARED_COMMA) {
-            GapEvidence(forLeft = listOf(evidence), forRight = listOf(evidence), candidateCount = 1)
-        } else {
-            GapEvidence(forRight = listOf(evidence), candidateCount = 1)
+        val label = parseLabelAt(text, matchText, start, gapEndExclusive) ?: return GapEvidence()
+        val tail = skipWhitespace(text, label.endExclusive, gapEndExclusive)
+        if (tail == gapEndExclusive) return GapEvidence()
+        val after = skipWhitespace(text, tail + 1, gapEndExclusive)
+        return when (text[tail]) {
+            ':', '：' -> if (after == gapEndExclusive) {
+                GapEvidence(forRight = listOf(label.evidence(Direction.RIGHT, Rule.SHARED_COLON)), candidateCount = 1)
+            } else GapEvidence()
+            ',', '，', '、' -> if (after == gapEndExclusive) {
+                // “等等，”小林说，“还没到。”
+                val both = listOf(label.evidence(Direction.BOTH, Rule.SHARED_COMMA))
+                GapEvidence(both, both, 1)
+            } else {
+                // “走吧。”小林说，阿晴却问：“去哪儿？”必须有完整的第二个标签和冒号。
+                val next = parseLabelAt(text, matchText, after, gapEndExclusive) ?: return GapEvidence()
+                val colon = skipWhitespace(text, next.endExclusive, gapEndExclusive)
+                if (colon == gapEndExclusive || text[colon] !in "：:" ||
+                    skipWhitespace(text, colon + 1, gapEndExclusive) != gapEndExclusive
+                ) return GapEvidence()
+                GapEvidence(
+                    listOf(label.evidence(Direction.LEFT, Rule.POSTPOSED)),
+                    listOf(next.evidence(Direction.RIGHT, Rule.PREPOSED)), 2,
+                )
+            }
+            else -> GapEvidence()
         }
     }
+
+    private fun Label.evidence(direction: Direction, rule: Rule) =
+        Evidence(roleId, roleName, direction, rule, start, endExclusive, start, endExclusive)
 
     /**
      * 后置标签：左台词闭引号与标签之间只允许空白/逗号/顿号，标签后到强边界/段落末
@@ -204,21 +192,12 @@ internal class AttributionEvidenceExtractor(
         val evidence = ArrayList<Evidence>(1)
         var pos = window.start
         while (pos < window.endExclusive) {
+            if (!leadingOnlyWhitespaceOrComma(text, gapStart, pos)) break
             val label = parseLabelAt(text, matchText, pos, window.endExclusive)
             if (label != null &&
-                leadingOnlyWhitespaceOrComma(text, gapStart, label.start) &&
                 trailingOnlyWhitespaceAndTerminal(text, label.endExclusive, trailingEnd)
             ) {
-                evidence += Evidence(
-                    speakerRoleId = label.roleId,
-                    speakerName = label.roleName,
-                    direction = Direction.LEFT,
-                    rule = Rule.POSTPOSED,
-                    speakerStart = label.start,
-                    speakerEndExclusive = label.endExclusive,
-                    labelStart = label.start,
-                    labelEndExclusive = label.endExclusive,
-                )
+                evidence += label.evidence(Direction.LEFT, Rule.POSTPOSED)
                 // 同一段只接受一个后置标签；后续候选一定包含前一个标签文本，结构不再成立
                 break
             }
@@ -243,24 +222,11 @@ internal class AttributionEvidenceExtractor(
         val evidence = ArrayList<Evidence>(1)
         var pos = window.start
         while (pos < window.endExclusive) {
-            val label = parseLabelAt(text, matchText, pos, window.endExclusive)
-            if (label != null && label.endExclusive <= window.endExclusive) {
-                val startsAtArtificialEdge = windowTruncatedAtStart && pos == window.start
-                val precedingOk = !startsAtArtificialEdge &&
-                    isAllowedRoleStart(text, label.start, realWindowStart)
-                if (precedingOk &&
-                    trailingOnlyWhitespaceAndOneConnector(text, label.endExclusive, boundaryEnd)
-                ) {
-                    evidence += Evidence(
-                        speakerRoleId = label.roleId,
-                        speakerName = label.roleName,
-                        direction = Direction.RIGHT,
-                        rule = Rule.PREPOSED,
-                        speakerStart = label.start,
-                        speakerEndExclusive = label.endExclusive,
-                        labelStart = label.start,
-                        labelEndExclusive = label.endExclusive,
-                    )
+            val artificialEdge = windowTruncatedAtStart && pos == window.start
+            if (!artificialEdge && isAllowedRoleStart(text, pos, realWindowStart)) {
+                val label = parseLabelAt(text, matchText, pos, window.endExclusive)
+                if (label != null && trailingOnlyWhitespaceAndOneConnector(text, label.endExclusive, boundaryEnd)) {
+                    evidence += label.evidence(Direction.RIGHT, Rule.PREPOSED)
                     break
                 }
             }
@@ -279,6 +245,18 @@ internal class AttributionEvidenceExtractor(
     ): Label? {
         if (start < 0 || start >= endExclusive || start >= matchText.length) return null
 
+        val known = knownLabelAt(text, matchText, start, endExclusive)
+        if (known != null && (known.endExclusive == endExclusive ||
+                !text[known.endExclusive].isLetter())) return known
+        // 未绑定的署名只产生候选，不创建角色。与词典共用相同的方向和冲突裁决。
+        return SpeakerCue.read(text, start, endExclusive)?.let { cue ->
+            val role = dictionary.matchAt(matchText, cue.nameStart, cue.nameEnd)
+                .singleOrNull()?.takeIf { it.normalized.length == cue.nameEnd - cue.nameStart }
+            Label(role?.roleId, role?.roleName ?: text.substring(cue.nameStart, cue.nameEnd), start, cue.end)
+        }
+    }
+
+    private fun knownLabelAt(text: String, matchText: String, start: Int, endExclusive: Int): Label? {
         // 英文倒装：动词 + 至少一个空白 + 角色
         parseEnglishReverseLabel(matchText, start, endExclusive)?.let { return it }
 
@@ -298,7 +276,7 @@ internal class AttributionEvidenceExtractor(
                 val receiverEntries = dictionary.matchAt(matchText, cursor, endExclusive)
                 if (receiverEntries.size == 1) {
                     val receiver = receiverEntries.first()
-                    var afterReceiver = skipWhitespace(
+                    val afterReceiver = skipWhitespace(
                         text, cursor + receiver.normalized.length, endExclusive
                     )
                     val verb = matchVerb(text, afterReceiver, endExclusive)
@@ -353,14 +331,14 @@ internal class AttributionEvidenceExtractor(
     /** 中文/英文说话动词，最长优先；英文要求词界。 */
     private fun matchVerb(text: String, start: Int, endExclusive: Int): VerbMatch? {
         var best: VerbMatch? = null
-        for (verb in CHINESE_VERBS) {
+        for (verb in SpeechVerbs.chinese) {
             if (start + verb.length <= endExclusive && text.regionMatches(start, verb, 0, verb.length)) {
                 if (best == null || verb.length > best.endExclusive - start) {
                     best = VerbMatch(start + verb.length, isEnglish = false)
                 }
             }
         }
-        for (verb in ENGLISH_VERBS) {
+        for (verb in SpeechVerbs.english) {
             if (start + verb.length > endExclusive) continue
             if (!text.regionMatches(start, verb, 0, verb.length, ignoreCase = true)) continue
             if (start > 0 && RoleDictionary.isAsciiWordChar(text[start - 1])) continue
@@ -500,16 +478,6 @@ internal class AttributionEvidenceExtractor(
     private companion object {
         const val MAX_SIDE_CODE_POINTS = 80
 
-        val CHINESE_VERBS = listOf(
-            "低声说", "轻声说", "说道", "问道", "答道", "喊道", "叫道", "笑道", "叹道",
-            "回答", "说", "道", "问", "答", "喊", "叫",
-        ).sortedByDescending { it.length }
-
-        val ENGLISH_VERBS = listOf(
-            "whispered", "shouted", "answered", "replied", "asked", "says", "asks",
-            "replies", "answers", "said",
-        ).sortedByDescending { it.length }
-
         val CONNECTORS = listOf("然后", "接着", "但", "而")
 
         fun isTerminalPunctuation(cp: Int): Boolean = when (cp) {
@@ -527,4 +495,18 @@ internal class AttributionEvidenceExtractor(
             else -> false
         }
     }
+}
+
+internal object SpeechVerbs {
+    val chinese = listOf(
+        "停了停，接着说", "顿了顿，接着说", "顿了顿，继续说", "补充道", "解释道", "提醒道",
+        "接着说", "继续说", "笑着说", "笑着问", "反问道", "追问道", "回答道", "插话道",
+        "又说道", "又问道", "却问道", "又说", "又问", "却问", "反问", "追问", "接话道",
+        "低声说", "轻声说", "说道", "问道", "答道", "喊道", "叫道", "笑道", "叹道",
+        "回答", "说", "道", "问", "答", "喊", "叫",
+    ).sortedByDescending { it.length }
+    val english = listOf(
+        "whispered", "shouted", "answered", "replied", "asked", "says", "asks",
+        "replies", "answers", "said",
+    ).sortedByDescending { it.length }
 }

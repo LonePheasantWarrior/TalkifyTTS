@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
  * XML 音色仓储基类
  *
  * 统一实现「lazy 解析 XML 资源 + 供应商身份校验 + 条目映射」骨架，
- * 子类仅声明 XML 资源与 [VoiceXmlEntry] → [VoiceInfo] 的映射规则。
+ * 子类声明 XML 资源，仅在有额外元数据时覆盖音色映射。
  *
  * @param xmlResId 音色定义 XML 资源
  * @param expectedProviderId 仅当请求的供应商 ID 与此一致时返回音色列表
@@ -30,7 +30,8 @@ abstract class BaseXmlVoiceRepository(
     }
 
     /** 单条 XML 音色条目到领域模型的映射 */
-    protected abstract fun VoiceXmlEntry.toVoiceInfo(): VoiceInfo
+    protected open fun VoiceXmlEntry.toVoiceInfo(): VoiceInfo =
+        VoiceInfo(voiceId = id, displayName = displayName, language = language)
 
     final override suspend fun getVoicesForProvider(provider: TtsProvider): List<VoiceInfo> {
         if (provider.id != expectedProviderId) return emptyList()

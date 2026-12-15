@@ -119,12 +119,16 @@ class VoiceOverrideContractTest {
     }
 
     @Test
-    fun `azure capability is unsupported because mp3 format is dynamic`() {
+    fun `azure negotiates mp3 format and rejects blank voice`() {
         val provider = com.github.lonepheasantwarrior.talkify.service.provider.impl.AzureProvider()
         val capability = provider.getVoiceOutputCapability(
             com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig(),
             "zh-CN-XiaoxiaoNeural",
         )
-        assertTrue(capability is VoiceOutputCapability.Unsupported)
+        assertTrue(capability is VoiceOutputCapability.Negotiated)
+        assertTrue(provider.getVoiceOutputCapability(
+            com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig(), " "
+        ) is VoiceOutputCapability.Unsupported)
+        provider.release()
     }
 }

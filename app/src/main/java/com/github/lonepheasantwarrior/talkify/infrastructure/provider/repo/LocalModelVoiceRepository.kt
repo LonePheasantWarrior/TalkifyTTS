@@ -36,7 +36,8 @@ class LocalModelVoiceRepository(
             VoiceInfo(
                 voiceId = voice.voiceId,
                 displayName = "${voice.displayName} (${voice.language.uppercase()})",
-                sampleRate = modelInfo.sampleRate
+                sampleRate = modelInfo.sampleRate,
+                language = voice.language,
             )
         }
     }

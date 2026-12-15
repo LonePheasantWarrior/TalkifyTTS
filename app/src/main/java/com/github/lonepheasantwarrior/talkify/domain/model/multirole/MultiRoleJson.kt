@@ -48,8 +48,10 @@ object MultiRoleJson {
         put("id", profile.id.value)
         put("name", profile.name)
         put("providerId", profile.providerId)
+        put("mode", profile.mode.name)
         profile.narratorVoice?.let { put("narratorVoice", encodeVoice(it)) }
         profile.defaultRoleVoice?.let { put("defaultRoleVoice", encodeVoice(it)) }
+        profile.responseVoice?.let { put("responseVoice", encodeVoice(it)) }
         put("roles", JSONArray().apply {
             profile.roles.forEach { role ->
                 put(JSONObject().apply {
@@ -184,8 +186,10 @@ object MultiRoleJson {
             providerId = providerId,
             narratorVoice = decodeVoice(obj.optJSONObject("narratorVoice")),
             defaultRoleVoice = decodeVoice(obj.optJSONObject("defaultRoleVoice")),
+            responseVoice = decodeVoice(obj.optJSONObject("responseVoice")),
             roles = roles,
             delimiters = delimiters,
+            mode = ReadingMode.entries.firstOrNull { it.name == obj.optString("mode") } ?: ReadingMode.NOVEL,
         )
     }
 

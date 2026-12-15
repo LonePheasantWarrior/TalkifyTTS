@@ -4,6 +4,7 @@ import android.speech.tts.SynthesisCallback
 import android.speech.tts.TextToSpeech
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings
 import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
+import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.domain.multirole.AttributionReason
 import com.github.lonepheasantwarrior.talkify.domain.multirole.PlanWarnings
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
@@ -179,6 +180,22 @@ class SpeechPlanExecutorTest {
     }
 
     @Test
+    fun `negotiation spans roles and rejects changed rate before delivery`() {
+        val provider = FakeTtsProvider { text, _, listener ->
+            listener.onAudioAvailable(byteArrayOf(1, 0), if (text == "甲") 16000 else 24000, 2, 1)
+            listener.onSynthesisCompleted()
+        }
+        val plan = plan("甲乙",
+            SpeechSegment(0, 1, SegmentKind.SPEECH, null, "a"),
+            SpeechSegment(1, 2, SegmentKind.SPEECH, null, "b"),
+        )
+        val (result, callback) = execute(plan, provider, expected = null)
+        assertEquals(SynthesisCallbackConsumer.Status.FORMAT_MISMATCH, result.status)
+        assertEquals(1, callback.starts)
+        assertEquals(listOf(2), callback.writes)
+    }
+
+    @Test
     fun `consumer rejects mid stream format changes`() {
         val provider = FakeTtsProvider { _, _, listener ->
             listener.onAudioAvailable(byteArrayOf(1, 0), 24000, 2, 1)
@@ -279,8 +296,8 @@ class SpeechPlanExecutorTest {
         )
         val text = "你好世界"
         val analysis = listOf(
-            AnalyzedSegment(0, 2, SegmentKind.SPEECH, null, "张三", false, "v", AttributionReason.LEFT_LABEL),
-            AnalyzedSegment(2, 4, SegmentKind.SPEECH, null, "张三", false, "v", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(0, 2, SegmentKind.SPEECH, null, "张三", ReadingLayer.CHARACTER, "v", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(2, 4, SegmentKind.SPEECH, null, "张三", ReadingLayer.CHARACTER, "v", AttributionReason.LEFT_LABEL),
         )
         val built = SpeechPlanBuilder.build(text, analysis, profile)
         assertEquals(1, built.segments.size)
@@ -300,9 +317,9 @@ class SpeechPlanExecutorTest {
         )
         val text = "。“你好”。"
         val analysis = listOf(
-            AnalyzedSegment(0, 1, SegmentKind.NARRATION, null, null, false, "n", null),
-            AnalyzedSegment(1, 4, SegmentKind.SPEECH, null, "张三", false, "v", AttributionReason.LEFT_LABEL),
-            AnalyzedSegment(4, 5, SegmentKind.NARRATION, null, null, false, "n", null),
+            AnalyzedSegment(0, 1, SegmentKind.NARRATION, null, null, ReadingLayer.NARRATOR, "n", null),
+            AnalyzedSegment(1, 4, SegmentKind.SPEECH, null, "张三", ReadingLayer.CHARACTER, "v", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(4, 5, SegmentKind.NARRATION, null, null, ReadingLayer.NARRATOR, "n", null),
         )
         val built = SpeechPlanBuilder.build(text, analysis, profile)
         assertEquals(text, built.segments.joinToString("") {

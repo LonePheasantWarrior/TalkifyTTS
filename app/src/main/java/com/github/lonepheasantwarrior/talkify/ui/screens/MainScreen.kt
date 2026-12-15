@@ -10,28 +10,32 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SettingsSuggest
-import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -65,7 +69,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -122,7 +126,7 @@ fun MainScreen(
     modifier: Modifier = Modifier,
     viewModel: MainViewModel = viewModel(),
     onAboutClick: () -> Unit = {},
-    onMultiRoleClick: () -> Unit = {},
+    onImmersiveReadingClick: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -313,8 +317,12 @@ fun MainScreen(
 
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        floatingActionButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        bottomBar = {
+            Row(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 val multiRoleDescription = when {
                     multiRoleState == null -> stringResource(R.string.cd_multirole_button_loading)
                     multiRoleState?.failure != null -> stringResource(R.string.cd_multirole_button_error)
@@ -322,7 +330,7 @@ fun MainScreen(
                     else -> stringResource(R.string.cd_multirole_button_disabled)
                 }
                 FloatingActionButton(
-                    onClick = onMultiRoleClick,
+                    onClick = onImmersiveReadingClick,
                     containerColor = when {
                         multiRoleState?.failure != null -> MaterialTheme.colorScheme.errorContainer
                         multiRoleState == null -> MaterialTheme.colorScheme.surfaceVariant
@@ -336,23 +344,7 @@ fun MainScreen(
                         else -> MaterialTheme.colorScheme.onSecondaryContainer
                     }
                 ) {
-                    Box {
-                        Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = multiRoleDescription
-                        )
-                        if (multiRoleEnabled) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .align(Alignment.TopEnd)
-                                    .background(
-                                        MaterialTheme.colorScheme.tertiary,
-                                        CircleShape
-                                    )
-                            )
-                        }
-                    }
+                    Icon(Icons.Rounded.Headphones, contentDescription = multiRoleDescription)
                 }
                 FloatingActionButton(
                     onClick = { viewModel.openConfigSheet() },
@@ -408,7 +400,7 @@ fun MainScreen(
                         EqualizerBars(
                             barCount = 4,
                             color = MaterialTheme.colorScheme.primary,
-                            animated = false,
+                            animated = isPreviewPlaying,
                             minHeight = 8.dp,
                             maxHeight = 24.dp,
                             modifier = brandMarkModifier
@@ -417,10 +409,10 @@ fun MainScreen(
                         Column {
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.headlineLarge,
+                                style = if (isBottomRow) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
                                 modifier = brandTitleModifier
                             )
-                            Text(
+                            if (isBottomRow) Text(
                                 text = stringResource(R.string.app_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -438,10 +430,23 @@ fun MainScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
+        val scrollState = rememberScrollState()
+        TelemetryScrollObserver(scrollState)
+        // 把底部操作区的实测高度留在滚动内容末尾，而不是裁掉这部分视口。
+        val viewport = if (startupState == StartupState.Completed) {
+            Modifier
+                .padding(
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current),
+                    top = innerPadding.calculateTopPadding()
+                )
+                .verticalScroll(scrollState)
+                .padding(bottom = innerPadding.calculateBottomPadding())
+        } else {
+            Modifier.padding(innerPadding)
+        }
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize().then(viewport)
         ) {
             // 经领域仓储读取，键名收敛在仓储实现内（与 MainActivity 的写入对称）
             val aboutPageOpenedBefore = remember { appConfigRepository.hasOpenedAboutPage() }
@@ -449,14 +454,14 @@ fun MainScreen(
 
             AnimatedVisibility(
                 visible = !aboutPageOpenedBefore && !aboutHintDismissed && startupState == StartupState.Completed,
-                enter = slideInVertically(
-                    initialOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                ),
-                exit = slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                )
+                enter = expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeIn(TalkifyMotion.effectsDefault),
+                exit = shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeOut(TalkifyMotion.effectsDefault)
             ) {
                 AboutPageHintBanner(
                     onClick = { aboutHintDismissed = true }
@@ -466,36 +471,36 @@ fun MainScreen(
             AnimatedVisibility(
                 visible = multiRoleEnabled && multiRoleState?.failure == null &&
                     startupState == StartupState.Completed,
-                enter = slideInVertically(
-                    initialOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                ),
-                exit = slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                )
+                enter = expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeIn(TalkifyMotion.effectsDefault),
+                exit = shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeOut(TalkifyMotion.effectsDefault)
             ) {
                 val profile = multiRoleActiveProfile
                 if (profile != null) {
-                    MultiRoleBanner(
+                    ImmersiveReadingBanner(
                         profileName = profile.name,
                         providerName = TtsProviderRegistry.getProvider(profile.providerId)?.name
                             ?: profile.providerId,
-                        onClick = onMultiRoleClick,
+                        onClick = onImmersiveReadingClick,
                     )
                 }
             }
 
             AnimatedVisibility(
                 visible = !isDefaultProvider && startupState == StartupState.Completed,
-                enter = slideInVertically(
-                    initialOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                ),
-                exit = slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntOffset.VisibilityThreshold)
-                )
+                enter = expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeIn(TalkifyMotion.effectsDefault),
+                exit = shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                ) + fadeOut(TalkifyMotion.effectsDefault)
             ) {
                  DefaultProviderBanner(
                      onClick = {
@@ -555,13 +560,10 @@ fun MainScreen(
                 }
                 else -> {
                     // 网络检查通过，显示主界面内容
-                    val scrollState = rememberScrollState()
-                    TelemetryScrollObserver(scrollState)
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp)
-                            .verticalScroll(scrollState),
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -693,11 +695,9 @@ fun MainScreen(
                                 viewModel.stopPreview()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            titleRes = R.string.voice_preview_single_voice,
                         )
 
-                        // 两个浮动按钮同排显示，末尾预留足够空间避免遮挡最后一项
-                        Spacer(modifier = Modifier.height(88.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
                 }
             }
@@ -926,7 +926,7 @@ fun DefaultProviderBanner(
 }
 
 @Composable
-fun MultiRoleBanner(
+fun ImmersiveReadingBanner(
     profileName: String,
     providerName: String,
     onClick: () -> Unit,
@@ -949,7 +949,7 @@ fun MultiRoleBanner(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Rounded.RecordVoiceOver,
+                imageVector = Icons.Rounded.Headphones,
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.onPrimaryContainer

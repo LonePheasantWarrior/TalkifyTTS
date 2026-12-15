@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.service.multirole
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
+import com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
 import com.github.lonepheasantwarrior.talkify.testutil.FakeTtsProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -33,9 +34,9 @@ class MultiRolePreviewPlayerTest {
                 player.setStateListener { state, _ -> states.add(state) }
                 try {
                     withTimeout(5000) {
-                        player.speak(profile, FakeTtsProvider.FakeConfig(), "第一段")
+                        player.speak(profile, FakeTtsProvider.FakeConfig(), MultiRoleParser.parse("第一段", profile).plan)
                         started.await()
-                        player.speak(profile, FakeTtsProvider.FakeConfig(), "第二段")
+                        player.speak(profile, FakeTtsProvider.FakeConfig(), MultiRoleParser.parse("第二段", profile).plan)
                         while (!first.released || !second.released || player.getState() != MultiRolePreviewPlayer.STATE_ERROR) {
                             delay(5)
                         }

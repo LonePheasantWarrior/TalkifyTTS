@@ -33,7 +33,7 @@ import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.ui.components.TelemetryCaptureHost
 import com.github.lonepheasantwarrior.talkify.ui.screens.AboutScreen
 import com.github.lonepheasantwarrior.talkify.ui.screens.MainScreen
-import com.github.lonepheasantwarrior.talkify.ui.screens.MultiRoleScreen
+import com.github.lonepheasantwarrior.talkify.ui.screens.ImmersiveReadingScreen
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyTheme
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
 
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
         private const val ROUTE_MAIN = "main"
         private const val ROUTE_ABOUT = "about"
-        private const val ROUTE_MULTIROLE = "multirole"
+        private const val ROUTE_IMMERSIVE_READING = "multirole"
     }
 
     @OptIn(ExperimentalSharedTransitionApi::class)
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                     info.versionName ?: "1.0.0"
                 }
                 val navController = rememberNavController()
-                // Activity 级 ViewModel：从多角色页返回后可直接打开供应商设置抽屉
+                // Activity 级 ViewModel：从沉浸式朗读页返回后可直接打开供应商设置抽屉
                 val mainViewModel: MainViewModel = viewModel()
 
                 ObserveRouteForTelemetry(navController)
@@ -117,17 +117,17 @@ class MainActivity : ComponentActivity() {
                                                 .setAboutPageOpened(true)
                                             navController.navigate(ROUTE_ABOUT) { launchSingleTop = true } // 快速连点防堆叠（P3-16）
                                         },
-                                        onMultiRoleClick = {
-                                            // 进入多角色页前停止首页单音色试听，避免两个播放器叠加
+                                        onImmersiveReadingClick = {
+                                            // 进入沉浸式朗读页前停止首页单音色试听，避免两个播放器叠加
                                             mainViewModel.stopPreview()
-                                            navController.navigate(ROUTE_MULTIROLE) {
+                                            navController.navigate(ROUTE_IMMERSIVE_READING) {
                                                 launchSingleTop = true
                                             }
                                         }
                                     )
                                 }
-                                composable(ROUTE_MULTIROLE) {
-                                    MultiRoleScreen(
+                                composable(ROUTE_IMMERSIVE_READING) {
+                                    ImmersiveReadingScreen(
                                         onBack = { navController.popBackStack() },
                                         onOpenProviderSettings = {
                                             navController.popBackStack(ROUTE_MAIN, inclusive = false)
@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
     private fun telemetryRouteOf(route: String?): Pair<String, String?>? = when (route) {
         ROUTE_MAIN -> Pair("/", "Main")
         ROUTE_ABOUT -> Pair("/about", "About")
-        ROUTE_MULTIROLE -> Pair("/multirole", "MultiRole")
+        ROUTE_IMMERSIVE_READING -> Pair("/multirole", "MultiRole")
         else -> null
     }
 }

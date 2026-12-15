@@ -3,8 +3,6 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 import android.content.Context
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
-import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlEntry
 
 class MiniMaxVoiceRepository(
     context: Context
@@ -12,7 +10,4 @@ class MiniMaxVoiceRepository(
     context = context,
     xmlResId = R.xml.minimax_voices,
     expectedProviderId = ProviderIds.MiniMax.providerId
-) {
-    override fun VoiceXmlEntry.toVoiceInfo(): VoiceInfo =
-        VoiceInfo(voiceId = id, displayName = displayName)
-}
+)

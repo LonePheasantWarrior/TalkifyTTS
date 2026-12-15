@@ -199,12 +199,15 @@ interface TtsProviderApi {
 }
 
 /**
- * 具体音色的输出能力。多角色要求计划中所有音色都 `Known` 且格式完全一致。
+ * 具体音色的输出能力。固定格式预检，显式支持流式协商的供应商则以真实 PCM 首包为准。
  */
 sealed interface VoiceOutputCapability {
 
     /** 该音色可被请求级覆盖，且输出 PCM 格式可靠已知。 */
     data class Known(val audioConfig: AudioConfig) : VoiceOutputCapability
+
+    /** 支持请求级音色且逐包提供真实解码格式；首包锁定整个请求，变化即中止。 */
+    data object Negotiated : VoiceOutputCapability
 
     /** 供应商/音色不支持多角色请求级覆盖，或格式无法可靠确认。 */
     data class Unsupported(val reason: VoiceCapabilityReason) : VoiceOutputCapability

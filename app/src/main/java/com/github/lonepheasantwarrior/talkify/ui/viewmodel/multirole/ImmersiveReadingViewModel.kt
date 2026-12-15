@@ -34,6 +34,11 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
+import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlanBuilder
+import com.github.lonepheasantwarrior.talkify.domain.multirole.Casting
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,7 +54,7 @@ data class VoiceLoadState(
     val failed: Boolean = false,
 )
 
-data class MultiRoleUiState(
+data class ImmersiveReadingState(
     val loading: Boolean = true,
     val storage: MultiRoleState = MultiRoleState(),
     val defaultProviderId: String = TtsProviderRegistry.defaultProvider.id,
@@ -58,35 +63,39 @@ data class MultiRoleUiState(
     val runtimeCheck: MultiRoleRuntimeValidator.Result? = null,
     val validationIssues: List<MultiRoleIssue> = emptyList(),
     val busy: Boolean = false,
+    val draft: ReadingProfile? = null,
+    val dirty: Boolean = false,
     val analysis: ParsedReading? = null,
     /** 试听原文只保存在 ViewModel 内存中，不写入 SavedStateHandle/持久存储。 */
     val previewText: String = "",
     val previewPlaying: Boolean = false,
+    val previewSegmentStart: Int? = null,
     val voicePreviewPlayingId: String? = null,
     val message: String? = null,
     val messageIsError: Boolean = false,
 ) {
     val settings: MultiRoleSettings get() = storage.settings
-    val activeProfile: ReadingProfile? get() = settings.activeProfile()
+    val editingProfile: ReadingProfile? get() = draft ?: settings.activeProfile()
+    val creating: Boolean get() = draft != null && draft.id != settings.activeProfileId
     val failureAvailable: Boolean get() = storage.failure != null
 }
 
 /**
- * 多角色设置页状态与操作。
+ * 沉浸式朗读页状态与操作。
  *
  * 所有持久化都经 [MultiRoleRepository] 原子事务；请求/试听读取不可变快照或
- * 当前 state flow 中的已生效配置。试听原文只保存在本 ViewModel 内存中，不写入
+ * 编辑中的不可变计划；只有显式保存才会写入角色和音色。试听原文只保存在本 ViewModel 内存中，不写入
  * SavedStateHandle 或任何持久存储。
  */
-class MultiRoleViewModel(application: Application) : AndroidViewModel(application) {
+class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val logTag = "MultiRoleViewModel"
+    private val logTag = "ImmersiveReadingViewModel"
     private val app = application
     private val repository: MultiRoleRepository = MultiRoleRepositoryProvider.get(application)
     private val appConfigRepository = SharedPreferencesAppConfigRepository(application)
 
-    private val _uiState = MutableStateFlow(MultiRoleUiState())
-    val uiState: StateFlow<MultiRoleUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(ImmersiveReadingState())
+    val uiState: StateFlow<ImmersiveReadingState> = _uiState.asStateFlow()
 
     private val runtimeGeneration = AtomicLong(0)
     private var runtimeJob: Job? = null
@@ -97,35 +106,53 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     private var voicePreviewPlayer: TtsPreviewPlayer? = null
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val main = appConfigRepository.getSelectedProviderId()
-                ?: TtsProviderRegistry.defaultProvider.id
-            _uiState.update { it.copy(defaultProviderId = main) }
-            loadVoicesBlocking(main)
-        }
         viewModelScope.launch {
+            val main = withContext(Dispatchers.IO) {
+                appConfigRepository.getSelectedProviderId() ?: TtsProviderRegistry.defaultProvider.id
+            }
+            _uiState.update { it.copy(defaultProviderId = main) }
             repository.state.collect { storage ->
-                if (_uiState.value.activeProfile != storage.settings.activeProfile()) {
+                val previous = _uiState.value
+                val empty = storage.usable && storage.settings.profiles.isEmpty()
+                val draft = when {
+                    !storage.usable -> null
+                    empty -> previous.draft ?: ReadingProfile(
+                        MultiRoleValidator.newProfileId(), app.getString(R.string.studio_default_name), main
+                    )
+                    previous.settings.activeProfile() == storage.settings.activeProfile() -> previous.draft
+                    else -> null
+                }
+                val next = draft ?: storage.settings.activeProfile()
+                val changeSample = previous.previewText == sampleFor(previous.editingProfile) &&
+                    previous.editingProfile?.mode != next?.mode
+                if (previous.editingProfile != next || changeSample) {
                     clearAnalysis()
                     stopPreview()
                 }
-                _uiState.update { it.copy(loading = false, storage = storage) }
+                _uiState.update { it.copy(
+                    loading = false, storage = storage, draft = draft,
+                    dirty = draft != null && previous.dirty,
+                    previewText = if (it.loading || changeSample) sampleFor(next) else it.previewText,
+                ) }
                 scheduleRuntimeCheck(storage)
             }
         }
     }
 
+    private fun sampleFor(profile: ReadingProfile?): String = app.getString(
+        if (profile?.mode == ReadingMode.SCRIPT) R.string.studio_script_sample else R.string.studio_novel_sample
+    )
+
     // ==================== 读取/加载 ====================
-
-    fun providerName(providerId: String): String =
-        TtsProviderRegistry.getProvider(providerId)?.name ?: providerId
-
-    fun defaultProviderId(): String = _uiState.value.defaultProviderId
 
     fun loadVoices(providerId: String) {
         val current = _uiState.value.voices[providerId]
-        if (current?.loading == true || (current != null && !current.failed)) return
-        viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(providerId) }
+        if (current?.loading == true) return
+        val draft = _uiState.value.draft
+        val needsDefaults = _uiState.value.creating && draft?.providerId == providerId &&
+            (draft.narratorVoice == null || draft.defaultRoleVoice == null)
+        if (current != null && !current.failed && !needsDefaults) return
+        viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(providerId, force = true) }
     }
 
     private suspend fun loadVoicesBlocking(providerId: String, force: Boolean = false) {
@@ -169,7 +196,12 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         _uiState.update {
+            val draft = it.draft
+            val seed = draft != null && it.creating && draft.providerId == providerId &&
+                (draft.narratorVoice == null || draft.defaultRoleVoice == null)
             it.copy(
+                analysis = if (seed) null else it.analysis,
+                draft = if (seed && draft != null) Casting.seed(draft, voices, providerConfig?.voiceId) else draft,
                 voices = it.voices + (providerId to VoiceLoadState(
                     loading = false,
                     voices = voices,
@@ -185,7 +217,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     /** 从系统设置/其他页面返回时重新校验外部可能变化的供应商配置与音色。 */
     fun refreshRuntimeCheck() {
         scheduleRuntimeCheck(_uiState.value.storage)
-        _uiState.value.activeProfile?.let { profile ->
+        _uiState.value.editingProfile?.let { profile ->
             viewModelScope.launch(Dispatchers.IO) { loadVoicesBlocking(profile.providerId, force = true) }
         }
     }
@@ -198,13 +230,16 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(message = null) }
     }
 
-    fun clearAnalysis() {
+    private fun clearAnalysis() {
         analysisJob?.cancel()
         _uiState.update { it.copy(analysis = null) }
     }
 
     fun setPreviewText(text: String) {
-        if (text != _uiState.value.previewText) analysisJob?.cancel()
+        if (text != _uiState.value.previewText) {
+            analysisJob?.cancel()
+            stopPreview()
+        }
         _uiState.update {
             it.copy(
                 previewText = text,
@@ -216,94 +251,52 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ==================== 方案操作 ====================
 
-    fun createProfile(
-        name: String,
-        providerId: String,
-        narratorVoiceId: String?,
-        defaultVoiceId: String?,
-        delimiters: List<DelimiterPair>,
-    ) {
-        launchMutation {
-            val current = _uiState.value.settings
-            if (current.profiles.size >= MultiRoleLimits.MAX_PROFILES) {
-                setValidation(listOf(MultiRoleIssue(MultiRoleIssueCode.PROFILE_COUNT_LIMIT)))
-                return@launchMutation
-            }
-            if (MultiRoleValidator.normalizeForMatch(name).isBlank()) {
-                setValidation(listOf(MultiRoleIssue(MultiRoleIssueCode.PROFILE_NAME_EMPTY)))
-                return@launchMutation
-            }
-            if (current.profiles.any {
-                    MultiRoleValidator.normalizeForMatch(it.name) ==
-                        MultiRoleValidator.normalizeForMatch(name)
-                }
-            ) {
-                setValidation(listOf(MultiRoleIssue(MultiRoleIssueCode.PROFILE_NAME_DUPLICATE)))
-                return@launchMutation
-            }
-            val profile = ReadingProfile(
-                id = MultiRoleValidator.newProfileId(),
-                name = name.trim(),
-                providerId = providerId,
-                narratorVoice = narratorVoiceId?.takeIf { it.isNotBlank() }?.let { VoiceRef(it) },
-                defaultRoleVoice = defaultVoiceId?.takeIf { it.isNotBlank() }?.let { VoiceRef(it) },
-                roles = emptyList(),
-                delimiters = delimiters,
-            )
-            val static = MultiRoleValidator.validateProfile(
-                profile, current.profiles + profile
-            )
-            if (static.isNotEmpty()) {
-                setValidation(static)
-                return@launchMutation
-            }
-            val result = repository.update { settings ->
-                // 旧 active ID 指向不存在的方案时，新方案成为当前方案
-                val hasValidActive = settings.profiles.any { it.id == settings.activeProfileId }
-                settings.copy(
-                    activeProfileId = if (hasValidActive) settings.activeProfileId else profile.id,
-                    profiles = settings.profiles + profile,
-                )
-            }
-            handleUpdateResult(result)
-            if (result is MultiRoleUpdateResult.Success) {
-                loadVoicesBlocking(providerId)
-                showMessage(app.getString(R.string.multirole_profile_created), error = false)
-            }
+    fun newDraft() {
+        val state = _uiState.value
+        if (state.busy || state.draft != null) return
+        if (state.settings.profiles.size >= MultiRoleLimits.MAX_PROFILES) {
+            setValidation(listOf(MultiRoleIssue(MultiRoleIssueCode.PROFILE_COUNT_LIMIT)))
+            return
+        }
+        stopPreview()
+        clearAnalysis()
+        val draft = ReadingProfile(
+            MultiRoleValidator.newProfileId(),
+            uniqueProfileName(app.getString(R.string.studio_default_name), state.settings.profiles),
+            state.defaultProviderId,
+        )
+        _uiState.update {
+            it.copy(draft = draft, dirty = true,
+                previewText = if (it.previewText == sampleFor(it.editingProfile)) sampleFor(draft) else it.previewText)
         }
     }
 
-    fun setEnabled(enabled: Boolean) {
-        launchMutation {
-            if (!enabled) {
-                val result = repository.update { it.copy(enabled = false) }
-                handleUpdateResult(result)
-                if (result is MultiRoleUpdateResult.Success) stopPreview()
-                return@launchMutation
-            }
-            val current = _uiState.value.settings
-            val active = current.activeProfile()
-            if (active == null) {
-                setValidation(listOf(MultiRoleIssue(MultiRoleIssueCode.ENABLED_REQUIRES_VALID_PROFILE)))
-                return@launchMutation
-            }
-            val static = MultiRoleValidator.validateProfile(
-                active, current.profiles
+    fun setDraftName(name: String) {
+        val draft = _uiState.value.draft ?: return
+        if (_uiState.value.creating) updateProfilePart(draft.id) { it.copy(name = name) }
+    }
+
+    fun setDraftProvider(providerId: String) {
+        val state = _uiState.value
+        val draft = state.draft ?: return
+        if (!state.creating || providerId == draft.providerId) return
+        stopVoicePreview()
+        updateProfilePart(draft.id) {
+            it.copy(
+                providerId = providerId, narratorVoice = null, defaultRoleVoice = null, responseVoice = null,
+                roles = it.roles.map { role -> role.copy(voice = null) },
             )
-            if (static.isNotEmpty()) {
-                setValidation(static)
-                return@launchMutation
-            }
-            val runtime = validateProfile(active)
-            if (!runtime.ok) {
-                setValidation(runtime.issues)
-                return@launchMutation
-            }
-            val result = repository.update { it.copy(enabled = true) }
+        }
+    }
+
+    /** 首次开启同时保存与启用；校验失败时两个操作都不生效。关闭不丢弃草稿。 */
+    fun setEnabled(enabled: Boolean) {
+        if (enabled) {
+            persistProfile(enable = true)
+        } else launchMutation {
+            val result = repository.update { it.copy(enabled = false) }
             handleUpdateResult(result)
-            if (result is MultiRoleUpdateResult.Success) {
-                showMessage(app.getString(R.string.multirole_enabled_message), error = false)
-            }
+            if (result is MultiRoleUpdateResult.Success) stopPreview()
         }
     }
 
@@ -329,33 +322,67 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun saveProfile(profile: ReadingProfile) {
+    fun saveDraft() = persistProfile(enable = false)
+
+    private fun persistProfile(enable: Boolean) {
         launchMutation {
-            val current = _uiState.value.settings
-            val existing = current.profiles.firstOrNull { it.id == profile.id }
-            if (existing != null && existing.providerId != profile.providerId) {
-                showMessage(app.getString(R.string.multirole_provider_immutable), error = true)
+            val state = _uiState.value
+            val draft = state.editingProfile?.let { it.copy(name = it.name.trim()) } ?: return@launchMutation
+            val enabled = enable || state.settings.enabled
+            val original = state.settings.activeProfile()
+            val profiles = state.settings.profiles.filterNot { it.id == draft.id } + draft
+            val issues = MultiRoleValidator.validateProfile(draft, profiles)
+            if (issues.isNotEmpty()) {
+                setValidation(issues)
                 return@launchMutation
             }
-            if (current.enabled && current.activeProfileId == profile.id) {
-                val static = MultiRoleValidator.validateProfile(profile, current.profiles)
-                if (static.isNotEmpty()) {
-                    setValidation(static)
-                    return@launchMutation
-                }
-                val runtime = validateProfile(profile)
+            if (enabled) {
+                val runtime = validateProfile(draft)
                 if (!runtime.ok) {
                     setValidation(runtime.issues)
                     return@launchMutation
                 }
             }
-            val result = repository.update { settings ->
-                settings.copy(
-                    profiles = settings.profiles.map { if (it.id == profile.id) profile else it }
-                )
+            val result = repository.update { current ->
+                check(current.activeProfile() == original && current.enabled == state.settings.enabled)
+                if (state.creating) {
+                    check(current.profiles == state.settings.profiles)
+                    current.copy(enabled = enabled, activeProfileId = draft.id, profiles = current.profiles + draft)
+                } else {
+                    current.copy(enabled = enabled, profiles = current.profiles.map { if (it.id == draft.id) draft else it })
+                }
             }
             handleUpdateResult(result)
+            if (result is MultiRoleUpdateResult.Success) {
+                _uiState.update { it.copy(storage = MultiRoleState(result.settings), draft = null, dirty = false) }
+                showMessage(app.getString(if (enable) R.string.multirole_enabled_message else R.string.studio_saved), false)
+            }
         }
+    }
+
+    fun discardChanges() {
+        stopPreview()
+        clearAnalysis()
+        _uiState.update {
+            val sample = it.previewText == sampleFor(it.editingProfile)
+            it.copy(draft = null, dirty = false,
+                previewText = if (sample) sampleFor(it.settings.activeProfile()) else it.previewText)
+        }
+    }
+
+    fun setMode(mode: ReadingMode) {
+        val profile = _uiState.value.editingProfile ?: return
+        if (profile.mode == mode) return
+        val usingSample = _uiState.value.previewText == sampleFor(profile)
+        updateProfilePart(profile.id) { it.copy(mode = mode) }
+        if (usingSample) setPreviewText(sampleFor(_uiState.value.editingProfile))
+    }
+
+    fun assignSpeakers(names: List<String>) {
+        val state = _uiState.value
+        val profile = state.editingProfile ?: return
+        val catalog = state.voices[profile.providerId]?.voices.orEmpty()
+        updateProfilePart(profile.id) { Casting.assign(it, names, Casting.voicePool(it, catalog)) }
     }
 
     fun renameProfile(profileId: ProfileId, newName: String) {
@@ -404,6 +431,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
                 name = name,
                 providerId = newProviderId,
                 narratorVoice = if (providerChanged) null else source.narratorVoice,
+                responseVoice = if (providerChanged) null else source.responseVoice,
                 defaultRoleVoice = if (providerChanged) null else source.defaultRoleVoice,
                 roles = source.roles.map {
                     it.copy(
@@ -445,6 +473,10 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         updateProfilePart(profileId) { it.copy(narratorVoice = VoiceRef(voiceId)) }
     }
 
+    fun updateResponseVoice(profileId: ProfileId, voiceId: String) {
+        updateProfilePart(profileId) { it.copy(responseVoice = VoiceRef(voiceId)) }
+    }
+
     fun updateDefaultRoleVoice(profileId: ProfileId, voiceId: String) {
         updateProfilePart(profileId) { it.copy(defaultRoleVoice = VoiceRef(voiceId)) }
     }
@@ -476,30 +508,15 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         profileId: ProfileId,
         transform: (ReadingProfile) -> ReadingProfile,
     ) {
-        launchMutation {
-            val current = _uiState.value.settings
-            val existing = current.profiles.firstOrNull { it.id == profileId }
-                ?: return@launchMutation
-            val candidate = transform(existing)
-            if (current.enabled && current.activeProfileId == profileId) {
-                val static = MultiRoleValidator.validateProfile(candidate, current.profiles)
-                if (static.isNotEmpty()) {
-                    setValidation(static)
-                    return@launchMutation
-                }
-                val runtime = validateProfile(candidate)
-                if (!runtime.ok) {
-                    setValidation(runtime.issues)
-                    return@launchMutation
-                }
-            }
-            val result = repository.update { settings ->
-                settings.copy(profiles = settings.profiles.map {
-                    if (it.id == profileId) candidate else it
-                })
-            }
-            handleUpdateResult(result)
-        }
+        val state = _uiState.value
+        val profile = state.editingProfile ?: return
+        if (state.busy || profile.id != profileId) return
+        val candidate = transform(profile)
+        if (candidate == profile) return
+        stopPreview()
+        clearAnalysis()
+        val changed = candidate != state.settings.activeProfile()
+        _uiState.update { it.copy(draft = candidate.takeIf { changed }, dirty = changed) }
     }
 
     fun resetCorruptedSettings() {
@@ -518,7 +535,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     // ==================== 分析/试听 ====================
 
     fun analyzeText(text: String) {
-        val profile = _uiState.value.activeProfile
+        val profile = _uiState.value.editingProfile
         if (profile == null) {
             showMessage(app.getString(R.string.multirole_preview_need_profile), error = true)
             return
@@ -526,9 +543,12 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         analysisJob?.cancel()
         analysisJob = viewModelScope.launch {
             try {
-                val parsed = withContext(Dispatchers.Default) { MultiRoleParser.parse(text, profile) }
+                delay(220)
+                val parsed = withContext(Dispatchers.Default) {
+                    MultiRoleParser.parse(text, profile)
+                }
                 _uiState.update {
-                    if (it.previewText == text && it.activeProfile == profile) it.copy(analysis = parsed) else it
+                    if (it.previewText == text && it.editingProfile == profile) it.copy(analysis = parsed) else it
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -539,16 +559,19 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun playPreview(text: String) {
+    fun playPreview(segment: AnalyzedSegment? = null) {
         stopVoicePreview()
         val state = _uiState.value
-        val profile = state.activeProfile
+        val profile = state.editingProfile
         if (profile == null) {
             showMessage(app.getString(R.string.multirole_preview_need_profile), error = true)
             return
         }
+        val reading = state.analysis?.takeIf { it.profileId == profile.id } ?: return
+        if (segment != null && segment !in reading.plan.analysis) return
+        val plan = if (segment == null) reading.plan else SpeechPlanBuilder.excerpt(reading.plan, segment)
         stopPreview()
-        _uiState.update { it.copy(previewPlaying = true) }
+        _uiState.update { it.copy(previewPlaying = true, previewSegmentStart = segment?.start) }
         previewPreparation = viewModelScope.launch {
             val config = loadPreviewConfig(profile.providerId)
             if (config == null) {
@@ -560,6 +583,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update {
                         it.copy(
                             previewPlaying = stateCode == MultiRolePreviewPlayer.STATE_PLAYING,
+                            previewSegmentStart = it.previewSegmentStart.takeIf { stateCode == MultiRolePreviewPlayer.STATE_PLAYING },
                             message = message ?: it.message,
                             messageIsError = message != null || it.messageIsError,
                         )
@@ -567,7 +591,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 previewPlayer = created
             }
-            player.speak(profile, config, text, onInvalidProfile = ::setValidation)
+            player.speak(profile, config, plan, onInvalidProfile = ::setValidation)
         }
     }
 
@@ -591,7 +615,7 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopPreview() {
         previewPreparation?.cancel()
         previewPlayer?.stop()
-        _uiState.update { it.copy(previewPlaying = false) }
+        _uiState.update { it.copy(previewPlaying = false, previewSegmentStart = null) }
     }
 
     fun stopVoicePreview() {
@@ -672,9 +696,8 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     private fun handleUpdateResult(result: MultiRoleUpdateResult) {
         when (result) {
             is MultiRoleUpdateResult.Success -> {
+                // 保存后的运行期校验由仓库流触发，避免重复创建供应商实例。
                 _uiState.update { it.copy(validationIssues = emptyList()) }
-                runtimeGeneration.incrementAndGet()
-                scheduleRuntimeCheck(MultiRoleState(settings = result.settings))
             }
             is MultiRoleUpdateResult.Failure -> {
                 showMessage(app.getString(R.string.multirole_save_failed), error = true)

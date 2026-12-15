@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,10 +74,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,54 +94,81 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
-import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.DelimiterPair
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleDelimiterPresets
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssue
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssueCode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleLimits
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.Role
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.RoleId
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AttributionReason
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
+import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.MultiRoleUiState
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.MultiRoleViewModel
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingState
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.VoiceLoadState
 
 /**
- * 多角色朗读独立设置页。
+ * 沉浸式朗读工作台。试读和配音共享一份编辑草稿，系统朗读仅读取已保存方案。
  *
  * 页面只负责编辑与展示：解析/试听/持久化全部经 ViewModel 与领域层完成。
  * 保存失败或目标方案未通过校验时保留已生效配置，并就地列出可修复项。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MultiRoleScreen(
+fun ImmersiveReadingScreen(
     onBack: () -> Unit,
     onOpenProviderSettings: () -> Unit,
-    viewModel: MultiRoleViewModel = viewModel(),
+    viewModel: ImmersiveReadingViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val demoSamples = stringArrayResource(R.array.demo_texts)
+    var managing by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
+    var leaveForSettings by remember { mutableStateOf(false) }
+    val openSettings: () -> Unit = {
+        if (state.dirty) {
+            leaveForSettings = true
+            confirmLeave = true
+        } else onOpenProviderSettings()
+    }
+    val leave: () -> Unit = {
+        leaveForSettings = false
+        if (state.dirty) confirmLeave = true else onBack()
+    }
+    BackHandler(enabled = state.dirty, onBack = leave)
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text(stringResource(R.string.studio_discard)) },
+            confirmButton = {
+                TextButton(onClick = { confirmLeave = false; if (leaveForSettings) onOpenProviderSettings() else onBack() }) {
+                    Text(stringResource(R.string.studio_leave))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.multirole_dialog_cancel)) }
+            },
+        )
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshRuntimeCheck()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopPreview()
+            viewModel.stopVoicePreview()
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showCreate by remember { mutableStateOf(false) }
     var showSwitch by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ReadingProfile?>(null) }
     var copyTarget by remember { mutableStateOf<ReadingProfile?>(null) }
@@ -148,12 +180,19 @@ fun MultiRoleScreen(
     var showHelp by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.activeProfile?.id) {
-        viewModel.clearAnalysis()
+    val settingsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val readingScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val profile = state.editingProfile
+    LaunchedEffect(profile?.id) {
+        settingsScroll.scrollToItem(0)
+        readingScroll.scrollToItem(0)
+    }
+    LaunchedEffect(profile, state.previewText) {
+        if (profile != null && state.previewText.isNotBlank()) viewModel.analyzeText(state.previewText)
     }
 
-    LaunchedEffect(state.activeProfile?.id, state.activeProfile?.providerId) {
-        state.activeProfile?.providerId?.let(viewModel::loadVoices)
+    LaunchedEffect(state.editingProfile?.id, state.editingProfile?.providerId) {
+        state.editingProfile?.providerId?.let(viewModel::loadVoices)
     }
 
     LaunchedEffect(state.message) {
@@ -166,28 +205,44 @@ fun MultiRoleScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.multirole_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_multirole_back)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showHelp = true }) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.HelpOutline,
-                            contentDescription = stringResource(R.string.multirole_help_title)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+            Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.multirole_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = leave) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_multirole_back)
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showHelp = true }) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = stringResource(R.string.multirole_help_title)
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 )
-            )
+                if (profile != null) {
+                    PrimaryTabRow(selectedTabIndex = if (managing) 1 else 0) {
+                        Tab(selected = !managing, onClick = { managing = false },
+                            text = { Text(stringResource(R.string.studio_read)) })
+                        Tab(selected = managing, onClick = { managing = true },
+                            text = { Text(stringResource(R.string.studio_cast)) })
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            if (profile != null && !state.failureAvailable) {
+                StudioActions(state, { viewModel.playPreview() }, viewModel::stopPreview,
+                    viewModel::saveDraft, managing, viewModel::discardChanges)
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
@@ -217,84 +272,115 @@ fun MultiRoleScreen(
                         StorageFailureCard(
                             state = state,
                             onReset = { showResetConfirm = true },
-                            onOpenProviderSettings = onOpenProviderSettings
+                            onOpenProviderSettings = openSettings
                         )
                     }
                 }
                 else -> {
-                    val active = state.activeProfile
+                    val active = profile
+                    val voiceNames = remember(state.voices, active?.providerId) {
+                        state.voices[active?.providerId]?.voices.orEmpty().associate { it.voiceId to it.displayName }
+                    }
+                    fun pickVoice(layer: ReadingLayer) {
+                        if (active == null) return
+                        val (title, voice) = when (layer) {
+                            ReadingLayer.NARRATOR -> R.string.multirole_narrator_voice to active.narratorVoice
+                            ReadingLayer.DIALOGUE -> R.string.multirole_default_role_voice to active.defaultRoleVoice
+                            ReadingLayer.RESPONSE -> R.string.studio_response_voice to active.effectiveResponse
+                            ReadingLayer.CHARACTER -> return
+                        }
+                        voiceTarget = VoiceTarget(title, active.providerId, voice?.voiceId) { id ->
+                            when (layer) {
+                                ReadingLayer.NARRATOR -> viewModel.updateNarratorVoice(active.id, id)
+                                ReadingLayer.DIALOGUE -> viewModel.updateDefaultRoleVoice(active.id, id)
+                                ReadingLayer.RESPONSE -> viewModel.updateResponseVoice(active.id, id)
+                                ReadingLayer.CHARACTER -> Unit
+                            }
+                        }
+                    }
                     LazyColumn(
+                        state = if (managing) settingsScroll else readingScroll,
                         modifier = Modifier
                             .fillMaxHeight()
                             .widthIn(max = 840.dp)
                             .fillMaxWidth()
                             .align(Alignment.TopCenter),
                         contentPadding = PaddingValues(
-                            start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp
+                            start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item {
-                            EnableCard(
-                                state = state,
-                                onEnabledChange = viewModel::setEnabled
-                            )
-                        }
-                        if (active == null && state.settings.profiles.isEmpty()) {
-                            item {
-                                FirstUseCard(
-                                    onCreate = { showCreate = true },
-                                    onOpenProviderSettings = onOpenProviderSettings
-                                )
+                        if (active != null && !managing) {
+                            item { SystemReadingSwitch(state, viewModel::setEnabled) }
+                            item { SoundPalette(active, voiceNames, ::pickVoice) }
+                            item { ScriptEditor(active, state.previewText, viewModel::setPreviewText, viewModel::setMode) }
+                            if (state.voices[active.providerId]?.loading == true) {
+                                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            } else if (active.narratorVoice == null || active.defaultRoleVoice == null) {
+                                item {
+                                    TextButton(onClick = { managing = true }) {
+                                        Text(stringResource(R.string.multirole_voice_empty))
+                                    }
+                                }
+                            } else if (active.narratorVoice == active.defaultRoleVoice) {
+                                item { Text(stringResource(R.string.studio_same_voice), color = MaterialTheme.colorScheme.tertiary) }
+                            }
+                            state.analysis?.plan?.let { plan ->
+                                readingResults(
+                                    active, plan, voiceNames, state.previewSegmentStart,
+                                    viewModel::assignSpeakers,
+                                    onListen = {
+                                        if (state.previewSegmentStart == it.start) viewModel.stopPreview()
+                                        else viewModel.playPreview(it)
+                                    },
+                                ) { segment ->
+                                    val role = active.roles.firstOrNull { it.id == segment.roleId }
+                                    val name = segment.speakerLabel
+                                    when {
+                                        role != null -> voiceTarget = VoiceTarget(
+                                            R.string.multirole_role_voice_label, active.providerId, role.voice?.voiceId
+                                        ) { viewModel.upsertRole(active.id, role.copy(voice = VoiceRef(it))) }
+                                        name != null -> roleEditor = RoleEditorState(
+                                            active.id, MultiRoleValidator.newRoleId(), "", name, "",
+                                            segment.voiceId
+                                        )
+                                        else -> pickVoice(segment.layer)
+                                    }
+                                }
                             }
                         } else {
                             item {
                                 CurrentProfileCard(
                                     state = state,
                                     onSwitchProfile = { showSwitch = true },
-                                    onChangeNarrator = {
-                                        voiceTarget = VoiceTarget(
-                                            titleRes = R.string.multirole_narrator_voice,
-                                            providerId = active!!.providerId,
-                                            currentVoiceId = active.narratorVoice?.voiceId,
-                                            onSelected = { voiceId ->
-                                                viewModel.updateNarratorVoice(active.id, voiceId)
-                                            },
-                                        )
-                                    },
-                                    onChangeDefaultRole = {
-                                        voiceTarget = VoiceTarget(
-                                            titleRes = R.string.multirole_default_role_voice,
-                                            providerId = active!!.providerId,
-                                            currentVoiceId = active.defaultRoleVoice?.voiceId,
-                                            onSelected = { voiceId ->
-                                                viewModel.updateDefaultRoleVoice(active.id, voiceId)
-                                            },
-                                        )
-                                    },
+                                    onName = viewModel::setDraftName,
+                                    onProvider = viewModel::setDraftProvider,
+                                    onChangeNarrator = { pickVoice(ReadingLayer.NARRATOR) },
+                                    onChangeDefaultRole = { pickVoice(ReadingLayer.DIALOGUE) },
+                                    onChangeResponse = { pickVoice(ReadingLayer.RESPONSE) },
                                     onCopy = { copyTarget = active },
                                     onRename = { renameTarget = active },
                                     onDelete = { deleteTarget = active },
-                                    onOpenProviderSettings = onOpenProviderSettings,
+                                    onOpenProviderSettings = openSettings,
                                 )
                             }
-                            if (state.runtimeProfileId == active?.id &&
+                            if (state.draft == null && state.runtimeProfileId == active?.id &&
                                 state.runtimeCheck?.ok == false
                             ) {
                                 item {
                                     RepairCard(
                                         issues = state.runtimeCheck?.issues.orEmpty(),
-                                        onOpenProviderSettings = onOpenProviderSettings
+                                        onOpenProviderSettings = openSettings
                                     )
                                 }
                             }
-                            item {
+                            if (active != null) item {
                                 RolesSection(
                                     profile = active,
                                     state = state,
                                     onAddRole = {
                                         roleEditor = RoleEditorState(
-                                            profileId = active!!.id,
+                                            profileId = active.id,
                                             roleId = MultiRoleValidator.newRoleId(),
                                             originalName = "",
                                             name = "",
@@ -304,7 +390,7 @@ fun MultiRoleScreen(
                                     },
                                     onEditRole = { role ->
                                         roleEditor = RoleEditorState(
-                                            profileId = active!!.id,
+                                            profileId = active.id,
                                             roleId = role.id,
                                             originalName = role.name,
                                             name = role.name,
@@ -313,52 +399,27 @@ fun MultiRoleScreen(
                                         )
                                     },
                                     onDeleteRole = { role ->
-                                        if (active != null) deleteRoleTarget = active to role
+                                        deleteRoleTarget = active to role
                                     },
                                 )
                             }
-                            item {
-                                SettingsRow(
-                                    icon = Icons.Rounded.Tune,
-                                    title = stringResource(R.string.multirole_delimiters),
-                                    summary = delimiterSummary(
-                                        state.settings.profiles
-                                            .firstOrNull { it.id == active?.id }
-                                            ?.delimiters.orEmpty()
-                                    ),
-                                    onClick = { showDelimiters = true },
-                                )
+                            if (active?.mode == ReadingMode.NOVEL) {
+                                item {
+                                    SettingsRow(
+                                        icon = Icons.Rounded.Tune,
+                                        title = stringResource(R.string.multirole_delimiters),
+                                        summary = delimiterSummary(active.delimiters),
+                                        onClick = { showDelimiters = true },
+                                    )
+                                }
                             }
-                            item {
-                                PreviewSection(
-                                    state = state,
-                                    onTextChange = viewModel::setPreviewText,
-                                    onAnalyze = { viewModel.analyzeText(state.previewText) },
-                                    onPlay = { viewModel.playPreview(state.previewText) },
-                                    onStop = viewModel::stopPreview,
-                                    onUseSample = {
-                                        if (demoSamples.isNotEmpty()) {
-                                            viewModel.setPreviewText(demoSamples.first())
-                                        }
-                                    },
-                                )
-                            }
-                            item {
-                                SettingsRow(
-                                    icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                                    title = stringResource(R.string.multirole_help_section),
-                                    summary = stringResource(R.string.multirole_help_summary),
-                                    onClick = { showHelp = true },
-                                )
-                            }
-                            item {
-                                ProfileActionsRow(
-                                    onCreate = { showCreate = true },
-                                    onCopy = { copyTarget = active },
-                                    onRename = { renameTarget = active },
-                                    onDelete = { deleteTarget = active },
-                                    onOpenProviderSettings = onOpenProviderSettings,
-                                )
+                            if (state.draft == null) {
+                                item {
+                                    OutlinedButton(onClick = viewModel::newDraft, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Rounded.Add, null)
+                                        Text(stringResource(R.string.multirole_create_profile))
+                                    }
+                                }
                             }
                         }
                     }
@@ -375,25 +436,6 @@ fun MultiRoleScreen(
         IssueDialog(
             issues = state.validationIssues,
             onDismiss = viewModel::clearValidation,
-        )
-    }
-
-    if (showCreate) {
-        CreateProfileDialog(
-            state = state,
-            onDismiss = { showCreate = false },
-            onLoadVoices = viewModel::loadVoices,
-            onPickVoice = { target -> voiceTarget = target },
-            onCreate = { name, providerId, narrator, defaultVoice ->
-                viewModel.createProfile(
-                    name = name,
-                    providerId = providerId,
-                    narratorVoiceId = narrator,
-                    defaultVoiceId = defaultVoice,
-                    delimiters = MultiRoleSettings.defaultDelimiterPairs(),
-                )
-                showCreate = false
-            },
         )
     }
 
@@ -495,7 +537,7 @@ fun MultiRoleScreen(
         )
     }
 
-    val activeProfile = state.activeProfile
+    val activeProfile = state.editingProfile
     if (showDelimiters && activeProfile != null) {
         DelimiterEditorDialog(
             profile = activeProfile,
@@ -534,91 +576,55 @@ fun MultiRoleScreen(
 // ==================== 页面区块 ====================
 
 @Composable
-private fun EnableCard(
-    state: MultiRoleUiState,
+private fun SystemReadingSwitch(
+    state: ImmersiveReadingState,
     onEnabledChange: (Boolean) -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        )
+    val enabled = !state.busy && (state.settings.enabled ||
+        (state.editingProfile?.narratorVoice != null && state.editingProfile?.defaultRoleVoice != null))
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .toggleable(
+                value = state.settings.enabled,
+                enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Switch,
+                onValueChange = onEnabledChange,
+            )
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.multirole_switch_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.multirole_switch_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(
-                checked = state.settings.enabled,
-                onCheckedChange = onEnabledChange,
-                enabled = !state.busy,
+        Text(
+            stringResource(R.string.multirole_switch_title),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (state.settings.enabled && state.dirty) {
+            Text(
+                stringResource(R.string.studio_unsaved),
+                modifier = Modifier.padding(end = 12.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.tertiary,
             )
         }
-    }
-}
-
-@Composable
-private fun FirstUseCard(
-    onCreate: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.RecordVoiceOver,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
-            Text(
-                text = stringResource(R.string.multirole_first_use_title),
-                style = MaterialTheme.typography.titleLarge
-            )
-            Text(
-                text = stringResource(R.string.multirole_first_use_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onCreate) {
-                    Text(stringResource(R.string.multirole_create_first_profile))
-                }
-                TextButton(onClick = onOpenProviderSettings) {
-                    Text(stringResource(R.string.multirole_open_provider_settings))
-                }
-            }
-        }
+        Switch(checked = state.settings.enabled, onCheckedChange = null, enabled = enabled)
     }
 }
 
 @Composable
 private fun CurrentProfileCard(
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onSwitchProfile: () -> Unit,
+    onName: (String) -> Unit,
+    onProvider: (String) -> Unit,
     onChangeNarrator: () -> Unit,
     onChangeDefaultRole: () -> Unit,
+    onChangeResponse: () -> Unit,
     onCopy: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onOpenProviderSettings: () -> Unit,
 ) {
-    val active = state.activeProfile
+    val active = state.editingProfile
     var menuOpen by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -627,17 +633,17 @@ private fun CurrentProfileCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.multirole_current_profile),
+                    text = stringResource(if (state.draft == null) R.string.multirole_current_profile else R.string.studio_draft),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.settings.profiles.size > 1 || active == null) {
+                if (!state.dirty && (state.settings.profiles.size > 1 || active == null)) {
                     TextButton(onClick = onSwitchProfile) {
                         Text(stringResource(R.string.multirole_switch_profile))
                     }
                 }
-                if (active != null) {
+                if (active != null && state.draft == null) {
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
@@ -674,28 +680,23 @@ private fun CurrentProfileCard(
                     style = MaterialTheme.typography.titleMedium
                 )
             } else {
-                Text(
-                    text = active.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (active.narratorVoice == null || active.defaultRoleVoice == null) {
-                        stringResource(
-                            R.string.multirole_profile_meta_no_voice,
-                            providerName(active.providerId),
-                        )
-                    } else {
-                        stringResource(
-                            R.string.multirole_profile_meta,
-                            providerName(active.providerId),
-                            active.roles.size,
-                        )
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (state.creating) {
+                    OutlinedTextField(
+                        value = active.name, onValueChange = onName, singleLine = true,
+                        label = { Text(stringResource(R.string.multirole_profile_name_label)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ProviderSelectorField(active.providerId, onProvider)
+                    if (active.roles.isNotEmpty()) {
+                        Text(stringResource(R.string.studio_provider_change), style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    Text(active.name, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        profileSummary(active),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 HorizontalDivider()
                 VoiceRow(
                     label = stringResource(R.string.multirole_narrator_voice),
@@ -711,12 +712,17 @@ private fun CurrentProfileCard(
                     state = state,
                     onClick = onChangeDefaultRole,
                 )
+                if (active.mode == ReadingMode.NOVEL) VoiceRow(
+                    label = stringResource(R.string.studio_response_voice),
+                    voiceId = active.effectiveResponse?.voiceId,
+                    providerId = active.providerId, state = state, onClick = onChangeResponse,
+                )
                 Text(
                     text = stringResource(R.string.multirole_default_role_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
+                if (!state.creating) Text(
                     text = stringResource(R.string.multirole_provider_locked),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -727,7 +733,7 @@ private fun CurrentProfileCard(
                     Text(stringResource(R.string.multirole_open_provider_settings))
                 }
             }
-            if (state.settings.enabled && state.activeProfile != null) {
+            if (state.settings.enabled && state.draft == null) {
                 Text(
                     text = stringResource(R.string.multirole_enabled_message),
                     style = MaterialTheme.typography.bodySmall,
@@ -743,7 +749,7 @@ private fun VoiceRow(
     label: String,
     voiceId: String?,
     providerId: String,
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onClick: () -> Unit,
 ) {
     Row(
@@ -812,13 +818,12 @@ private fun RepairCard(
 
 @Composable
 private fun RolesSection(
-    profile: ReadingProfile?,
-    state: MultiRoleUiState,
+    profile: ReadingProfile,
+    state: ImmersiveReadingState,
     onAddRole: () -> Unit,
     onEditRole: (Role) -> Unit,
     onDeleteRole: (Role) -> Unit,
 ) {
-    if (profile == null) return
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -859,7 +864,7 @@ private fun RolesSection(
 @Composable
 private fun RoleRow(
     role: Role,
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     providerId: String,
     onClick: () -> Unit,
     onDelete: () -> Unit,
@@ -945,175 +950,6 @@ private fun RoleRow(
 }
 
 @Composable
-private fun PreviewSection(
-    state: MultiRoleUiState,
-    onTextChange: (String) -> Unit,
-    onAnalyze: () -> Unit,
-    onPlay: () -> Unit,
-    onStop: () -> Unit,
-    onUseSample: () -> Unit,
-) {
-    val samples = stringArrayResource(R.array.demo_texts)
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.multirole_preview_section),
-                style = MaterialTheme.typography.titleMedium
-            )
-            OutlinedTextField(
-                value = state.previewText,
-                onValueChange = onTextChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 96.dp),
-                placeholder = { Text(stringResource(R.string.multirole_test_text_hint)) },
-                minLines = 3,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onUseSample,
-                    enabled = samples.isNotEmpty(),
-                ) {
-                    Text(stringResource(R.string.multirole_use_sample))
-                }
-                OutlinedButton(
-                    onClick = onAnalyze,
-                    enabled = state.previewText.isNotBlank()
-                ) {
-                    Text(stringResource(R.string.multirole_analyze))
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = if (state.previewPlaying) onStop else onPlay) {
-                    Icon(
-                        if (state.previewPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        stringResource(
-                            if (state.previewPlaying) R.string.multirole_preview_stop
-                            else R.string.multirole_preview_play
-                        )
-                    )
-                }
-            }
-            Text(
-                text = stringResource(R.string.multirole_preview_not_persisted),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = stringResource(R.string.multirole_preview_disclaimer),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            state.analysis?.let { parsed ->
-                HorizontalDivider()
-                Text(
-                    text = stringResource(R.string.multirole_analysis_result),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                if (parsed.plan.warnings.unclosedQuote) {
-                    Text(
-                        text = stringResource(R.string.multirole_analysis_unclosed),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                if (parsed.plan.warnings.budgetExceeded || parsed.plan.warnings.limitExceeded) {
-                    Text(
-                        text = stringResource(R.string.multirole_analysis_limit),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                if (parsed.plan.analysis.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.multirole_analysis_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        parsed.plan.analysis.take(100).forEach { segment ->
-                            AnalysisRow(
-                                segment = segment,
-                                text = parsed.plan.text.substring(
-                                    segment.start, segment.endExclusive
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnalysisRow(
-    segment: com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment,
-    text: String,
-) {
-    val label = when {
-        segment.kind == SegmentKind.NARRATION -> stringResource(R.string.multirole_analysis_narration)
-        segment.defaultRole -> stringResource(R.string.multirole_analysis_default_role)
-        else -> segment.roleName ?: stringResource(R.string.multirole_analysis_default_role)
-    }
-    val reason = when (segment.reason) {
-        AttributionReason.LEFT_LABEL -> stringResource(R.string.multirole_analysis_reason_left)
-        AttributionReason.RIGHT_LABEL -> stringResource(R.string.multirole_analysis_reason_right)
-        AttributionReason.BOTH_SIDES -> stringResource(R.string.multirole_analysis_reason_both)
-        AttributionReason.CONFLICT -> stringResource(R.string.multirole_analysis_reason_conflict)
-        AttributionReason.NO_EVIDENCE -> stringResource(R.string.multirole_analysis_reason_none)
-        null -> null
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            color = if (segment.kind == SegmentKind.NARRATION) {
-                MaterialTheme.colorScheme.surfaceVariant
-            } else {
-                MaterialTheme.colorScheme.secondaryContainer
-            },
-            shape = MaterialTheme.shapes.small,
-        ) {
-            Text(
-                text = label,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (segment.kind == SegmentKind.NARRATION) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                }
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = text.ifBlank { " " },
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (reason != null) {
-                Text(
-                    text = reason,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun SettingsRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
@@ -1146,54 +982,8 @@ private fun SettingsRow(
 }
 
 @Composable
-private fun ProfileActionsRow(
-    onCreate: () -> Unit,
-    onCopy: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.multirole_profiles_title),
-                style = MaterialTheme.typography.titleMedium
-            )
-            TextButton(onClick = onCreate) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.multirole_create_profile))
-            }
-            TextButton(onClick = onCopy) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.multirole_copy_profile))
-            }
-            TextButton(onClick = onRename) {
-                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.multirole_rename_profile))
-            }
-            TextButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.multirole_delete_profile))
-            }
-            TextButton(onClick = onOpenProviderSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.multirole_open_provider_settings))
-            }
-        }
-    }
-}
-
-@Composable
 private fun StorageFailureCard(
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onReset: () -> Unit,
     onOpenProviderSettings: () -> Unit,
 ) {
@@ -1246,135 +1036,8 @@ private data class VoiceTarget(
 )
 
 @Composable
-private fun CreateProfileDialog(
-    state: MultiRoleUiState,
-    onDismiss: () -> Unit,
-    onLoadVoices: (String) -> Unit,
-    onPickVoice: (VoiceTarget) -> Unit,
-    onCreate: (String, String, String?, String?) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var providerId by remember(state.defaultProviderId) { mutableStateOf(state.defaultProviderId) }
-    var narratorVoice by remember(providerId) { mutableStateOf<String?>(null) }
-    var defaultVoice by remember(providerId) { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val voiceMissingError = stringResource(R.string.multirole_issue_voice_missing)
-    val nameEmptyError = stringResource(R.string.multirole_issue_profile_name_empty)
-
-    LaunchedEffect(providerId) { onLoadVoices(providerId) }
-    val voiceState = state.voices[providerId]
-
-    fun validateVoice(): Boolean {
-        if (narratorVoice.isNullOrBlank() || defaultVoice.isNullOrBlank()) {
-            error = voiceMissingError
-            return false
-        }
-        return true
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_create_profile)) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(80); error = null },
-                    label = { Text(stringResource(R.string.multirole_profile_name_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ProviderSelectorField(
-                    providerId = providerId,
-                    onSelect = {
-                        providerId = it
-                        narratorVoice = null
-                        defaultVoice = null
-                    },
-                )
-                if (providerId == ProviderIds.Azure.providerId) {
-                    Text(
-                        text = stringResource(R.string.multirole_provider_unsupported_azure),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                VoiceSelectionButton(
-                    label = stringResource(R.string.multirole_narrator_voice),
-                    voiceId = narratorVoice,
-                    voiceState = voiceState,
-                    onClick = {
-                        onPickVoice(
-                            VoiceTarget(
-                                titleRes = R.string.multirole_narrator_voice,
-                                providerId = providerId,
-                                currentVoiceId = narratorVoice,
-                                onSelected = { narratorVoice = it },
-                            )
-                        )
-                    },
-                )
-                VoiceSelectionButton(
-                    label = stringResource(R.string.multirole_default_role_voice),
-                    voiceId = defaultVoice,
-                    voiceState = voiceState,
-                    onClick = {
-                        onPickVoice(
-                            VoiceTarget(
-                                titleRes = R.string.multirole_default_role_voice,
-                                providerId = providerId,
-                                currentVoiceId = defaultVoice,
-                                onSelected = { defaultVoice = it },
-                            )
-                        )
-                    },
-                )
-                Text(
-                    text = stringResource(R.string.multirole_delimiter_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = stringResource(R.string.multirole_create_delimiter_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                error?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (name.isBlank()) {
-                        error = nameEmptyError
-                    } else if (validateVoice()) {
-                        onCreate(name.trim(), providerId, narratorVoice, defaultVoice)
-                    }
-                }
-            ) { Text(stringResource(R.string.multirole_dialog_create)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
-            }
-        },
-    )
-}
-
-@Composable
 private fun SwitchProfileDialog(
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onDismiss: () -> Unit,
     onSelect: (ProfileId) -> Unit,
 ) {
@@ -1408,11 +1071,7 @@ private fun SwitchProfileDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(profile.name, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = stringResource(
-                                    R.string.multirole_profile_meta,
-                                    providerName(profile.providerId),
-                                    profile.roles.size,
-                                ),
+                                text = profileSummary(profile),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1470,7 +1129,7 @@ private fun RenameProfileDialog(
 @Composable
 private fun CopyProfileDialog(
     profile: ReadingProfile,
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onDismiss: () -> Unit,
     onLoadVoices: (String) -> Unit,
     onConfirm: (String, String) -> Unit,
@@ -1499,13 +1158,6 @@ private fun CopyProfileDialog(
                     providerId = providerId,
                     onSelect = { providerId = it },
                 )
-                if (providerId == ProviderIds.Azure.providerId) {
-                    Text(
-                        text = stringResource(R.string.multirole_provider_unsupported_azure),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
                 if (providerId != profile.providerId) {
                     Text(
                         text = stringResource(R.string.multirole_copy_provider_changed_hint),
@@ -1564,7 +1216,7 @@ private fun DeleteProfileDialog(
 
 @Composable
 private fun RoleEditorDialog(
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     editor: RoleEditorState,
     onDismiss: () -> Unit,
     onUpdateVoice: (String) -> Unit,
@@ -1578,7 +1230,7 @@ private fun RoleEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(editor.voiceId) { voiceId = editor.voiceId }
     val genericError = stringResource(R.string.multirole_issue_generic)
-    val profile = state.settings.profiles.firstOrNull { it.id == editor.profileId }
+    val profile = state.editingProfile?.takeIf { it.id == editor.profileId }
     val voiceState = state.voices[profile?.providerId]
 
     AlertDialog(
@@ -1767,7 +1419,7 @@ private fun ProviderSelectorField(
 @Composable
 private fun VoicePickerDialog(
     target: VoiceTarget,
-    state: MultiRoleUiState,
+    state: ImmersiveReadingState,
     onDismiss: () -> Unit,
     onLoadVoices: (String) -> Unit,
     onSelect: (String) -> Unit,
@@ -2112,7 +1764,14 @@ private fun IssueDialog(
 
 // ==================== 文案/展示辅助 ====================
 
-private fun providerName(providerId: String): String =
+@Composable
+private fun profileSummary(profile: ReadingProfile) = stringResource(
+    R.string.multirole_profile_meta,
+    providerName(profile.providerId),
+    stringResource(if (profile.mode == ReadingMode.NOVEL) R.string.studio_novel else R.string.studio_script),
+)
+
+internal fun providerName(providerId: String): String =
     TtsProviderRegistry.getProvider(providerId)?.name ?: providerId
 
 private fun voiceDisplayName(load: VoiceLoadState?, voiceId: String): String {

@@ -14,7 +14,8 @@ data class VoiceInfo(
     val voiceId: String,
     val displayName: String,
     val group: String? = null,
-    val sampleRate: Int? = null
+    val sampleRate: Int? = null,
+    val language: String = "",
 )
 
 /**

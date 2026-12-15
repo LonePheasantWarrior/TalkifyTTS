@@ -6,7 +6,7 @@ import com.github.lonepheasantwarrior.talkify.TalkifyAppHolder
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssue
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
+import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
 import com.github.lonepheasantwarrior.talkify.service.PreviewAudioFocus
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.delivery.SpeechPlanExecutor
@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 /**
  * 多角色方案试听播放器。
  *
- * 与系统 TTS 共用 [MultiRoleParser] 与 [SpeechPlanExecutor]（同一解析、逐段音色
+ * 与系统 TTS 共用 [SpeechPlan] 与 [SpeechPlanExecutor]（同一解析、逐段音色
  * 覆盖与格式守卫），但输出适配为本应用内 [TalkifyAudioPlayer]，不会通过
  * 自调用系统 TTS 充当唯一测试路径。
  */
@@ -79,7 +79,7 @@ class MultiRolePreviewPlayer(
     fun speak(
         profile: ReadingProfile,
         config: BaseProviderConfig,
-        text: String,
+        plan: SpeechPlan,
         params: SynthesisParams = SynthesisParams(language = "Auto"),
         onInvalidProfile: (List<MultiRoleIssue>) -> Unit = {},
     ) {
@@ -93,7 +93,7 @@ class MultiRolePreviewPlayer(
         transition(STATE_PLAYING)
         session.job = scope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { session.play(profile, config, text, params) }
+                withContext(Dispatchers.IO) { session.play(profile, config, plan, params) }
             } catch (e: CancellationException) {
                 if (!isActive) throw e
                 Failure(R.string.multirole_preview_failed)
@@ -118,10 +118,9 @@ class MultiRolePreviewPlayer(
     private suspend fun Session.play(
         profile: ReadingProfile,
         config: BaseProviderConfig,
-        text: String,
+        plan: SpeechPlan,
         params: SynthesisParams,
     ): Failure? = coroutineScope {
-        val plan = MultiRoleParser.parse(text, profile).plan
         if (!plan.hasReadableContent || plan.segments.isEmpty()) {
             return@coroutineScope Failure(R.string.multirole_preview_no_text)
         }

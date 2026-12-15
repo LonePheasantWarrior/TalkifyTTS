@@ -9,6 +9,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,7 +70,6 @@ fun VoicePreview(
     waveform: FloatArray = FloatArray(0),
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
-    titleRes: Int = R.string.voice_preview,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -82,7 +83,7 @@ fun VoicePreview(
                 .padding(16.dp)
         ) {
             Text(
-                text = stringResource(titleRes),
+                text = stringResource(R.string.voice_preview),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -165,7 +166,7 @@ private fun GroupedVoiceList(
     selectedVoice: VoiceInfo?,
     onVoiceSelected: (VoiceInfo) -> Unit
 ) {
-    val groupedVoices = voices.groupBy { it.group }
+    val groupedVoices = remember(voices) { voices.groupBy { it.group } }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -225,37 +226,39 @@ private fun VoiceItem(
         label = "voice_chip_content"
     )
 
-    Box(
+    // 固定选项宽度，勾选标记从留白中展开，不推动相邻音色。
+    val selection = animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = TalkifyMotion.effectsDefault,
+        label = "voice_selection"
+    )
+    Row(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .then(
-                if (isSelected) {
-                    Modifier
-                } else {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                }
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 1f - selection.value), shape)
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+            .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = contentColor
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-            Text(
-                text = voiceInfo.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                color = contentColor
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp).graphicsLayer {
+                alpha = selection.value
+                scaleX = selection.value
+                scaleY = selection.value
+            },
+            tint = contentColor
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = voiceInfo.displayName,
+            modifier = Modifier.graphicsLayer { translationX = -8.dp.toPx() * (1f - selection.value) },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = contentColor
+        )
     }
 }
 

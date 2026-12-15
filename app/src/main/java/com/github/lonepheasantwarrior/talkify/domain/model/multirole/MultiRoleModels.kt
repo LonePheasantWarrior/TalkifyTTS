@@ -33,6 +33,8 @@ data class Role(
     val voice: VoiceRef? = null,
 )
 
+enum class ReadingMode { NOVEL, SCRIPT }
+
 data class ReadingProfile(
     val id: ProfileId,
     val name: String,
@@ -41,7 +43,12 @@ data class ReadingProfile(
     val defaultRoleVoice: VoiceRef? = null,
     val roles: List<Role> = emptyList(),
     val delimiters: List<DelimiterPair> = MultiRoleSettings.defaultDelimiterPairs(),
-)
+    val mode: ReadingMode = ReadingMode.NOVEL,
+    /** 旧方案与只有两种声音的供应商借用旁白，不要求补填。 */
+    val responseVoice: VoiceRef? = null,
+) {
+    val effectiveResponse: VoiceRef? get() = responseVoice ?: narratorVoice
+}
 
 data class MultiRoleSettings(
     val enabled: Boolean = false,

@@ -913,16 +913,15 @@ class AzureProvider : AbstractTtsProvider() {
 
     override fun getAudioConfig(): AudioConfig = AudioConfig.MICROSOFT_TTS
 
-    /**
-     * Azure 的音频由 MP3 解码得到，真实采样率来自 MP3 头；预检无法为任意音色
-     * 保证固定输出格式，因此多角色不支持该供应商（不虚报能力）。
-     */
+    /** 请求指定单声道 MP3，但只相信解码器随每包 PCM 给出的实际格式。 */
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = VoiceOutputCapability.Unsupported(
-        VoiceCapabilityReason.OUTPUT_FORMAT_UNKNOWN
-    )
+    ): VoiceOutputCapability = if (config is AzureConfig && isVoiceIdCorrect(voiceId)) {
+        VoiceOutputCapability.Negotiated
+    } else {
+        VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+    }
 
     override fun getSupportedLanguages(): Set<String> {
         return SUPPORTED_LANGUAGES.toSet()

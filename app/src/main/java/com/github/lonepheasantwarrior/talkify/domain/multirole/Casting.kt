@@ -1,0 +1,65 @@
+package com.github.lonepheasantwarrior.talkify.domain.multirole
+
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleLimits
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.Role
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+
+/** 只根据用户确认的名单追加角色。分配结果随方案保存，不依赖下次请求的人物出场顺序。 */
+object Casting {
+    private fun VoiceInfo.matches(anchor: VoiceInfo) =
+        language == anchor.language && group == anchor.group && sampleRate == anchor.sampleRate
+
+    /** 新方案从当前音色出发，优先选择同语言、同组、同采样率的不同声音。 */
+    fun seed(profile: ReadingProfile, catalog: List<VoiceInfo>, preferredId: String?): ReadingProfile {
+        val anchorId = profile.narratorVoice?.voiceId ?: preferredId
+        val anchor = catalog.firstOrNull { it.voiceId == anchorId } ?: catalog.firstOrNull() ?: return profile
+        val narrator = profile.narratorVoice ?: VoiceRef(anchor.voiceId)
+        val alternatives = catalog.asSequence().filter { it.matches(anchor) && it.voiceId.isNotBlank() }
+            .map { VoiceRef(it.voiceId) }.filter { it != narrator }.distinct()
+        val dialogue = profile.defaultRoleVoice ?: alternatives.firstOrNull() ?: narrator
+        return profile.copy(
+            narratorVoice = narrator,
+            defaultRoleVoice = dialogue,
+            responseVoice = profile.responseVoice ?: alternatives.firstOrNull { it != dialogue },
+        )
+    }
+
+    /** 先让每个新人物有不同的声音，尽量留出旁白。没有相同分组的候选时仍可用基础配音。 */
+    fun voicePool(profile: ReadingProfile, catalog: List<VoiceInfo>): List<VoiceRef> {
+        val primary = profile.defaultRoleVoice ?: return emptyList()
+        val narrator = profile.narratorVoice
+        val anchor = catalog.firstOrNull { it.voiceId == primary.voiceId }
+        val used = profile.roles.mapNotNullTo(mutableSetOf()) { it.voice }
+        val pool = linkedSetOf(primary)
+        if (anchor != null) {
+            catalog.asSequence()
+                .filter { it.matches(anchor) }
+                .filter { it.voiceId.isNotBlank() && it.voiceId != narrator?.voiceId }
+                .mapTo(pool) { VoiceRef(it.voiceId) }
+        }
+        if (narrator != null) pool.add(narrator)
+        val (fresh, reused) = pool.partition { it !in used }
+        return fresh + reused
+    }
+
+    fun suggestions(plan: SpeechPlan): List<String> = plan.analysis.asSequence()
+        .mapNotNull { it.speakerLabel }
+        .distinctBy(MultiRoleValidator::normalizeForMatch)
+        .toList()
+
+    fun assign(profile: ReadingProfile, names: List<String>, voices: List<VoiceRef>): ReadingProfile {
+        if (voices.isEmpty()) return profile
+        val known = profile.roles.flatMap { it.aliases + it.name }
+            .mapTo(mutableSetOf(), MultiRoleValidator::normalizeForMatch)
+        val additions = names.asSequence()
+            .filter { known.add(MultiRoleValidator.normalizeForMatch(it)) }
+            .take(MultiRoleLimits.MAX_ROLES_PER_PROFILE - profile.roles.size)
+            .mapIndexed { index, name ->
+                Role(MultiRoleValidator.newRoleId(), name, voice = voices[index % voices.size])
+            }.toList()
+        return profile.copy(roles = profile.roles + additions)
+    }
+}

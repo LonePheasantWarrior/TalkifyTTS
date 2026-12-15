@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.domain.multirole
 
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
 
 /**
@@ -20,5 +21,21 @@ object MultiRoleParser {
         text: String,
         profile: ReadingProfile,
         maxTextCodePoints: Int = MAX_TEXT_CODE_POINTS,
-    ): ParsedReading = SpeechPlanBuilder.parse(text, profile, maxTextCodePoints)
+    ): ParsedReading {
+        val codePoints = text.codePointCount(0, text.length)
+        if (codePoints > maxTextCodePoints) {
+            return ParsedReading(
+                profileId = profile.id,
+                plan = SpeechPlanBuilder.narrationFallback(
+                    text, profile,
+                    PlanWarnings(budgetExceeded = true),
+                ),
+                speechCount = 0,
+            )
+        }
+        return when (profile.mode) {
+            ReadingMode.NOVEL -> NovelParser.parse(text, profile)
+            ReadingMode.SCRIPT -> ScriptParser.parse(text, profile)
+        }
+    }
 }

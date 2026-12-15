@@ -111,6 +111,7 @@ object MultiRoleValidator {
         val voiceRefs = buildList {
             add(profile.narratorVoice)
             add(profile.defaultRoleVoice)
+            if (profile.mode == ReadingMode.NOVEL) profile.responseVoice?.let { add(it) }
             addAll(profile.roles.map { it.voice })
         }
         if (voiceRefs.any { it == null || it.voiceId.isBlank() }) {

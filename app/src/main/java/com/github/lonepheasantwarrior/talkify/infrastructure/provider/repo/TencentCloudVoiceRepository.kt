@@ -19,6 +19,7 @@ class TencentCloudVoiceRepository(
             voiceId = id,
             displayName = displayName,
             group = group,
+            language = language,
             sampleRate = parseSampleRate(sampleRate)
         )
 

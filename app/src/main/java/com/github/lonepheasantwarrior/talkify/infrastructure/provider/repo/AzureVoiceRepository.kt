@@ -14,5 +14,5 @@ class AzureVoiceRepository(
     expectedProviderId = ProviderIds.Azure.providerId
 ) {
     override fun VoiceXmlEntry.toVoiceInfo(): VoiceInfo =
-        VoiceInfo(voiceId = id, displayName = displayName)
+        VoiceInfo(voiceId = id, displayName = displayName, language = id.substringBeforeLast('-'))
 }

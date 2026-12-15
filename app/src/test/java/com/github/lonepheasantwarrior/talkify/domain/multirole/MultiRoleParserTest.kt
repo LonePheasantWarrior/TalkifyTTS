@@ -229,8 +229,8 @@ class MultiRoleParserTest {
         // 相邻两句同角色/同音色（中间无旁白文本）应合并为一次供应商调用
         val text = "“走。”“好。”"
         val analysis = listOf(
-            AnalyzedSegment(0, 3, SegmentKind.SPEECH, RoleId("r_张三"), "张三", false, "voice_张三", AttributionReason.LEFT_LABEL),
-            AnalyzedSegment(3, 6, SegmentKind.SPEECH, RoleId("r_张三"), "张三", false, "voice_张三", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(0, 3, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(3, 6, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
         )
         val plan = SpeechPlanBuilder.build(text, analysis, p)
         assertEquals(1, plan.segments.size)

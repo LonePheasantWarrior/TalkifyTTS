@@ -7,6 +7,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIs
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssueCode
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
@@ -22,8 +23,9 @@ object MultiRoleRuntimeValidator {
     data class Result(
         val issues: List<MultiRoleIssue>,
         val audioConfig: AudioConfig?,
+        val negotiated: Boolean = false,
     ) {
-        val ok: Boolean get() = issues.isEmpty() && audioConfig != null
+        val ok: Boolean get() = issues.isEmpty() && (audioConfig != null || negotiated)
     }
 
     /** UI/检查页使用：创建临时 Provider 后释放，不泄漏资源。 */
@@ -81,10 +83,12 @@ object MultiRoleRuntimeValidator {
         }
 
         val issues = staticIssues.toMutableList()
+        var negotiated = false
         val formats = mutableListOf<AudioConfig>()
         val voices = buildList {
             profile.narratorVoice?.let { add(it.voiceId) }
             profile.defaultRoleVoice?.let { add(it.voiceId) }
+            if (profile.mode == ReadingMode.NOVEL) profile.responseVoice?.let { add(it.voiceId) }
             addAll(profile.roles.mapNotNull { role -> role.voice?.voiceId })
         }.filter { it.isNotBlank() }.distinct()
 
@@ -95,6 +99,7 @@ object MultiRoleRuntimeValidator {
                 VoiceOutputCapability.Unknown
             }
             when (capability) {
+                VoiceOutputCapability.Negotiated -> negotiated = true
                 is VoiceOutputCapability.Known -> formats += capability.audioConfig
                 is VoiceOutputCapability.Unsupported -> {
                     val code = when (capability.reason) {
@@ -114,6 +119,6 @@ object MultiRoleRuntimeValidator {
             issues += MultiRoleIssue(MultiRoleIssueCode.OUTPUT_FORMAT_MISMATCH, profile.id)
         }
         val audioConfig = distinctFormats.singleOrNull()?.takeIf { issues.isEmpty() }
-        return Result(issues, audioConfig)
+        return Result(issues, audioConfig, negotiated)
     }
 }
