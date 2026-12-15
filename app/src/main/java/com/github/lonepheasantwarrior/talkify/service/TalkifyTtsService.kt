@@ -734,30 +734,30 @@ class TalkifyTtsService : TextToSpeechService() {
         request: SynthesisRequest?,
         callback: SynthesisCallback?,
     ) {
+        val generationAtStart = stopGeneration.get()
         if (request == null || callback == null) {
             TtsLogger.e("onSynthesizeText: null request or callback")
             return
         }
-        processRequestSynchronously(request, callback)
+        processRequestSynchronously(request, callback, generationAtStart)
     }
 
     private fun processRequestSynchronously(
         request: SynthesisRequest,
         callback: SynthesisCallback,
+        generationAtStart: Long,
     ) = runBlocking {
+        val cancelled = AtomicBoolean(false)
+        val requestStopped = { cancelled.get() || isStopped.get() || stopGeneration.get() != generationAtStart }
+        if (requestStopped()) return@runBlocking
+        val consumer = SynthesisCallbackConsumer(callback, requestStopped)
         val text = request.charSequenceText?.toString()
         val startNanos = System.nanoTime()
-        val generationAtStart = stopGeneration.get()
-
-        if (isStopped.get()) {
-            reportCallbackError(callback, TextToSpeech.ERROR_INVALID_REQUEST)
-            return@runBlocking
-        }
         if (text.isNullOrBlank()) {
             val attempt = TtsTelemetryTracker.begin(mainProviderId(), 0)
             attempt.markIgnored("empty_text")
             attempt.report()
-            callback.done()
+            consumer.complete()
             return@runBlocking
         }
 
@@ -778,7 +778,6 @@ class TalkifyTtsService : TextToSpeechService() {
         }
         val attempt = TtsTelemetryTracker.begin(target.providerId, text.length)
         if (target.profile != null) attempt.markMultiRole()
-        val cancelled = AtomicBoolean(false)
         var provider: TtsProviderApi? = null
         var bridge: SynthesisDeliveryBridge? = null
         var requestScope: CoroutineScope? = null
@@ -788,6 +787,10 @@ class TalkifyTtsService : TextToSpeechService() {
         try {
             attempt.updateTextLength(text.length)
             attempt.markPreparationStarted()
+            if (requestStopped()) {
+                attempt.markCancelled("stopped_before_start")
+                return@runBlocking
+            }
 
             acquireWakeLock()
             acquireWifiLock()
@@ -797,7 +800,7 @@ class TalkifyTtsService : TextToSpeechService() {
             val providerInstance = lease?.provider
             if (lease == null || providerInstance == null) {
                 attempt.markError("no_provider", TtsTelemetryTracker.STAGE_PREPARATION)
-                reportCallbackError(callback, TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
+                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
                 notifyOnce("no_provider", getString(R.string.tts_error_provider_not_ready))
                 return@runBlocking
             }
@@ -805,19 +808,13 @@ class TalkifyTtsService : TextToSpeechService() {
             val config = target.config
             if (config == null) {
                 attempt.markError("config_unavailable", TtsTelemetryTracker.STAGE_PREPARATION)
-                reportCallbackError(callback, TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
+                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
                 return@runBlocking
             }
             if (!providerInstance.isConfigured(config)) {
                 attempt.markError("not_configured", TtsTelemetryTracker.STAGE_PREPARATION)
-                reportCallbackError(callback, TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
+                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
                 notifyOnce("not_configured", getString(R.string.tts_error_config_not_ready))
-                return@runBlocking
-            }
-
-            if (generationAtStart != stopGeneration.get()) {
-                attempt.markCancelled("stopped_before_start")
-                callback.done()
                 return@runBlocking
             }
 
@@ -829,7 +826,7 @@ class TalkifyTtsService : TextToSpeechService() {
             }
             if (!plan.hasReadableContent || plan.segments.isEmpty()) {
                 attempt.markError("no_readable_text", TtsTelemetryTracker.STAGE_SYNTHESIS)
-                reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+                consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 return@runBlocking
             }
 
@@ -878,7 +875,7 @@ class TalkifyTtsService : TextToSpeechService() {
                     expectedAudioConfig = expectedAudioConfig,
                     timeoutMs = REQUEST_TIMEOUT_MS,
                 ),
-                isCancelled = { cancelled.get() || isStopped.get() },
+                isCancelled = requestStopped,
             )
             producer = producerJob
             val active = ActiveRequest(
@@ -889,38 +886,39 @@ class TalkifyTtsService : TextToSpeechService() {
                 cancelled = cancelled,
             )
             activeRequest = active
-            if (isStopped.get() || generationAtStart != stopGeneration.get()) {
+            if (requestStopped()) {
                 active.cancel()
             }
 
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000
             val remainingMs = (REQUEST_TIMEOUT_MS - elapsedMs).coerceAtLeast(0)
-            val result = SynthesisCallbackConsumer(callback).deliver(
-                deliveryBridge,
-                remainingMs,
-                isCancelled = { cancelled.get() || isStopped.get() },
-            )
+            val result = consumer.deliver(deliveryBridge, remainingMs)
             finalStatus = result.status
             if (result.providerCompleted) attempt.markProviderCompleted()
             result.firstSampleRate?.let { attempt.markFirstAudio(it) }
             attempt.recordAudioDelivered(result.audioBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
 
+            if (requestStopped()) {
+                attempt.markCancelled()
+                return@runBlocking
+            }
             when (result.status) {
                 SynthesisCallbackConsumer.Status.SUCCESS -> {
-                    val doneResult = callback.done()
-                    if (doneResult != TextToSpeech.SUCCESS) {
-                        // 框架已进入终态，不再补报 error()（Android 契约）
-                        attempt.markFrameworkFailure("done_$doneResult")
-                        attempt.markSuccess()
-                    } else {
-                        attempt.markSuccess()
+                    val doneResult = consumer.complete()
+                    if (doneResult == null) {
+                        attempt.markCancelled()
+                        return@runBlocking
                     }
+                    if (doneResult != TextToSpeech.SUCCESS) {
+                        attempt.markFrameworkFailure("done_$doneResult")
+                    }
+                    attempt.markSuccess()
                 }
 
                 SynthesisCallbackConsumer.Status.TIMEOUT -> {
                     attempt.markTimeout()
                     stopProviderQuietly(providerInstance)
-                    reportCallbackError(callback, TextToSpeech.ERROR_NETWORK_TIMEOUT)
+                    consumer.fail(TextToSpeech.ERROR_NETWORK_TIMEOUT)
                     notifyOnce(
                         "request_timeout",
                         TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_NETWORK_TIMEOUT)
@@ -930,7 +928,7 @@ class TalkifyTtsService : TextToSpeechService() {
                 SynthesisCallbackConsumer.Status.ERROR -> {
                     attempt.markError("synthesis_error", TtsTelemetryTracker.STAGE_SYNTHESIS)
                     stopProviderQuietly(providerInstance)
-                    reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+                    consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     val message = if (profile != null) {
                         getString(R.string.multirole_error_synthesis_failed)
                     } else {
@@ -945,7 +943,7 @@ class TalkifyTtsService : TextToSpeechService() {
                 SynthesisCallbackConsumer.Status.FORMAT_MISMATCH -> {
                     attempt.markError("audio_format_mismatch", TtsTelemetryTracker.STAGE_SYNTHESIS)
                     stopProviderQuietly(providerInstance)
-                    reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+                    consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     notifyOnce(
                         "format_mismatch",
                         getString(R.string.multirole_error_audio_format)
@@ -955,7 +953,7 @@ class TalkifyTtsService : TextToSpeechService() {
                 SynthesisCallbackConsumer.Status.NO_AUDIO -> {
                     attempt.markError("empty_audio", TtsTelemetryTracker.STAGE_SYNTHESIS)
                     stopProviderQuietly(providerInstance)
-                    reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+                    consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 }
 
                 SynthesisCallbackConsumer.Status.FRAMEWORK_REJECTED -> {
@@ -964,25 +962,32 @@ class TalkifyTtsService : TextToSpeechService() {
                     )
                     attempt.markSuccess()
                     stopProviderQuietly(providerInstance)
-                    reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+                    consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 }
 
                 SynthesisCallbackConsumer.Status.CANCELLED -> {
-                    attempt.markCancelled()
+                    // 用户 stop 已在上方处理；桥因线程中断等内部原因取消时没有框架 onStop。
+                    attempt.markError("delivery_cancelled")
+                    consumer.fail(TextToSpeech.ERROR_SERVICE)
                 }
             }
         } catch (_: InterruptedException) {
             TtsLogger.w("Synthesis interrupted")
             attempt.markError("InterruptedException")
-            reportCallbackError(callback, TextToSpeech.ERROR_SERVICE)
+            consumer.fail(TextToSpeech.ERROR_SERVICE)
             Thread.currentThread().interrupt()
         } catch (_: CancellationException) {
             TtsLogger.i("Synthesis cancelled")
-            attempt.markCancelled()
+            if (requestStopped()) {
+                attempt.markCancelled()
+            } else {
+                attempt.markError("synthesis_cancelled")
+                consumer.fail(TextToSpeech.ERROR_SERVICE)
+            }
         } catch (e: Exception) {
             TtsLogger.e("Critical error in processRequestSynchronously", e)
             attempt.markError(e.javaClass.simpleName)
-            reportCallbackError(callback, TextToSpeech.ERROR_SYNTHESIS)
+            consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
             notifyOnce("critical_error", getString(R.string.multirole_error_synthesis_failed))
         } finally {
             cancelled.set(true)
@@ -1002,18 +1007,6 @@ class TalkifyTtsService : TextToSpeechService() {
             scheduleForegroundIdleExit()
             releaseWifiLock()
             releaseWakeLock()
-        }
-    }
-
-    /**
-     * 框架已进入终态（STOPPED/ERROR/done）后不得再回调 error()；
-     * hasFinished() 是框架提供的唯一可靠终态查询。
-     */
-    private fun reportCallbackError(callback: SynthesisCallback, errorCode: Int) {
-        try {
-            if (!callback.hasFinished()) callback.error(errorCode)
-        } catch (_: Exception) {
-            // 框架 binder 已断开：回调失败不能拖垮合成线程
         }
     }
 
@@ -1097,8 +1090,8 @@ class TalkifyTtsService : TextToSpeechService() {
     }
 
     override fun onStop() {
-        TtsLogger.d("onStop called")
         stopGeneration.incrementAndGet()
+        TtsLogger.d("onStop called")
         cancelActiveSynthesis()
         TtsTelemetryTracker.flushMetrics()
     }

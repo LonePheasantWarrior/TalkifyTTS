@@ -10,12 +10,40 @@ import java.util.concurrent.TimeUnit
  *
  * - `start()` 最多一次；流格式由首个实际音频确立；
  * - 每个 `audioAvailable` 写入长度 <= `getMaxBufferSize()` 且按帧边界切分；
- * - 回调顺序由本类唯一决定：消费结束前不会调用 `done()`；
- *   终态调用由服务层根据 [DeliveryResult] 在本线程完成。
+ * - 每个请求独占一个实例，服务在本线程通过 [complete] 或 [fail] 提交终态。
  */
 class SynthesisCallbackConsumer(
     private val callback: SynthesisCallback,
+    private val isStopped: () -> Boolean = { false },
 ) {
+    // 仅合成线程读写。文件合成报错后 hasFinished() 仍可能为 false，不能用它去重。
+    private var terminalSubmitted = false
+
+    /** 返回框架的 done 结果；已停止或已提交终态时不再调用框架。 */
+    fun complete(): Int? = finishOnce(errorCode = null)
+
+    fun fail(errorCode: Int) {
+        finishOnce(errorCode)
+    }
+
+    private fun finishOnce(errorCode: Int?): Int? {
+        if (terminalSubmitted) return null
+        terminalSubmitted = true
+        return try {
+            // 查询框架状态可能与 stop 争用同一把锁，返回后再检查本次请求是否仍有效。
+            if (callback.hasFinished() || isStopped()) return null
+            if (errorCode != null) {
+                callback.error(errorCode)
+                // error 只记录状态。TextToSpeechService 仅为已 start 的请求兜底 done；
+                // 此时主动补调会让 FileSynthesisCallback 重复派发 onError。
+                if (callback.hasStarted() || callback.hasFinished() || isStopped()) return null
+            }
+            callback.done()
+        } catch (_: Exception) {
+            // 框架回调可能已产生副作用，不能在异常路径重试。
+            TextToSpeech.ERROR
+        }
+    }
 
     enum class Status {
         SUCCESS,
@@ -39,7 +67,7 @@ class SynthesisCallbackConsumer(
     fun deliver(
         bridge: SynthesisDeliveryBridge,
         timeoutMs: Long,
-        isCancelled: () -> Boolean,
+        isCancelled: () -> Boolean = isStopped,
     ): DeliveryResult {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(0))
         var started = false
@@ -75,6 +103,9 @@ class SynthesisCallbackConsumer(
 
                 is Event.Audio -> {
                     if (!started) {
+                        if (isCancelled()) {
+                            return DeliveryResult(Status.CANCELLED, providerCompleted, audioBytes, firstSampleRate)
+                        }
                         val startResult = callback.start(
                             event.sampleRate, event.audioFormat, event.channelCount
                         )
@@ -134,6 +165,9 @@ class SynthesisCallbackConsumer(
                         val chunkSize = if (writeLimit > 0) writeLimit else frameSize
                         var offset = 0
                         while (offset < usableBytes) {
+                            if (isCancelled()) {
+                                return DeliveryResult(Status.CANCELLED, providerCompleted, audioBytes, firstSampleRate)
+                            }
                             val size = minOf(chunkSize, usableBytes - offset)
                             val result = callback.audioAvailable(data, offset, size)
                             if (result != TextToSpeech.SUCCESS) {

@@ -2,14 +2,14 @@ package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
 import android.speech.tts.Voice
 import android.util.Base64
-import com.alibaba.dashscope.aigc.multimodalconversation.AudioParameters
-import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversation
-import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationParam
-import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationResult
-import com.alibaba.dashscope.exception.ApiException
-import com.alibaba.dashscope.exception.NoApiKeyException
-import com.alibaba.dashscope.exception.UploadFileException
-import com.alibaba.dashscope.utils.Constants
+import com.alibaba.dashscope.legacy_2x.aigc.multimodalconversation.AudioParameters
+import com.alibaba.dashscope.legacy_2x.aigc.multimodalconversation.MultiModalConversation
+import com.alibaba.dashscope.legacy_2x.aigc.multimodalconversation.MultiModalConversationParam
+import com.alibaba.dashscope.legacy_2x.aigc.multimodalconversation.MultiModalConversationResult
+import com.alibaba.dashscope.legacy_2x.exception.ApiException
+import com.alibaba.dashscope.legacy_2x.exception.NoApiKeyException
+import com.alibaba.dashscope.legacy_2x.exception.UploadFileException
+import com.alibaba.dashscope.legacy_2x.utils.Constants
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
