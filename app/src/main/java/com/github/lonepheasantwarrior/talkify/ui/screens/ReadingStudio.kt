@@ -153,7 +153,14 @@ internal fun ScriptEditor(
                 Text(stringResource(if (editing) R.string.studio_done else R.string.studio_edit))
             }
         }
-        if (!editing) return@Column
+        if (!editing) {
+            if (text.isBlank()) {
+                OutlinedButton(onClick = { onText(sample) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.multirole_use_sample))
+                }
+            }
+            return@Column
+        }
         OutlinedTextField(
             value = text, onValueChange = onText, modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.studio_input)) },
@@ -162,8 +169,8 @@ internal fun ScriptEditor(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.studio_privacy), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { onText(if (text.isEmpty()) sample else "") }) {
-                Text(stringResource(if (text.isEmpty()) R.string.multirole_use_sample else R.string.studio_clear))
+            TextButton(onClick = { onText(if (text.isBlank()) sample else "") }) {
+                Text(stringResource(if (text.isBlank()) R.string.multirole_use_sample else R.string.studio_clear))
             }
         }
     }
@@ -184,16 +191,17 @@ internal fun LazyListScope.readingResults(
     }
     val names = Casting.suggestions(plan)
     val available = MultiRoleLimits.MAX_ROLES_PER_PROFILE - profile.roles.size
+    val canAssign = names.isNotEmpty() && available > 0
     val warning = when {
         plan.warnings.limitExceeded || plan.warnings.budgetExceeded -> R.string.multirole_analysis_limit
         plan.warnings.unclosedQuote -> R.string.multirole_analysis_unclosed
         !plan.hasReadableContent -> R.string.multirole_preview_no_text
         else -> null
     }
-    if (warning != null || (names.isNotEmpty() && available > 0)) item {
+    if (warning != null || canAssign) item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (warning != null) Text(stringResource(warning), color = MaterialTheme.colorScheme.tertiary)
-            if (names.isNotEmpty() && available > 0) {
+            if (canAssign) {
                 var choosing by remember(plan) { mutableStateOf(false) }
                 if (choosing) {
                     CastingDialog(names, available, { choosing = false }) {
@@ -204,7 +212,7 @@ internal fun LazyListScope.readingResults(
                 FilledTonalButton(
                     onClick = { choosing = true },
                     enabled = profile.defaultRoleVoice != null && profile.narratorVoice != null,
-                ) { Text(stringResource(R.string.studio_assign, names.size)) }
+                ) { Text(stringResource(R.string.studio_assign, minOf(names.size, available))) }
             }
         }
     }

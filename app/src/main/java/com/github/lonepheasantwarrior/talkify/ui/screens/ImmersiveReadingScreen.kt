@@ -187,9 +187,6 @@ fun ImmersiveReadingScreen(
         settingsScroll.scrollToItem(0)
         readingScroll.scrollToItem(0)
     }
-    LaunchedEffect(profile, state.previewText) {
-        if (profile != null && state.previewText.isNotBlank()) viewModel.analyzeText(state.previewText)
-    }
 
     LaunchedEffect(state.editingProfile?.id, state.editingProfile?.providerId) {
         state.editingProfile?.providerId?.let(viewModel::loadVoices)

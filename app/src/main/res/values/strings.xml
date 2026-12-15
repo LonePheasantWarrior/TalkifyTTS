@@ -88,6 +88,7 @@
     <string name="studio_choose_hint">仅添加勾选的名字，优先分配不同音色，不足时轮用。还可添加 %1$d 人。</string>
     <string name="studio_confirm">分配给 %1$d 人</string>
     <string name="studio_default_name">故事现场</string>
+    <string name="studio_analysis_failed">文字分段失败，请更换原文后重试。</string>
     <string name="studio_saved">配音已保存</string>
     <string name="studio_revert">还原</string>
     <string name="studio_save">保存方案</string>

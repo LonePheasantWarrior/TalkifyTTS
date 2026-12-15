@@ -44,6 +44,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -64,7 +67,7 @@ data class ImmersiveReadingState(
     val validationIssues: List<MultiRoleIssue> = emptyList(),
     val busy: Boolean = false,
     val draft: ReadingProfile? = null,
-    val dirty: Boolean = false,
+    val initialDraft: ReadingProfile? = null,
     val analysis: ParsedReading? = null,
     /** 试听原文只保存在 ViewModel 内存中，不写入 SavedStateHandle/持久存储。 */
     val previewText: String = "",
@@ -76,7 +79,10 @@ data class ImmersiveReadingState(
 ) {
     val settings: MultiRoleSettings get() = storage.settings
     val editingProfile: ReadingProfile? get() = draft ?: settings.activeProfile()
+    val dirty: Boolean get() = draft != null && draft != (settings.activeProfile() ?: initialDraft)
     val creating: Boolean get() = draft != null && draft.id != settings.activeProfileId
+    internal val pendingReading: Pair<ReadingProfile, String>?
+        get() = if (analysis != null || previewText.isBlank()) null else editingProfile?.let { it to previewText }
     val failureAvailable: Boolean get() = storage.failure != null
 }
 
@@ -99,13 +105,13 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
 
     private val runtimeGeneration = AtomicLong(0)
     private var runtimeJob: Job? = null
-    private var analysisJob: Job? = null
     private var previewPreparation: Job? = null
     private var voicePreparation: Job? = null
     private var previewPlayer: MultiRolePreviewPlayer? = null
     private var voicePreviewPlayer: TtsPreviewPlayer? = null
 
     init {
+        viewModelScope.launch { observeReading() }
         viewModelScope.launch {
             val main = withContext(Dispatchers.IO) {
                 appConfigRepository.getSelectedProviderId() ?: TtsProviderRegistry.defaultProvider.id
@@ -126,12 +132,12 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 val changeSample = previous.previewText == sampleFor(previous.editingProfile) &&
                     previous.editingProfile?.mode != next?.mode
                 if (previous.editingProfile != next || changeSample) {
-                    clearAnalysis()
                     stopPreview()
                 }
                 _uiState.update { it.copy(
                     loading = false, storage = storage, draft = draft,
-                    dirty = draft != null && previous.dirty,
+                    analysis = it.analysis.takeIf { _ -> it.editingProfile == next && !changeSample },
+                    initialDraft = if (empty) previous.initialDraft ?: draft else null,
                     previewText = if (it.loading || changeSample) sampleFor(next) else it.previewText,
                 ) }
                 scheduleRuntimeCheck(storage)
@@ -156,32 +162,30 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
     }
 
     private suspend fun loadVoicesBlocking(providerId: String, force: Boolean = false) {
-        if (!force) {
-            val current = _uiState.value.voices[providerId]
-            if (current?.loading == true || (current != null && current.voices.isNotEmpty())) return
-        }
         _uiState.update {
-            it.copy(voices = it.voices + (providerId to VoiceLoadState(loading = true)))
+            val current = it.voices[providerId] ?: VoiceLoadState()
+            if (current.loading || (!force && current.voices.isNotEmpty())) return
+            it.copy(voices = it.voices + (providerId to current.copy(loading = true)))
         }
         val provider = TtsProviderRegistry.getProvider(providerId)
-        val repository = TtsProviderFactory.createVoiceRepository(providerId, app)
-        val loaded = try {
-            if (provider == null || repository == null) {
-                emptyList()
-            } else {
-                withContext(Dispatchers.IO) { repository.getVoicesForProvider(provider) }
-            }
+        val voices = try {
+            val repository = TtsProviderFactory.createVoiceRepository(providerId, app)
+            if (provider == null || repository == null) mutableListOf()
+            else repository.getVoicesForProvider(provider).filterTo(mutableListOf()) { it.voiceId.isNotBlank() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             TtsLogger.e("Failed to load voices for $providerId", e, logTag)
-            emptyList()
+            mutableListOf<VoiceInfo>()
         }
-        // OpenAI 兼容配置中的自定义声音 ID 是当前真实可能生效的声音，显式列出，
-        // 不把它伪装成预置音色；可用性/格式由供应商能力校验。
-        val voices = loaded.toMutableList()
-        val providerConfig = TtsProviderFactory.createConfigRepository(providerId, app)
-            ?.getConfig(providerId)
+        val providerConfig = try {
+            TtsProviderFactory.createConfigRepository(providerId, app)?.getConfig(providerId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TtsLogger.e("Failed to load voice preferences for $providerId", e, logTag)
+            null
+        }
         if (providerConfig is OpenAIConfig) {
             val custom = providerConfig.customVoiceId.trim()
             if (custom.isNotBlank() && voices.none { it.voiceId == custom }) {
@@ -199,9 +203,11 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             val draft = it.draft
             val seed = draft != null && it.creating && draft.providerId == providerId &&
                 (draft.narratorVoice == null || draft.defaultRoleVoice == null)
+            val next = if (seed && draft != null) Casting.seed(draft, voices, providerConfig?.voiceId) else draft
             it.copy(
-                analysis = if (seed) null else it.analysis,
-                draft = if (seed && draft != null) Casting.seed(draft, voices, providerConfig?.voiceId) else draft,
+                analysis = if (next != draft) null else it.analysis,
+                initialDraft = if (seed && it.initialDraft == draft) next else it.initialDraft,
+                draft = next,
                 voices = it.voices + (providerId to VoiceLoadState(
                     loading = false,
                     voices = voices,
@@ -230,14 +236,8 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { it.copy(message = null) }
     }
 
-    private fun clearAnalysis() {
-        analysisJob?.cancel()
-        _uiState.update { it.copy(analysis = null) }
-    }
-
     fun setPreviewText(text: String) {
         if (text != _uiState.value.previewText) {
-            analysisJob?.cancel()
             stopPreview()
         }
         _uiState.update {
@@ -259,14 +259,13 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             return
         }
         stopPreview()
-        clearAnalysis()
         val draft = ReadingProfile(
             MultiRoleValidator.newProfileId(),
             uniqueProfileName(app.getString(R.string.studio_default_name), state.settings.profiles),
             state.defaultProviderId,
         )
         _uiState.update {
-            it.copy(draft = draft, dirty = true,
+            it.copy(draft = draft, initialDraft = null, analysis = null,
                 previewText = if (it.previewText == sampleFor(it.editingProfile)) sampleFor(draft) else it.previewText)
         }
     }
@@ -354,7 +353,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             }
             handleUpdateResult(result)
             if (result is MultiRoleUpdateResult.Success) {
-                _uiState.update { it.copy(storage = MultiRoleState(result.settings), draft = null, dirty = false) }
+                _uiState.update { it.copy(storage = MultiRoleState(result.settings), draft = null, initialDraft = null) }
                 showMessage(app.getString(if (enable) R.string.multirole_enabled_message else R.string.studio_saved), false)
             }
         }
@@ -362,10 +361,9 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
 
     fun discardChanges() {
         stopPreview()
-        clearAnalysis()
         _uiState.update {
             val sample = it.previewText == sampleFor(it.editingProfile)
-            it.copy(draft = null, dirty = false,
+            it.copy(draft = null, initialDraft = null, analysis = null,
                 previewText = if (sample) sampleFor(it.settings.activeProfile()) else it.previewText)
         }
     }
@@ -445,7 +443,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             }
             handleUpdateResult(result)
             if (result is MultiRoleUpdateResult.Success) {
-                loadVoicesBlocking(newProviderId)
+                withContext(Dispatchers.IO) { loadVoicesBlocking(newProviderId) }
                 showMessage(app.getString(R.string.multirole_profile_copied), error = false)
             }
         }
@@ -514,9 +512,8 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         val candidate = transform(profile)
         if (candidate == profile) return
         stopPreview()
-        clearAnalysis()
         val changed = candidate != state.settings.activeProfile()
-        _uiState.update { it.copy(draft = candidate.takeIf { changed }, dirty = changed) }
+        _uiState.update { it.copy(draft = candidate.takeIf { changed }, analysis = null) }
     }
 
     fun resetCorruptedSettings() {
@@ -534,29 +531,26 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
 
     // ==================== 分析/试听 ====================
 
-    fun analyzeText(text: String) {
-        val profile = _uiState.value.editingProfile
-        if (profile == null) {
-            showMessage(app.getString(R.string.multirole_preview_need_profile), error = true)
-            return
-        }
-        analysisJob?.cancel()
-        analysisJob = viewModelScope.launch {
-            try {
-                delay(220)
-                val parsed = withContext(Dispatchers.Default) {
-                    MultiRoleParser.parse(text, profile)
+    private suspend fun observeReading() {
+        uiState.map { it.pendingReading }
+            .distinctUntilChanged()
+            .collectLatest { pending ->
+                val (profile, text) = pending ?: return@collectLatest
+                try {
+                    delay(220)
+                    val parsed = withContext(Dispatchers.Default) {
+                        MultiRoleParser.parse(text, profile)
+                    }
+                    _uiState.update {
+                        if (it.previewText == text && it.editingProfile == profile) it.copy(analysis = parsed) else it
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    TtsLogger.e("MultiRole analysis failed: ${e.javaClass.simpleName}", e, logTag)
+                    showMessage(app.getString(R.string.studio_analysis_failed), error = true)
                 }
-                _uiState.update {
-                    if (it.previewText == text && it.editingProfile == profile) it.copy(analysis = parsed) else it
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                TtsLogger.e("MultiRole analysis failed: ${e.javaClass.simpleName}", e, logTag)
-                showMessage(app.getString(R.string.multirole_save_failed), error = true)
             }
-        }
     }
 
     fun playPreview(segment: AnalyzedSegment? = null) {
