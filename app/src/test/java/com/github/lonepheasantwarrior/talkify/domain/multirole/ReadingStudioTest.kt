@@ -21,6 +21,13 @@ class ReadingStudioTest {
         assertEquals(text, reading.plan.segments.joinToString("") { text.substring(it.start, it.endExclusive) })
     }
 
+    @Test fun pastedUnicodeSeparatorsPreserveEachSpeakerAndSource() {
+        val text = "阿晴：好！\u2028小林：出发。\u2029旁白：天亮了。"
+        val plan = MultiRoleParser.parse(text, profile).plan
+        assertEquals(listOf("q", "d", "n"), plan.segments.map { it.voiceId })
+        assertEquals(text, plan.segments.joinToString("") { text.substring(it.start, it.endExclusive) })
+    }
+
     @Test fun invalidLabelsDoNotCreateRoles() {
         val text = "12:30\nhttps://example.org\n：空\n小林：…\n旁白：天亮了。\n" + "人".repeat(41) + "：好"
         val plan = MultiRoleParser.parse(text, profile).plan

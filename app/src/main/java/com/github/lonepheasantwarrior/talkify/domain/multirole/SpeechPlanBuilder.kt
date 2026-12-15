@@ -80,34 +80,33 @@ object SpeechPlanBuilder {
         profile: ReadingProfile,
         warnings: PlanWarnings = PlanWarnings(),
     ): SpeechPlan {
-        val readable = MultiRoleValidator.hasReadableContent(text)
-        if (analysis.isEmpty()) {
-            return SpeechPlan(
-                text = text,
-                segments = emptyList(),
-                analysis = emptyList(),
-                warnings = warnings,
-                hasReadableContent = readable,
-            )
+        // 先检查来源区间，再读取字符。回退时预览和实际合成必须使用同一份旁白计划。
+        val segments = ArrayList<SpeechSegment>()
+        var cursor = 0
+        for (part in analysis) {
+            val end = part.endExclusive
+            if (part.start != cursor || end <= cursor || end > text.length) {
+                return narrationFallback(text, profile, warnings)
+            }
+            cursor = end
+            val last = segments.lastOrNull()
+            if (!MultiRoleValidator.hasReadableContent(text, part.start, end)) {
+                // 开头的标点随首个可读段；其余附到左侧。
+                if (last != null) segments[segments.lastIndex] = last.copy(endExclusive = end)
+                continue
+            }
+            val kind = if (part.narrationFallback) SegmentKind.NARRATION else part.kind
+            if (last != null && last.voiceId == part.voiceId && last.roleId == part.roleId && last.kind == kind) {
+                segments[segments.lastIndex] = last.copy(endExclusive = end)
+            } else {
+                segments += SpeechSegment(last?.endExclusive ?: 0, end, kind, part.roleId, part.voiceId)
+            }
         }
-
-        if (!readable) {
-            // 没有可发声文本时保留完整原文；服务层按既有契约报错/结束，不伪造音频
-            val segment = SpeechSegment(0, text.length, SegmentKind.NARRATION, null, narratorVoice(profile))
-            return SpeechPlan(text, listOf(segment), analysis, warnings, hasReadableContent = false)
+        if (cursor != text.length) return narrationFallback(text, profile, warnings)
+        if (segments.isEmpty()) {
+            return narrationFallback(text, profile, warnings).copy(analysis = analysis)
         }
-
-        val initial = analysis.map {
-            SpeechSegment(it.start, it.endExclusive, if (it.narrationFallback) SegmentKind.NARRATION else it.kind, it.roleId, it.voiceId)
-        }
-        val attached = attachUnreadableSpans(text, initial)
-        val merged = mergeAdjacentSameVoice(attached)
-        if (!coversExactlyOnce(merged, text.length)) {
-            // 防御性兜底：任何内部错误都退回旁白完整原文，绝不截断
-            val segment = SpeechSegment(0, text.length, SegmentKind.NARRATION, null, narratorVoice(profile))
-            return SpeechPlan(text, listOf(segment), analysis, warnings, hasReadableContent = true)
-        }
-        return SpeechPlan(text, merged, analysis, warnings, hasReadableContent = true)
+        return SpeechPlan(text, segments, analysis, warnings, hasReadableContent = true)
     }
 
     /** 片段试听保留全篇分析时的归属；单独重解析会丢失引号前后的说话人。 */
@@ -163,55 +162,4 @@ object SpeechPlanBuilder {
     }
 
     fun narratorVoice(profile: ReadingProfile): String = profile.narratorVoice?.voiceId.orEmpty()
-
-    private fun attachUnreadableSpans(text: String, segments: List<SpeechSegment>): List<SpeechSegment> {
-        val result = ArrayList<SpeechSegment>(segments.size)
-        var pendingStart: Int? = null
-        for (segment in segments) {
-            val spanText = text.substring(segment.start, segment.endExclusive)
-            if (!MultiRoleValidator.hasReadableContent(spanText)) {
-                if (result.isNotEmpty()) {
-                    val last = result.removeAt(result.lastIndex)
-                    result += last.copy(endExclusive = segment.endExclusive)
-                } else if (pendingStart == null) {
-                    pendingStart = segment.start
-                }
-            } else {
-                result += segment.copy(start = pendingStart ?: segment.start)
-                pendingStart = null
-            }
-        }
-        if (result.isEmpty() && pendingStart != null) {
-            // 全部为纯标点：保留完整区间，由 hasReadableContent 判断不合成
-            result += SpeechSegment(pendingStart, text.length, SegmentKind.NARRATION, null, "")
-        }
-        return result
-    }
-
-    private fun mergeAdjacentSameVoice(segments: List<SpeechSegment>): List<SpeechSegment> {
-        val result = ArrayList<SpeechSegment>(segments.size)
-        for (segment in segments) {
-            val last = result.lastOrNull()
-            if (last != null &&
-                last.endExclusive == segment.start &&
-                last.voiceId == segment.voiceId &&
-                last.roleId == segment.roleId &&
-                last.kind == segment.kind
-            ) {
-                result[result.lastIndex] = last.copy(endExclusive = segment.endExclusive)
-            } else {
-                result += segment
-            }
-        }
-        return result
-    }
-
-    private fun coversExactlyOnce(segments: List<SpeechSegment>, textLength: Int): Boolean {
-        var cursor = 0
-        for (segment in segments) {
-            if (segment.start != cursor || segment.endExclusive <= segment.start) return false
-            cursor = segment.endExclusive
-        }
-        return cursor == textLength
-    }
 }

@@ -229,13 +229,22 @@ class MultiRoleParserTest {
         // 相邻两句同角色/同音色（中间无旁白文本）应合并为一次供应商调用
         val text = "“走。”“好。”"
         val analysis = listOf(
-            AnalyzedSegment(0, 3, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
-            AnalyzedSegment(3, 6, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(0, 4, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(4, text.length, SegmentKind.SPEECH, RoleId("r_张三"), "张三", ReadingLayer.CHARACTER, "voice_张三", AttributionReason.LEFT_LABEL),
         )
         val plan = SpeechPlanBuilder.build(text, analysis, p)
         assertEquals(1, plan.segments.size)
         assertEquals(0, plan.segments.first().start)
         assertEquals(text.length, plan.segments.first().endExclusive)
+        assertEquals("voice_张三", plan.segments.single().voiceId)
+        assertEquals(RoleId("r_张三"), plan.segments.single().roleId)
+        for (invalid in listOf(emptyList(), analysis.take(1), analysis.drop(1),
+            listOf(analysis.first().copy(endExclusive = text.length + 1)))) {
+            val fallback = SpeechPlanBuilder.build(text, invalid, p)
+            assertEquals(ReadingLayer.NARRATOR, fallback.analysis.single().layer)
+            assertEquals(p.narratorVoice?.voiceId, fallback.segments.single().voiceId)
+            assertPlanInvariants(text, fallback)
+        }
         // 解析器不会跨旁白合并：旁白音色与角色音色不同时保持两段台词
         val parsed = MultiRoleParser.parse("张三说：“走。”三哥说：“好。”", p).plan
         assertEquals(2, parsed.segments.count { it.kind == SegmentKind.SPEECH })

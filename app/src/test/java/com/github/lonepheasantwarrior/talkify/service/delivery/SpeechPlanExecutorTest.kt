@@ -318,10 +318,11 @@ class SpeechPlanExecutorTest {
         val text = "。“你好”。"
         val analysis = listOf(
             AnalyzedSegment(0, 1, SegmentKind.NARRATION, null, null, ReadingLayer.NARRATOR, "n", null),
-            AnalyzedSegment(1, 4, SegmentKind.SPEECH, null, "张三", ReadingLayer.CHARACTER, "v", AttributionReason.LEFT_LABEL),
-            AnalyzedSegment(4, 5, SegmentKind.NARRATION, null, null, ReadingLayer.NARRATOR, "n", null),
+            AnalyzedSegment(1, 5, SegmentKind.SPEECH, null, "张三", ReadingLayer.CHARACTER, "v", AttributionReason.LEFT_LABEL),
+            AnalyzedSegment(5, text.length, SegmentKind.NARRATION, null, null, ReadingLayer.NARRATOR, "n", null),
         )
         val built = SpeechPlanBuilder.build(text, analysis, profile)
+        assertEquals("v", built.segments.single().voiceId)
         assertEquals(text, built.segments.joinToString("") {
             text.substring(it.start, it.endExclusive)
         })

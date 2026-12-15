@@ -18,10 +18,12 @@ internal object ScriptParser {
         var count = 0
         while (start < text.length) {
             var end = start
-            while (end < text.length && text[end] != '\r' && text[end] != '\n') end++
+            while (end < text.length && text[end] !in "\r\n\u2028\u2029") end++
             val line = text.substring(start, end)
-            if (text.getOrNull(end) == '\r') end++
-            if (text.getOrNull(end) == '\n') end++
+            if (end < text.length) {
+                val separator = text[end++]
+                if (separator == '\r' && text.getOrNull(end) == '\n') end++
+            }
             val label = speaker(line)
             val role = label?.let { cast[MultiRoleValidator.normalizeForMatch(it)] }
             val speech = label != null && label != MultiRoleValidator.RESERVED_NARRATOR_NAME
@@ -50,12 +52,12 @@ internal object ScriptParser {
     }
 
     private fun speaker(line: String): String? {
-        val colon = line.indexOfAny(charArrayOf(':', '：'))
+        val colon = line.indexOfFirst { it == ':' || it == '：' }
         if (colon <= 0 || line.startsWith("//", colon + 1)) return null
         val name = line.substring(0, colon).trim()
         if (MultiRoleValidator.codepointCount(name) !in 1..MultiRoleLimits.MAX_NAME_CODE_POINTS ||
             name.all { it.isDigit() } || name.any { it in "。！？；，、“”「」!?,;/" }
         ) return null
-        return name.takeIf { MultiRoleValidator.hasReadableContent(line.substring(colon + 1)) }
+        return name.takeIf { MultiRoleValidator.hasReadableContent(line, colon + 1, line.length) }
     }
 }

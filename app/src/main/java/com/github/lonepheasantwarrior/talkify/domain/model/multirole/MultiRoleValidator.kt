@@ -240,9 +240,11 @@ object MultiRoleValidator {
     }
 
     /** 是否为可朗读字符：任意 Unicode 码点的字母或数字（含补充平面）。 */
-    fun hasReadableContent(text: String): Boolean {
-        var i = 0
-        while (i < text.length) {
+    fun hasReadableContent(text: String): Boolean = hasReadableContent(text, 0, text.length)
+
+    internal fun hasReadableContent(text: String, start: Int, endExclusive: Int): Boolean {
+        var i = start
+        while (i < endExclusive) {
             val cp = text.codePointAt(i)
             if (Character.isLetter(cp) || Character.isDigit(cp)) return true
             i += Character.charCount(cp)
