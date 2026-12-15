@@ -715,6 +715,7 @@ class LocalModelDownloadService : Service() {
     // ==================== 通知管理 ====================
 
     private fun createNotificationChannel() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
         val channel = android.app.NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
@@ -725,8 +726,6 @@ class LocalModelDownloadService : Service() {
         // 静音通知通道，避免下载进度更新时反复响铃
         channel.setSound(null, null)
         val manager = getSystemService(android.app.NotificationManager::class.java)
-        // 删除旧通道以应用新的 importance 等级（通道创建后不可修改）
-        manager.deleteNotificationChannel(CHANNEL_ID)
         manager.createNotificationChannel(channel)
     }
 
@@ -775,12 +774,13 @@ class LocalModelDownloadService : Service() {
     }
 
     private fun buildProgressNotification(displayName: String, progress: Int): android.app.Notification {
-        val cancelIntent = PendingIntent.getForegroundService(
-            this,
-            0,
-            Intent(this, LocalModelDownloadService::class.java).setAction(ACTION_CANCEL),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val cancel = Intent(this, LocalModelDownloadService::class.java).setAction(ACTION_CANCEL)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val cancelIntent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 0, cancel, flags)
+        } else {
+            PendingIntent.getService(this, 0, cancel, flags)
+        }
 
         val title = getString(R.string.model_downloading_title, displayName)
 

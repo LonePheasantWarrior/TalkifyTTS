@@ -20,6 +20,12 @@ class SynthesisDeliveryBridge(
     private val maxQueuedEvents: Int = DEFAULT_MAX_QUEUED_EVENTS,
 ) {
 
+    init {
+        require(maxQueuedBytes > 0 && maxQueuedEvents > 0)
+    }
+
+    enum class FailureKind { FORMAT_MISMATCH, ZERO_AUDIO, PROVIDER_ERROR, TIMEOUT }
+
     sealed interface Event {
         data class Audio(
             val data: ByteArray,
@@ -29,7 +35,7 @@ class SynthesisDeliveryBridge(
         ) : Event
 
         data object Completed : Event
-        data class Failed(val message: String) : Event
+        data class Failed(val kind: FailureKind, val message: String?) : Event
         data object Cancelled : Event
     }
 
@@ -42,7 +48,7 @@ class SynthesisDeliveryBridge(
     private var terminalPublished = false
 
     /**
-     * 发布音频；返回 false 表示桥已取消，生产者应尽快停止。
+     * 发布音频；返回 false 表示桥已取消或已结束，生产者应尽快停止。
      * 大数据按 [MAX_AUDIO_EVENT_BYTES] 切片，保证字节预算对每个事件都成立。
      */
     fun publishAudio(
@@ -51,18 +57,19 @@ class SynthesisDeliveryBridge(
         audioFormat: Int,
         channelCount: Int,
     ): Boolean {
-        if (data.isEmpty()) return true
+        if (data.isEmpty()) return lock.withLockValue { !cancelled && !terminalPublished }
         var offset = 0
         while (offset < data.size) {
-            val size = minOf(MAX_AUDIO_EVENT_BYTES, data.size - offset)
+            val size = minOf(MAX_AUDIO_EVENT_BYTES, maxQueuedBytes, data.size - offset)
             val chunk = data.copyOfRange(offset, offset + size)
             lock.lock()
             try {
-                while (!cancelled && (queue.size >= maxQueuedEvents || queuedBytes + size > maxQueuedBytes)) {
-                    // 定时唤醒而非无限等待：cancel() 会 signalAll，即使错过也最多 100ms 后自检
-                    notFull.await(100, TimeUnit.MILLISECONDS)
+                while (!cancelled && !terminalPublished &&
+                    (queue.size >= maxQueuedEvents || size > maxQueuedBytes - queuedBytes)
+                ) {
+                    notFull.await()
                 }
-                if (cancelled) return false
+                if (cancelled || terminalPublished) return false
                 queue.addLast(Event.Audio(chunk, sampleRate, audioFormat, channelCount))
                 queuedBytes += size
                 notEmpty.signalAll()
@@ -76,7 +83,8 @@ class SynthesisDeliveryBridge(
 
     fun publishCompleted() = publishTerminal(Event.Completed)
 
-    fun publishFailed(message: String) = publishTerminal(Event.Failed(message))
+    fun publishFailed(kind: FailureKind, message: String? = null) =
+        publishTerminal(Event.Failed(kind, message))
 
     private fun publishTerminal(event: Event) {
         lock.lock()
@@ -84,6 +92,7 @@ class SynthesisDeliveryBridge(
             if (cancelled || terminalPublished) return
             terminalPublished = true
             queue.addLast(event)
+            notFull.signalAll()
             notEmpty.signalAll()
         } finally {
             lock.unlock()
@@ -111,7 +120,6 @@ class SynthesisDeliveryBridge(
      * 阻塞取一个事件。超时返回 null；取消返回 [Event.Cancelled]。
      */
     fun take(timeoutMs: Long): Event? {
-        if (timeoutMs <= 0) return Event.Cancelled
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         lock.lock()
         try {

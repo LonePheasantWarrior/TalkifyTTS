@@ -1,26 +1,34 @@
 package com.github.lonepheasantwarrior.talkify.service.multirole
 
-import com.github.lonepheasantwarrior.talkify.TalkifyAppHolder
+import androidx.annotation.MainThread
 import com.github.lonepheasantwarrior.talkify.R
+import com.github.lonepheasantwarrior.talkify.TalkifyAppHolder
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssue
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
 import com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
+import com.github.lonepheasantwarrior.talkify.service.PreviewAudioFocus
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
+import com.github.lonepheasantwarrior.talkify.service.delivery.SpeechPlanExecutor
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge
-import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
+import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge.FailureKind
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import com.github.lonepheasantwarrior.talkify.util.TalkifyAudioPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.withContext
 
 /**
  * 多角色方案试听播放器。
@@ -29,238 +37,182 @@ import java.util.concurrent.atomic.AtomicLong
  * 覆盖与格式守卫），但输出适配为本应用内 [TalkifyAudioPlayer]，不会通过
  * 自调用系统 TTS 充当唯一测试路径。
  */
-class MultiRolePreviewPlayer {
+class MultiRolePreviewPlayer(
+    controlDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val createProvider: (String) -> TtsProviderApi? = TtsProviderFactory::createProvider,
+) {
 
     companion object {
         const val STATE_IDLE = 0
         const val STATE_PLAYING = 1
         const val STATE_ERROR = 3
 
-        private const val PLAYBACK_TIMEOUT_MS = 120_000L
+        private const val PLAYBACK_TIMEOUT_SECONDS = 120
         private const val PREVIEW_SYNTHESIS_TIMEOUT_MS = 120_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    @Volatile
+    // 控制与状态通知都在主线程；每次试听独占桥、生产协程与音轨。
+    private val scope = CoroutineScope(SupervisorJob() + controlDispatcher)
+    private val audioFocus = PreviewAudioFocus(::stop)
     private var currentState = STATE_IDLE
-
-    @Volatile
-    private var currentGeneration = 0L
-
-    @Volatile
-    private var activeBridge: SynthesisDeliveryBridge? = null
-
-    @Volatile
-    private var activeJob: Job? = null
-
-    @Volatile
-    private var activeProvider: TtsProviderApi? = null
-
-    @Volatile
-    private var activePlayer: TalkifyAudioPlayer? = null
-
-    @Volatile
-    private var stopped = AtomicBoolean(true)
-
+    private var active: Session? = null
     private var stateListener: ((Int, String?) -> Unit)? = null
+
+    private class Session {
+        val bridge = SynthesisDeliveryBridge()
+        var job: Job? = null
+        @Volatile var player: TalkifyAudioPlayer? = null
+
+        fun stop() {
+            bridge.cancel()
+            job?.cancel()
+            // 打断阻塞写入；资源只由工作线程的 finally 释放。
+            player?.stop()
+        }
+    }
 
     fun setStateListener(listener: ((Int, String?) -> Unit)?) {
         stateListener = listener
     }
 
+    @MainThread
     fun speak(
         profile: ReadingProfile,
         config: BaseProviderConfig,
         text: String,
         params: SynthesisParams = SynthesisParams(language = "Auto"),
+        onInvalidProfile: (List<MultiRoleIssue>) -> Unit = {},
     ) {
         stop()
-        stopped.set(false)
-        val generation = ++currentGeneration
+        if (!audioFocus.acquire()) {
+            transition(STATE_ERROR, getString(R.string.multirole_preview_playback_failed))
+            return
+        }
+        val session = Session()
+        active = session
         transition(STATE_PLAYING)
-
-        val job = scope.launch {
-            var provider: TtsProviderApi? = null
-            var bridge: SynthesisDeliveryBridge? = null
-            var player: TalkifyAudioPlayer? = null
-            try {
-                val plan = MultiRoleParser.parse(text, profile).plan
-                if (!plan.hasReadableContent || plan.segments.isEmpty()) {
-                    fail(STATE_ERROR, getString(R.string.multirole_preview_no_text))
-                    return@launch
-                }
-                provider = TtsProviderFactory.createProvider(profile.providerId)
-                if (provider == null) {
-                    fail(STATE_ERROR, getString(R.string.multirole_preview_provider_unavailable))
-                    return@launch
-                }
-                activeProvider = provider
-                val check = MultiRoleRuntimeValidator.validateWithProvider(
-                    profile, provider, config
-                )
-                if (!check.ok) {
-                    fail(STATE_ERROR, getString(R.string.multirole_preview_profile_invalid))
-                    return@launch
-                }
-                val expected = check.audioConfig
-
-                val executionBridge = SynthesisDeliveryBridge()
-                bridge = executionBridge
-                activeBridge = executionBridge
-                val executor = SpeechPlanExecutor(scope)
-                val producer = executor.start(
-                    SpeechPlanExecutor.Config(
-                        provider = provider,
-                        providerConfig = config,
-                        params = params,
-                        plan = plan,
-                        bridge = executionBridge,
-                        expectedAudioConfig = expected,
-                        timeoutMs = PREVIEW_SYNTHESIS_TIMEOUT_MS,
-                    ),
-                    isCancelled = { stopped.get() || generation != currentGeneration },
-                )
-                activeJob = producer
-
-                var deliveredBytes = 0L
-                val deadline = System.nanoTime() + PREVIEW_SYNTHESIS_TIMEOUT_MS * 1_000_000
-                while (true) {
-                    if (stopped.get() || generation != currentGeneration) return@launch
-                    val remainingMs = (deadline - System.nanoTime()) / 1_000_000
-                    if (remainingMs <= 0) {
-                        fail(STATE_ERROR, getString(R.string.multirole_preview_timeout))
-                        return@launch
-                    }
-                    when (val event = executionBridge.take(remainingMs)) {
-                        null -> {
-                            fail(STATE_ERROR, getString(R.string.multirole_preview_timeout))
-                            return@launch
-                        }
-                        is SynthesisDeliveryBridge.Event.Cancelled -> return@launch
-                        is SynthesisDeliveryBridge.Event.Failed -> {
-                            fail(STATE_ERROR, previewErrorMessage(event.message))
-                            return@launch
-                        }
-                        is SynthesisDeliveryBridge.Event.Completed -> {
-                            if (deliveredBytes <= 0L) {
-                                fail(STATE_ERROR, getString(R.string.multirole_preview_no_audio))
-                                return@launch
-                            }
-                            val drained = player?.waitForPlaybackComplete(
-                                timeoutSeconds = 120,
-                                shouldStop = { stopped.get() },
-                            ) ?: true
-                            if (generation != currentGeneration) return@launch
-                            if (!drained) {
-                                fail(STATE_ERROR, getString(R.string.multirole_preview_playback_failed))
-                            } else {
-                                transition(STATE_IDLE)
-                            }
-                            return@launch
-                        }
-                        is SynthesisDeliveryBridge.Event.Audio -> {
-                            if (expected != null &&
-                                (event.sampleRate != expected.sampleRate ||
-                                    event.audioFormat != expected.audioFormat ||
-                                    event.channelCount != expected.channelCount)
-                            ) {
-                                fail(STATE_ERROR, getString(R.string.multirole_error_audio_format))
-                                return@launch
-                            }
-                            var target = player
-                            if (target == null) {
-                                target = TalkifyAudioPlayer(
-                                    sampleRate = event.sampleRate,
-                                    channelCount = event.channelCount,
-                                    audioFormat = event.audioFormat,
-                                )
-                                if (!target.createPlayer()) {
-                                    fail(STATE_ERROR, getString(R.string.multirole_preview_playback_failed))
-                                    return@launch
-                                }
-                                activePlayer = target
-                                player = target
-                            }
-                            if (!target.play(event.data)) {
-                                fail(STATE_ERROR, getString(R.string.multirole_preview_playback_failed))
-                                return@launch
-                            }
-                            deliveredBytes += event.data.size
-                        }
-                    }
-                }
-            } catch (_: CancellationException) {
-                // stop()/release() 的正常路径
+        session.job = scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { session.play(profile, config, text, params) }
+            } catch (e: CancellationException) {
+                if (!isActive) throw e
+                Failure(R.string.multirole_preview_failed)
             } catch (e: Exception) {
                 TtsLogger.e("MultiRole preview failed: ${e.javaClass.simpleName}", e)
-                if (generation == currentGeneration) {
-                    fail(STATE_ERROR, getString(R.string.multirole_preview_failed))
-                }
-            } finally {
-                try {
-                    player?.stop()
-                    player?.release()
-                } catch (_: Exception) {
-                }
-                try {
-                    provider?.stop()
-                    provider?.release()
-                } catch (_: Exception) {
-                }
-                bridge?.cancel()
-                if (activePlayer === player) activePlayer = null
-                if (activeProvider === provider) activeProvider = null
-                if (activeBridge === bridge) activeBridge = null
+                Failure(R.string.multirole_preview_failed)
+            }
+            if (active !== session) return@launch
+            active = null
+            audioFocus.release()
+            if (result == null) {
+                transition(STATE_IDLE)
+            } else {
+                transition(STATE_ERROR, getString(result.message))
+                if (result.issues.isNotEmpty()) onInvalidProfile(result.issues)
             }
         }
-        activeJob = job
     }
 
+    private data class Failure(val message: Int, val issues: List<MultiRoleIssue> = emptyList())
+
+    private suspend fun Session.play(
+        profile: ReadingProfile,
+        config: BaseProviderConfig,
+        text: String,
+        params: SynthesisParams,
+    ): Failure? = coroutineScope {
+        val plan = MultiRoleParser.parse(text, profile).plan
+        if (!plan.hasReadableContent || plan.segments.isEmpty()) {
+            return@coroutineScope Failure(R.string.multirole_preview_no_text)
+        }
+        ensureActive()
+        val provider = createProvider(profile.providerId)
+            ?: return@coroutineScope Failure(R.string.multirole_preview_provider_unavailable)
+        var producer: Job? = null
+        try {
+            val check = MultiRoleRuntimeValidator.validateWithProvider(profile, provider, config)
+            if (!check.ok) {
+                return@coroutineScope Failure(R.string.multirole_preview_profile_invalid, check.issues)
+            }
+            ensureActive()
+            producer = SpeechPlanExecutor(this).start(
+                SpeechPlanExecutor.Config(
+                    provider, config, params, plan, bridge, check.audioConfig, PREVIEW_SYNTHESIS_TIMEOUT_MS,
+                ),
+                isCancelled = { !isActive },
+            )
+            consumeAudio()
+        } finally {
+            bridge.cancel()
+            producer?.cancel()
+            runCatching { provider.stop() }
+            runCatching { player?.release() }
+            withContext(NonCancellable) { producer?.join() }
+            runCatching { provider.release() }
+        }
+    }
+
+    private fun Session.consumeAudio(): Failure? {
+        val deadline = System.nanoTime() + PREVIEW_SYNTHESIS_TIMEOUT_MS * 1_000_000
+        val playbackFailed = Failure(R.string.multirole_preview_playback_failed)
+        while (true) {
+            val remainingMs = (deadline - System.nanoTime()) / 1_000_000
+            if (remainingMs <= 0) return Failure(R.string.multirole_preview_timeout)
+            when (val event = bridge.take(remainingMs)) {
+                null -> return Failure(R.string.multirole_preview_timeout)
+                SynthesisDeliveryBridge.Event.Cancelled -> return Failure(R.string.multirole_preview_failed)
+                is SynthesisDeliveryBridge.Event.Failed -> return Failure(previewErrorMessage(event.kind))
+                SynthesisDeliveryBridge.Event.Completed -> {
+                    val output = player ?: return Failure(R.string.multirole_preview_no_audio)
+                    val drained = output.waitForPlaybackComplete(
+                        timeoutSeconds = PLAYBACK_TIMEOUT_SECONDS,
+                        shouldStop = { bridge.isCancelled },
+                    )
+                    return if (drained) null else playbackFailed
+                }
+                is SynthesisDeliveryBridge.Event.Audio -> {
+                    val output = player ?: TalkifyAudioPlayer(
+                        sampleRate = event.sampleRate,
+                        channelCount = event.channelCount,
+                        audioFormat = event.audioFormat,
+                    ).also {
+                        player = it
+                        if (!it.createPlayer()) return playbackFailed
+                    }
+                    if (bridge.isCancelled || !output.play(event.data)) return playbackFailed
+                }
+            }
+        }
+    }
+
+    @MainThread
     fun stop() {
-        stopped.set(true)
-        currentGeneration++
-        activeBridge?.cancel()
-        activeJob?.cancel()
-        try {
-            activePlayer?.stop()
-            activePlayer?.release()
-        } catch (_: Exception) {
-        }
-        activePlayer = null
-        try {
-            activeProvider?.stop()
-            activeProvider?.release()
-        } catch (_: Exception) {
-        }
-        activeProvider = null
-        activeBridge = null
-        activeJob = null
+        val session = active
+        active = null
+        session?.stop()
+        audioFocus.release()
         if (currentState != STATE_IDLE) transition(STATE_IDLE)
     }
 
+    @MainThread
     fun release() {
         stop()
+        stateListener = null
         scope.cancel()
     }
 
     fun getState(): Int = currentState
 
-    private fun transition(state: Int) {
-        currentState = state
-        stateListener?.invoke(state, null)
-    }
-
-    private fun fail(state: Int, message: String) {
+    private fun transition(state: Int, message: String? = null) {
         currentState = state
         stateListener?.invoke(state, message)
     }
 
-    private fun previewErrorMessage(token: String?): String = when (token) {
-        SpeechPlanExecutor.TOKEN_TIMEOUT -> getString(R.string.multirole_preview_timeout)
-        SpeechPlanExecutor.TOKEN_ZERO_AUDIO -> getString(R.string.multirole_preview_no_audio)
-        SpeechPlanExecutor.TOKEN_FORMAT_MISMATCH -> getString(R.string.multirole_error_audio_format)
-        else -> getString(R.string.multirole_preview_failed)
+    private fun previewErrorMessage(kind: FailureKind): Int = when (kind) {
+        FailureKind.TIMEOUT -> R.string.multirole_preview_timeout
+        FailureKind.ZERO_AUDIO -> R.string.multirole_preview_no_audio
+        FailureKind.FORMAT_MISMATCH -> R.string.multirole_error_audio_format
+        FailureKind.PROVIDER_ERROR -> R.string.multirole_preview_failed
     }
 
     private fun getString(resId: Int): String =

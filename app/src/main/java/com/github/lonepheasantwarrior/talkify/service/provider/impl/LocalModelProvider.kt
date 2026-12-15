@@ -424,7 +424,7 @@ class LocalModelProvider : AbstractTtsProvider() {
     }
 
     override fun getDefaultLanguage(): Array<String> {
-        return arrayOf(Locale.SIMPLIFIED_CHINESE.language, Locale.SIMPLIFIED_CHINESE.country, "")
+        return arrayOf(Locale.SIMPLIFIED_CHINESE.isO3Language, Locale.SIMPLIFIED_CHINESE.isO3Country, "")
     }
 
     override fun getSupportedVoices(): List<Voice> {

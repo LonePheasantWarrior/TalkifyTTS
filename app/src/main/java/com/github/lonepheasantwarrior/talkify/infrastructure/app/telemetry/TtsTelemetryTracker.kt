@@ -134,9 +134,6 @@ object TtsTelemetryTracker {
         @Volatile
         private var firstAudio: FirstAudio? = null
 
-        @Volatile
-        private var frameworkFailure: String? = null
-
         private var modelId: TelemetryIds.ClassifiedId =
             TelemetryIds.ClassifiedId(TelemetryIds.CATEGORY_UNKNOWN, TelemetryIds.CATEGORY_UNKNOWN)
         private var voiceId: TelemetryIds.ClassifiedId =
@@ -198,18 +195,13 @@ object TtsTelemetryTracker {
 
         /** 系统框架 start/audioAvailable/done 返回非 SUCCESS：最终按框架交付失败归类 */
         fun markFrameworkFailure(reason: String) {
-            if (frameworkFailure == null) frameworkFailure = reason.take(48).ifBlank { "framework_error" }
+            markError(reason.take(48).ifBlank { "framework_error" }, STAGE_FRAMEWORK_DELIVERY)
         }
 
         fun markSuccess() {
             synchronized(lock) {
                 if (terminal != null) return
-                val framework = frameworkFailure
-                if (framework != null) {
-                    terminal = Terminal.ERROR
-                    failureStage = STAGE_FRAMEWORK_DELIVERY
-                    errorCode = framework
-                } else if (!providerCompleted) {
+                if (!providerCompleted) {
                     terminal = Terminal.ERROR
                     failureStage = STAGE_SYNTHESIS
                     errorCode = "provider_not_completed"

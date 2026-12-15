@@ -71,7 +71,7 @@ abstract class AbstractTtsProvider : TtsProviderApi {
 
     /** [getDefaultLanguage] 的默认返回值 */
     protected open fun createDefaultLanguage(): Array<String> {
-        return arrayOf(Locale.SIMPLIFIED_CHINESE.language, Locale.SIMPLIFIED_CHINESE.country, "")
+        return arrayOf(Locale.SIMPLIFIED_CHINESE.isO3Language, Locale.SIMPLIFIED_CHINESE.isO3Country, "")
     }
 
     /** 供应商特有配置项的标签映射（键 → 字符串资源 ID），通用标签见 [getConfigLabel] */

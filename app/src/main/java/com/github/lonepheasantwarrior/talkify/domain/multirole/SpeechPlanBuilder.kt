@@ -104,8 +104,14 @@ object SpeechPlanBuilder {
         text: String,
         profile: ReadingProfile,
         warnings: PlanWarnings,
+    ): SpeechPlan = narration(text, narratorVoice(profile), warnings)
+
+    /** 单音色与旁白回退共享同一覆盖规则；空音色表示使用供应商配置。 */
+    fun narration(
+        text: String,
+        voice: String = "",
+        warnings: PlanWarnings = PlanWarnings(),
     ): SpeechPlan {
-        val voice = narratorVoice(profile)
         val analysis = if (text.isEmpty()) {
             emptyList()
         } else {

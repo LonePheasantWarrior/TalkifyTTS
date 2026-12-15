@@ -3,11 +3,9 @@ package com.github.lonepheasantwarrior.talkify.service
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
-import android.os.DeadObjectException
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.RemoteException
 import android.os.SystemClock
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
@@ -18,15 +16,10 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleState
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
 import com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
-import com.github.lonepheasantwarrior.talkify.domain.multirole.PlanWarnings
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechSegment
+import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlanBuilder
+import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy
 import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
@@ -36,12 +29,10 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleR
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TtsTelemetryTracker
+import com.github.lonepheasantwarrior.talkify.service.delivery.SpeechPlanExecutor
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisCallbackConsumer
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge
-import com.github.lonepheasantwarrior.talkify.service.multirole.EffectiveTtsTargetResolver
-import com.github.lonepheasantwarrior.talkify.service.multirole.MultiRoleRuntimeValidator
-import com.github.lonepheasantwarrior.talkify.service.multirole.SpeechPlanExecutor
-import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
+import com.github.lonepheasantwarrior.talkify.service.provider.ProviderPool
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
@@ -49,16 +40,13 @@ import com.github.lonepheasantwarrior.talkify.service.provider.impl.LocalModelPr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Talkify TTS 服务
@@ -76,16 +64,21 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class TalkifyTtsService : TextToSpeechService() {
 
-    private val isStopped = AtomicBoolean(false)
+    private val destroyed = AtomicBoolean(false)
 
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val wifiLock: WifiManager.WifiLock by lazy {
         val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-        wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "Talkify:WifiLock")
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiManager.createWifiLock(mode, "Talkify:WifiLock")
     }
 
-    @Volatile
+    // 前台状态与延迟退出任务仅在主线程读写。
     private var isForegroundServiceRunning = false
 
     @Volatile
@@ -94,14 +87,13 @@ class TalkifyTtsService : TextToSpeechService() {
     @Volatile
     private var multiRoleRepository: MultiRoleRepository? = null
 
-    @Volatile
-    private var activeRequest: ActiveRequest? = null
+    private val activeRequest = AtomicReference<ActiveRequest?>()
+    private val providerPool = ProviderPool()
+    private val targets = RuntimeTargetResolver(providerPool, ::getConfig)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** onStop/onDestroy 递增；用于关闭“准备阶段尚未登记 activeRequest”的取消窗口 */
     private val stopGeneration = java.util.concurrent.atomic.AtomicLong(0)
-
-    @Volatile
-    private var preferredProviderId: String? = null
 
     /** 最近一次回退/错误通知时间，避免连续段落刷屏 */
     private val lastNoticeAt = HashMap<String, Long>()
@@ -111,8 +103,13 @@ class TalkifyTtsService : TextToSpeechService() {
         TtsLogger.i("TalkifyTtsService onCreate")
         initializeWakeLock()
         initializeRepositories()
-        initializePreferredProvider()
-        warmUpLocalModelEngineIfApplicable()
+        serviceScope.launch {
+            withDiscoveryTarget { target ->
+                val local = target.provider as? LocalModelProvider ?: return@withDiscoveryTarget
+                val model = (target.config as? LocalModelConfig)?.modelId
+                local.warmUp(model?.takeIf { it.isNotBlank() } ?: local.getDefaultModelId())
+            }
+        }
     }
 
     // ==================== 生命周期/通知 ====================
@@ -167,8 +164,9 @@ class TalkifyTtsService : TextToSpeechService() {
     }
 
     private fun enterForegroundState() {
+        if (destroyed.get()) return
+        foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
         if (!isForegroundServiceRunning) {
-            foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     startForeground(
@@ -209,7 +207,7 @@ class TalkifyTtsService : TextToSpeechService() {
     }
 
     private fun scheduleForegroundIdleExit() {
-        if (isStopped.get()) return
+        if (destroyed.get()) return
         foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
         foregroundIdleHandler.postDelayed(exitForegroundRunnable, FOREGROUND_IDLE_EXIT_DELAY_MS)
     }
@@ -232,7 +230,6 @@ class TalkifyTtsService : TextToSpeechService() {
         const val FOREGROUND_IDLE_EXIT_DELAY_MS = 10_000L
         const val NOTICE_DEDUPE_MS = 60_000L
         const val REQUEST_TIMEOUT_MS = 120_000L
-        const val MULTI_ROLE_READ_TIMEOUT_MS = 400L
     }
 
     // ==================== 仓储 ====================
@@ -266,163 +263,26 @@ class TalkifyTtsService : TextToSpeechService() {
         }
     }
 
-    private fun mainProviderId(): String =
+    private fun mainProviderId(): String = try {
         appConfigRepository?.getSelectedProviderId() ?: TtsProviderRegistry.defaultProvider.id
-
-    /**
-     * 请求/发现入口读取多角色配置的不可变快照。
-     *
-     * DataStore 是唯一数据源；这里只做有界同步等待（合成线程/ binder 线程不可无限阻塞）。
-     * 超时返回 null，由调用方按“设置不可读”回退，不维护自行失效的进程内缓存。
-     */
-    private fun readMultiRoleStateBlocking(): MultiRoleState? {
-        val repository = multiRoleRepository ?: return null
-        return try {
-            runBlocking {
-                withTimeoutOrNull(MULTI_ROLE_READ_TIMEOUT_MS.milliseconds) {
-                    repository.snapshot()
-                }
-            }
-        } catch (_: CancellationException) {
-            null
-        } catch (_: Exception) {
-            null
-        }
+    } catch (e: Exception) {
+        TtsLogger.e("Failed to read selected provider", e)
+        TtsProviderRegistry.defaultProvider.id
     }
 
-    // ==================== 供应商池 ====================
+    private fun acquireTarget(): RuntimeTarget =
+        targets.acquire(mainProviderId(), multiRoleRepository.readRoutingSnapshot())
 
-    private class ProviderEntry(
-        val id: String,
-        val provider: TtsProviderApi,
-    ) {
-        var refs: Int = 0
-        var retired: Boolean = false
-        var released: Boolean = false
-    }
-
-    private class ProviderLease(val entry: ProviderEntry) {
-        val provider: TtsProviderApi get() = entry.provider
-    }
-
-    private val providerLock = Any()
-    private val providerEntries = HashMap<String, ProviderEntry>()
-
-    private fun acquireProvider(providerId: String): ProviderLease? {
-        synchronized(providerLock) {
-            val existing = providerEntries[providerId]
-            if (existing != null) {
-                existing.refs++
-                return ProviderLease(existing)
-            }
-            if (TtsProviderRegistry.getProvider(providerId) == null) {
-                TtsLogger.e("Provider not found in registry: $providerId")
-                return null
-            }
-            val provider = TtsProviderFactory.createProvider(providerId) ?: return null
-            val entry = ProviderEntry(providerId, provider)
-            entry.refs = 1
-            providerEntries[providerId] = entry
-            return ProviderLease(entry)
-        }
-    }
-
-    private fun releaseProvider(lease: ProviderLease) {
-        val toRelease: ProviderEntry?
-        synchronized(providerLock) {
-            val entry = lease.entry
-            if (entry.refs > 0) entry.refs--
-            toRelease = if (entry.refs == 0 && (entry.retired || entry.id != preferredProviderId)) {
-                providerEntries.remove(entry.id)
-                entry.released = true
-                entry
-            } else {
-                null
-            }
-        }
-        toRelease?.let { releaseEntry(it) }
-    }
-
-    private fun markPreferred(providerId: String) {
-        val toRelease = ArrayList<ProviderEntry>()
-        synchronized(providerLock) {
-            preferredProviderId = providerId
-            val iterator = providerEntries.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next().value
-                if (entry.id != providerId && entry.refs == 0) {
-                    iterator.remove()
-                    entry.released = true
-                    toRelease += entry
-                }
-            }
-        }
-        toRelease.forEach { releaseEntry(it) }
-    }
-
-    private fun releaseEntry(entry: ProviderEntry) {
-        if (entry.released && entry.refs > 0) return
+    private fun withDiscoveryTarget(block: (DiscoveryTarget) -> Unit) {
         try {
-            entry.provider.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            entry.provider.release()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun releaseAllProviders() {
-        val toRelease = ArrayList<ProviderEntry>()
-        synchronized(providerLock) {
-            val iterator = providerEntries.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next().value
-                if (entry.refs == 0) {
-                    iterator.remove()
-                    entry.released = true
-                    toRelease += entry
-                } else {
-                    entry.retired = true
-                }
+            acquireTarget().use { target ->
+                val provider = target.provider ?: return
+                block(DiscoveryTarget(provider, target.config, target.profile))
             }
-        }
-        toRelease.forEach { releaseEntry(it) }
-    }
-
-    private fun initializePreferredProvider() {
-        val base = EffectiveTtsTargetResolver.resolve(mainProviderId(), readMultiRoleStateBlocking())
-        val lease = acquireProvider(base.providerId) ?: run {
-            TtsLogger.e("Failed to create provider: ${base.providerId}")
-            return
-        }
-        try {
-            markPreferred(base.providerId)
-            TtsLogger.i("Preferred provider initialized: ${base.providerId}")
-        } finally {
-            releaseProvider(lease)
+        } catch (e: Exception) {
+            TtsLogger.e("Discovery target failed: ${e.javaClass.simpleName}", e)
         }
     }
-
-    private fun warmUpLocalModelEngineIfApplicable() {
-        val base = EffectiveTtsTargetResolver.resolve(mainProviderId(), readMultiRoleStateBlocking())
-        val lease = acquireProvider(base.providerId) ?: return
-        try {
-            val provider = lease.provider as? LocalModelProvider ?: return
-            val config = getConfig(base.providerId) as? LocalModelConfig
-            val modelId = config?.modelId?.takeIf { it.isNotBlank() }
-                ?: provider.getDefaultModelId()
-            try {
-                provider.warmUp(modelId)
-            } catch (e: Exception) {
-                TtsLogger.w("Local engine warm-up skipped: ${e.message}")
-            }
-        } finally {
-            releaseProvider(lease)
-        }
-    }
-
-    // ==================== 生效配置解析 ====================
 
     private data class DiscoveryTarget(
         val provider: TtsProviderApi,
@@ -430,169 +290,17 @@ class TalkifyTtsService : TextToSpeechService() {
         val profile: ReadingProfile?,
     )
 
-    private data class RequestTarget(
-        val providerId: String,
-        val lease: ProviderLease?,
-        val config: BaseProviderConfig?,
-        val profile: ReadingProfile?,
-        val settings: com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings?,
-        val audioConfig: AudioConfig?,
-        val fallback: EffectiveTtsTargetResolver.Fallback?,
-    )
-
-    private fun withDiscoveryTarget(
-        block: (DiscoveryTarget) -> Unit,
-    ) {
-        try {
-            val base = EffectiveTtsTargetResolver.resolve(mainProviderId(), readMultiRoleStateBlocking())
-            var lease: ProviderLease? = null
-            var profile: ReadingProfile? = null
-            var config: BaseProviderConfig? = null
-            try {
-                if (base.profile != null) {
-                    val candidate = acquireProvider(base.profile.providerId)
-                    val candidateConfig = getConfig(base.profile.providerId)
-                    val runtime = if (candidate != null) {
-                        try {
-                            MultiRoleRuntimeValidator.validateWithProvider(
-                                base.profile, candidate.provider, candidateConfig
-                            )
-                        } catch (_: Exception) {
-                            null
-                        }
-                    } else {
-                        null
-                    }
-                    if (candidate != null && runtime?.ok == true) {
-                        lease = candidate
-                        profile = base.profile
-                        config = candidateConfig
-                        markPreferred(base.profile.providerId)
-                    } else {
-                        candidate?.let { releaseProvider(it) }
-                    }
-                }
-                if (lease == null) {
-                    val mainId = mainProviderId()
-                    val mainLease = acquireProvider(mainId) ?: return
-                    lease = mainLease
-                    config = getConfig(mainId)
-                    markPreferred(mainId)
-                }
-                block(DiscoveryTarget(lease.provider, config, profile))
-            } finally {
-                lease?.let { releaseProvider(it) }
-            }
-        } catch (e: Exception) {
-            // binder 探测线程上的供应商/配置异常不能导致整个 TTS 引擎崩溃
-            TtsLogger.e("Discovery target failed: ${e.javaClass.simpleName}", e)
-        }
-    }
-
-    /**
-     * 请求入口：先选方案绑定供应商并完整校验；不满足时回退主界面普通供应商单音色。
-     * 主界面供应商未配置但方案供应商就绪时，方案优先成立（文档第 7.1 节）。
-     */
-    private fun acquireRequestTarget(): RequestTarget {
-        val base = EffectiveTtsTargetResolver.resolve(mainProviderId(), readMultiRoleStateBlocking())
-        val profile = base.profile
-        if (profile == null) {
-            base.fallback?.let { notifyFallbackOnce(it) }
-            return acquireSingleTarget(base.providerId, base)
-        }
-
-        val profileLease = try {
-            acquireProvider(profile.providerId)
-        } catch (e: Exception) {
-            TtsLogger.e("Failed to acquire profile provider: ${e.javaClass.simpleName}", e)
-            null
-        }
-        if (profileLease == null) {
-            val fallback = EffectiveTtsTargetResolver.Fallback(
-                EffectiveTtsTargetResolver.FallbackReason.PROVIDER_UNKNOWN
-            )
-            notifyFallbackOnce(fallback)
-            return acquireSingleTarget(mainProviderId(), base, fallback)
-        }
-        val config = try {
-            getConfig(profile.providerId)
-        } catch (e: Exception) {
-            TtsLogger.e("Failed to read profile config: ${e.javaClass.simpleName}", e)
-            null
-        }
-        val runtime = try {
-            MultiRoleRuntimeValidator.validateWithProvider(
-                profile, profileLease.provider, config
-            )
-        } catch (e: Exception) {
-            TtsLogger.e("Profile runtime validation failed: ${e.javaClass.simpleName}", e)
-            null
-        }
-        if (runtime == null || !runtime.ok) {
-            releaseProvider(profileLease)
-            val issue = runtime?.issues?.firstOrNull()
-            val fallback = issue?.let {
-                EffectiveTtsTargetResolver.Fallback(
-                    EffectiveTtsTargetResolver.fallbackReasonFor(it), it
-                )
-            } ?: EffectiveTtsTargetResolver.Fallback(
-                EffectiveTtsTargetResolver.FallbackReason.PROFILE_INVALID
-            )
-            notifyFallbackOnce(fallback)
-            return acquireSingleTarget(mainProviderId(), base, fallback)
-        }
-        markPreferred(profile.providerId)
-        return RequestTarget(
-            providerId = profile.providerId,
-            lease = profileLease,
-            config = config,
-            profile = profile,
-            settings = base.settings,
-            audioConfig = runtime.audioConfig,
-            fallback = null,
-        )
-    }
-
-    private fun acquireSingleTarget(
-        providerId: String,
-        base: EffectiveTtsTargetResolver.Target,
-        fallback: EffectiveTtsTargetResolver.Fallback? = base.fallback,
-    ): RequestTarget {
-        val lease = try {
-            acquireProvider(providerId)
-        } catch (e: Exception) {
-            TtsLogger.e("Failed to acquire single provider: ${e.javaClass.simpleName}", e)
-            null
-        }
-        if (lease != null) markPreferred(providerId)
-        val config = try {
-            getConfig(providerId)
-        } catch (e: Exception) {
-            TtsLogger.e("Failed to read single config: ${e.javaClass.simpleName}", e)
-            null
-        }
-        return RequestTarget(
-            providerId = providerId,
-            lease = lease,
-            config = config,
-            profile = null,
-            settings = base.settings,
-            audioConfig = null,
-            fallback = fallback,
-        )
-    }
-
-    private fun notifyFallbackOnce(fallback: EffectiveTtsTargetResolver.Fallback) {
+    private fun notifyFallbackOnce(fallback: TtsRoutingPolicy.Fallback) {
         val key = "fallback_${fallback.reason.name}"
         val message = when (fallback.reason) {
-            EffectiveTtsTargetResolver.FallbackReason.SETTINGS_UNREADABLE ->
+            TtsRoutingPolicy.FallbackReason.SETTINGS_UNREADABLE ->
                 getString(R.string.multirole_fallback_settings_unreadable)
-            EffectiveTtsTargetResolver.FallbackReason.PROVIDER_NOT_CONFIGURED,
-            EffectiveTtsTargetResolver.FallbackReason.MODEL_NOT_READY ->
+            TtsRoutingPolicy.FallbackReason.PROVIDER_NOT_CONFIGURED,
+            TtsRoutingPolicy.FallbackReason.MODEL_NOT_READY ->
                 getString(R.string.multirole_fallback_provider_unavailable)
-            EffectiveTtsTargetResolver.FallbackReason.VOICE_UNAVAILABLE,
-            EffectiveTtsTargetResolver.FallbackReason.OUTPUT_FORMAT_UNKNOWN,
-            EffectiveTtsTargetResolver.FallbackReason.OUTPUT_FORMAT_MISMATCH ->
+            TtsRoutingPolicy.FallbackReason.VOICE_UNAVAILABLE,
+            TtsRoutingPolicy.FallbackReason.OUTPUT_FORMAT_UNKNOWN,
+            TtsRoutingPolicy.FallbackReason.OUTPUT_FORMAT_MISMATCH ->
                 getString(R.string.multirole_fallback_voice_incompatible)
             else -> getString(R.string.multirole_fallback_single_voice)
         }
@@ -617,11 +325,10 @@ class TalkifyTtsService : TextToSpeechService() {
         return TextToSpeech.LANG_NOT_SUPPORTED
     }
 
-    fun isLanguageSupported(lang: String?): Boolean {
-        if (lang == null) return false
+    private fun isLanguageSupported(lang: String): Boolean {
         var supported = false
         withDiscoveryTarget { target ->
-            supported = target.provider.getSupportedLanguages().contains(lang)
+            supported = target.provider.getSupportedLanguages().contains(TtsLanguages.languageCode(lang))
         }
         return supported
     }
@@ -682,7 +389,7 @@ class TalkifyTtsService : TextToSpeechService() {
     }
 
     override fun onGetLanguage(): Array<String> {
-        var result: Array<String> = emptyArray()
+        var result = arrayOf("", "", "")
         withDiscoveryTarget { target ->
             val config = target.config
             if (config != null && target.provider.isConfigured(config)) {
@@ -710,7 +417,7 @@ class TalkifyTtsService : TextToSpeechService() {
             val currentVoiceId = target.profile?.narratorVoice?.voiceId
                 ?: target.config?.voiceId?.takeIf { it.isNotBlank() }
             voiceName = target.provider.getDefaultVoiceId(
-                lang, country, variant, currentVoiceId
+                lang?.let(TtsLanguages::languageCode), country, variant, currentVoiceId
             )
         }
         return voiceName
@@ -746,10 +453,10 @@ class TalkifyTtsService : TextToSpeechService() {
         request: SynthesisRequest,
         callback: SynthesisCallback,
         generationAtStart: Long,
-    ) = runBlocking {
+    ) {
         val cancelled = AtomicBoolean(false)
-        val requestStopped = { cancelled.get() || isStopped.get() || stopGeneration.get() != generationAtStart }
-        if (requestStopped()) return@runBlocking
+        val requestStopped = { cancelled.get() || destroyed.get() || stopGeneration.get() != generationAtStart }
+        if (requestStopped()) return
         val consumer = SynthesisCallbackConsumer(callback, requestStopped)
         val text = request.charSequenceText?.toString()
         val startNanos = System.nanoTime()
@@ -758,76 +465,64 @@ class TalkifyTtsService : TextToSpeechService() {
             attempt.markIgnored("empty_text")
             attempt.report()
             consumer.complete()
-            return@runBlocking
+            return
         }
 
         val target = try {
-            acquireRequestTarget()
+            acquireTarget()
         } catch (e: Exception) {
             // 配置/供应商校验异常按单音色可用性失败处理，不能让 SynthThread 崩溃
             TtsLogger.e("Resolve request target failed: ${e.javaClass.simpleName}", e)
-            RequestTarget(
-                providerId = mainProviderId(),
-                lease = null,
-                config = null,
-                profile = null,
-                settings = null,
-                audioConfig = null,
-                fallback = null,
-            )
+            RuntimeTarget(mainProviderId())
         }
+
         val attempt = TtsTelemetryTracker.begin(target.providerId, text.length)
         if (target.profile != null) attempt.markMultiRole()
-        var provider: TtsProviderApi? = null
-        var bridge: SynthesisDeliveryBridge? = null
-        var requestScope: CoroutineScope? = null
-        var producer: Job? = null
-        var finalStatus: SynthesisCallbackConsumer.Status? = null
+        var active: ActiveRequest? = null
 
         try {
             attempt.updateTextLength(text.length)
             attempt.markPreparationStarted()
             if (requestStopped()) {
                 attempt.markCancelled("stopped_before_start")
-                return@runBlocking
+                return
             }
 
             acquireWakeLock()
             acquireWifiLock()
-            enterForegroundState()
+            foregroundIdleHandler.post { enterForegroundState() }
 
-            val lease = target.lease
-            val providerInstance = lease?.provider
-            if (lease == null || providerInstance == null) {
+            target.fallback?.let(::notifyFallbackOnce)
+            val providerInstance = target.provider
+            if (providerInstance == null) {
                 attempt.markError("no_provider", TtsTelemetryTracker.STAGE_PREPARATION)
                 consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
                 notifyOnce("no_provider", getString(R.string.tts_error_provider_not_ready))
-                return@runBlocking
+                return
             }
-            provider = providerInstance
             val config = target.config
             if (config == null) {
                 attempt.markError("config_unavailable", TtsTelemetryTracker.STAGE_PREPARATION)
                 consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
-                return@runBlocking
+                return
             }
             if (!providerInstance.isConfigured(config)) {
                 attempt.markError("not_configured", TtsTelemetryTracker.STAGE_PREPARATION)
                 consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
                 notifyOnce("not_configured", getString(R.string.tts_error_config_not_ready))
-                return@runBlocking
+                return
             }
 
             val profile = target.profile
             val plan = if (profile != null) {
                 MultiRoleParser.parse(text, profile).plan
             } else {
-                singleVoicePlan(text)
+                SpeechPlanBuilder.narration(text)
             }
             if (!plan.hasReadableContent || plan.segments.isEmpty()) {
                 attempt.markError("no_readable_text", TtsTelemetryTracker.STAGE_SYNTHESIS)
                 consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
-                return@runBlocking
+                return
             }
 
             if (profile == null && config.voiceId.isNotBlank() && !request.voiceName.isNullOrEmpty()) {
@@ -860,64 +555,52 @@ class TalkifyTtsService : TextToSpeechService() {
             val expectedAudioConfig = target.audioConfig
 
             attempt.markSynthesisStarted()
-            val deliveryBridge = SynthesisDeliveryBridge()
-            bridge = deliveryBridge
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            requestScope = scope
-            val executor = SpeechPlanExecutor(scope)
-            val producerJob = executor.start(
+            val session = ActiveRequest(generationAtStart, providerInstance, cancelled)
+            active = session
+            activeRequest.set(session)
+            if (requestStopped()) {
+                attempt.markCancelled()
+                return
+            }
+            SpeechPlanExecutor(session.scope).start(
                 SpeechPlanExecutor.Config(
                     provider = providerInstance,
                     providerConfig = config,
                     params = params,
                     plan = plan,
-                    bridge = deliveryBridge,
+                    bridge = session.bridge,
                     expectedAudioConfig = expectedAudioConfig,
                     timeoutMs = REQUEST_TIMEOUT_MS,
                 ),
                 isCancelled = requestStopped,
             )
-            producer = producerJob
-            val active = ActiveRequest(
-                bridge = deliveryBridge,
-                producer = producerJob,
-                scope = scope,
-                provider = providerInstance,
-                cancelled = cancelled,
-            )
-            activeRequest = active
-            if (requestStopped()) {
-                active.cancel()
-            }
-
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000
             val remainingMs = (REQUEST_TIMEOUT_MS - elapsedMs).coerceAtLeast(0)
-            val result = consumer.deliver(deliveryBridge, remainingMs)
-            finalStatus = result.status
+            val result = consumer.deliver(session.bridge, remainingMs)
             if (result.providerCompleted) attempt.markProviderCompleted()
             result.firstSampleRate?.let { attempt.markFirstAudio(it) }
             attempt.recordAudioDelivered(result.audioBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
 
             if (requestStopped()) {
                 attempt.markCancelled()
-                return@runBlocking
+                return
             }
             when (result.status) {
                 SynthesisCallbackConsumer.Status.SUCCESS -> {
                     val doneResult = consumer.complete()
                     if (doneResult == null) {
                         attempt.markCancelled()
-                        return@runBlocking
+                        return
                     }
                     if (doneResult != TextToSpeech.SUCCESS) {
                         attempt.markFrameworkFailure("done_$doneResult")
+                    } else {
+                        attempt.markSuccess()
                     }
-                    attempt.markSuccess()
                 }
 
                 SynthesisCallbackConsumer.Status.TIMEOUT -> {
                     attempt.markTimeout()
-                    stopProviderQuietly(providerInstance)
                     consumer.fail(TextToSpeech.ERROR_NETWORK_TIMEOUT)
                     notifyOnce(
                         "request_timeout",
@@ -927,7 +610,6 @@ class TalkifyTtsService : TextToSpeechService() {
 
                 SynthesisCallbackConsumer.Status.ERROR -> {
                     attempt.markError("synthesis_error", TtsTelemetryTracker.STAGE_SYNTHESIS)
-                    stopProviderQuietly(providerInstance)
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     val message = if (profile != null) {
                         getString(R.string.multirole_error_synthesis_failed)
@@ -942,7 +624,6 @@ class TalkifyTtsService : TextToSpeechService() {
 
                 SynthesisCallbackConsumer.Status.FORMAT_MISMATCH -> {
                     attempt.markError("audio_format_mismatch", TtsTelemetryTracker.STAGE_SYNTHESIS)
-                    stopProviderQuietly(providerInstance)
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     notifyOnce(
                         "format_mismatch",
@@ -952,7 +633,6 @@ class TalkifyTtsService : TextToSpeechService() {
 
                 SynthesisCallbackConsumer.Status.NO_AUDIO -> {
                     attempt.markError("empty_audio", TtsTelemetryTracker.STAGE_SYNTHESIS)
-                    stopProviderQuietly(providerInstance)
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 }
 
@@ -960,8 +640,6 @@ class TalkifyTtsService : TextToSpeechService() {
                     attempt.markFrameworkFailure(
                         result.frameworkDetail ?: "framework_rejected"
                     )
-                    attempt.markSuccess()
-                    stopProviderQuietly(providerInstance)
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 }
 
@@ -990,109 +668,64 @@ class TalkifyTtsService : TextToSpeechService() {
             consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
             notifyOnce("critical_error", getString(R.string.multirole_error_synthesis_failed))
         } finally {
-            cancelled.set(true)
-            val currentActive = activeRequest
-            if (currentActive != null) {
-                currentActive.cancel()
+            active?.let {
+                activeRequest.compareAndSet(it, null)
+                it.cancel()
             }
-            activeRequest = null
-            bridge?.cancel()
-            producer?.cancel()
-            requestScope?.cancel()
-            if (finalStatus != SynthesisCallbackConsumer.Status.SUCCESS) {
-                provider?.let { stopProviderQuietly(it) }
-            }
-            target.lease?.let { releaseProvider(it) }
-            attempt.report()
-            scheduleForegroundIdleExit()
+            target.close()
+            foregroundIdleHandler.post { scheduleForegroundIdleExit() }
             releaseWifiLock()
             releaseWakeLock()
+            attempt.report()
         }
     }
 
-    private fun singleVoicePlan(text: String): SpeechPlan {
-        val analysis = if (text.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(
-                AnalyzedSegment(
-                    start = 0,
-                    endExclusive = text.length,
-                    kind = SegmentKind.NARRATION,
-                    roleId = null,
-                    roleName = null,
-                    defaultRole = false,
-                    voiceId = "",
-                    reason = null,
-                )
-            )
-        }
-        val segments = if (text.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(SpeechSegment(0, text.length, SegmentKind.NARRATION, null, ""))
-        }
-        return SpeechPlan(
-            text = text,
-            segments = segments,
-            analysis = analysis,
-            warnings = PlanWarnings(),
-            hasReadableContent = MultiRoleValidator.hasReadableContent(text),
-        )
-    }
-
-    private fun stopProviderQuietly(provider: TtsProviderApi) {
-        try {
-            provider.stop()
-        } catch (_: Exception) {
-        }
-    }
-
+    /** 桥、生产协程和供应商停止操作归同一个请求所有。归还租约前须等并发 stop 退出。 */
     private class ActiveRequest(
-        val bridge: SynthesisDeliveryBridge,
-        val producer: Job,
-        val scope: CoroutineScope,
-        val provider: TtsProviderApi,
-        val cancelled: AtomicBoolean,
+        val generation: Long,
+        private val provider: TtsProviderApi,
+        private val cancelled: AtomicBoolean,
     ) {
+        val bridge = SynthesisDeliveryBridge()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Synchronized
         fun cancel() {
-            cancelled.set(true)
+            if (cancelled.getAndSet(true)) return
             bridge.cancel()
-            producer.cancel()
             scope.cancel()
             try {
                 provider.stop()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                TtsLogger.w("Provider stop failed: ${e.javaClass.simpleName}")
             }
         }
     }
 
     private fun cancelActiveSynthesis() {
-        activeRequest?.cancel()
-        activeRequest = null
+        val generation = stopGeneration.incrementAndGet()
+        activeRequest.get()?.takeIf { it.generation < generation }?.cancel()
     }
 
     override fun onDestroy() {
         TtsLogger.i("TalkifyTtsService onDestroy")
-        isStopped.set(true)
-        stopGeneration.incrementAndGet()
+        destroyed.set(true)
         cancelActiveSynthesis()
-        releaseAllProviders()
+        serviceScope.cancel()
+        providerPool.close()
         appConfigRepository = null
         multiRoleRepository = null
         foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
         releaseWifiLock()
         releaseWakeLock()
         exitForegroundState()
-        foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
         TtsTelemetryTracker.flushMetrics()
         super.onDestroy()
     }
 
     override fun onStop() {
-        stopGeneration.incrementAndGet()
-        TtsLogger.d("onStop called")
         cancelActiveSynthesis()
+        TtsLogger.d("onStop called")
         TtsTelemetryTracker.flushMetrics()
     }
 }

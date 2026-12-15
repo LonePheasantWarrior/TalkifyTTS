@@ -51,6 +51,7 @@ object NotificationHelper {
         channelName: String,
         channelDescription: String
     ) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
         val notificationChannel = android.app.NotificationChannel(
             channel.channelId,
             channelName,

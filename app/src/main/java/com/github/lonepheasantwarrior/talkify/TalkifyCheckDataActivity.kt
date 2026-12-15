@@ -5,19 +5,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleState
-import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
+import com.github.lonepheasantwarrior.talkify.service.RuntimeTargetResolver
+import com.github.lonepheasantwarrior.talkify.service.TtsLanguages
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
-import com.github.lonepheasantwarrior.talkify.service.multirole.EffectiveTtsTargetResolver
-import com.github.lonepheasantwarrior.talkify.service.multirole.MultiRoleRuntimeValidator
+import com.github.lonepheasantwarrior.talkify.service.provider.ProviderPool
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
+import com.github.lonepheasantwarrior.talkify.service.readRoutingSnapshot
 
 /**
  * TTS 数据检查 Activity
@@ -49,9 +44,10 @@ class TalkifyCheckDataActivity : Activity() {
             // 客户端可携带 EXTRA_CHECK_VOICE_DATA_FOR 只询问特定 locale；
             // 未携带时报告全量支持语言。
             @Suppress("DEPRECATION")
-            val requested = intent?.getStringExtra(TextToSpeech.Engine.EXTRA_CHECK_VOICE_DATA_FOR)
+            val requested = intent?.getStringArrayListExtra(TextToSpeech.Engine.EXTRA_CHECK_VOICE_DATA_FOR)
+                ?: intent?.getStringExtra(TextToSpeech.Engine.EXTRA_CHECK_VOICE_DATA_FOR)?.let(::listOf)
             val (available, unavailable) =
-                partitionByRequestedLanguage(supportedLanguages, requested)
+                TtsLanguages.partition(supportedLanguages, requested)
             val returnData = Intent()
             returnData.putStringArrayListExtra(
                 TextToSpeech.Engine.EXTRA_AVAILABLE_VOICES, available
@@ -64,9 +60,8 @@ class TalkifyCheckDataActivity : Activity() {
     }
 
     private data class Target(
-        val providerId: String,
         val configured: Boolean,
-        val languages: ArrayList<String>,
+        val languages: Set<String>,
     )
 
     /**
@@ -76,60 +71,17 @@ class TalkifyCheckDataActivity : Activity() {
         val appConfigRepository = SharedPreferencesAppConfigRepository(this)
         val mainProviderId = appConfigRepository.getSelectedProviderId()
             ?: TtsProviderRegistry.defaultProvider.id
-        val multiRoleRepository: MultiRoleRepository =
-            MultiRoleRepositoryProvider.get(applicationContext)
-        val state: MultiRoleState? = try {
-            runBlocking {
-                withTimeoutOrNull(400.milliseconds) { multiRoleRepository.snapshot() }
+        val state = MultiRoleRepositoryProvider.get(applicationContext).readRoutingSnapshot()
+        return ProviderPool().use { pool ->
+            val resolver = RuntimeTargetResolver(pool) { id ->
+                TtsProviderFactory.createConfigRepository(id, applicationContext)?.getConfig(id)
             }
-        } catch (_: CancellationException) {
-            null
-        } catch (_: Exception) {
-            null
-        }
-        var base = EffectiveTtsTargetResolver.resolve(mainProviderId, state)
-        var provider = TtsProviderFactory.createProvider(base.providerId)
-        var config = TtsProviderFactory.createConfigRepository(base.providerId, this)
-            ?.getConfig(base.providerId)
-        var configured = provider != null && config != null && provider.isConfigured(config)
-
-        if (base.profile != null && provider == null) {
-            // 方案供应商实例创建失败：回退主界面普通供应商
-            base = EffectiveTtsTargetResolver.Target(
-                providerId = mainProviderId,
-                profile = null,
-                settings = base.settings,
-            )
-            provider = TtsProviderFactory.createProvider(base.providerId)
-            config = TtsProviderFactory.createConfigRepository(base.providerId, this)
-                ?.getConfig(base.providerId)
-            configured = provider != null && config != null && provider.isConfigured(config)
-        }
-
-        if (base.profile != null && provider != null) {
-            val check = MultiRoleRuntimeValidator.validateWithProvider(
-                base.profile, provider, config
-            )
-            if (!check.ok) {
-                // 方案在发现阶段已失效：回退普通单音色，与合成入口一致
-                provider.release()
-                base = EffectiveTtsTargetResolver.Target(
-                    providerId = mainProviderId,
-                    profile = null,
-                    settings = base.settings,
-                )
-                provider = TtsProviderFactory.createProvider(base.providerId)
-                config = TtsProviderFactory.createConfigRepository(base.providerId, this)
-                    ?.getConfig(base.providerId)
-                configured = provider != null && config != null && provider.isConfigured(config)
+            resolver.acquire(mainProviderId, state).use { target ->
+                val provider = target.provider
+                val configured = target.config != null && provider?.isConfigured(target.config) == true
+                Target(configured, provider?.getSupportedLanguages().orEmpty())
             }
         }
-        val languages = ArrayList(provider?.getSupportedLanguages()?.toList().orEmpty())
-        try {
-            provider?.release()
-        } catch (_: Exception) {
-        }
-        return Target(base.providerId, configured, languages)
     }
 
     private fun finishWithResult(resultCode: Int, data: Intent?) {
@@ -137,28 +89,6 @@ class TalkifyCheckDataActivity : Activity() {
             if (isFinishing || isDestroyed) return@runOnUiThread
             setResult(resultCode, data)
             finish()
-        }
-    }
-
-    /**
-     * 按客户端询问的 locale 拆分可用/不可用语言
-     */
-    private fun partitionByRequestedLanguage(
-        supported: ArrayList<String>,
-        requestedTag: String?,
-    ): Pair<ArrayList<String>, ArrayList<String>> {
-        if (requestedTag.isNullOrBlank()) {
-            return Pair(supported, arrayListOf())
-        }
-        val language = runCatching {
-            Locale.forLanguageTag(requestedTag).getISO3Language()
-        }.getOrDefault("")
-            .ifEmpty { requestedTag.substringBefore('-').lowercase(Locale.US) }
-
-        return if (language in supported) {
-            Pair(arrayListOf(language), arrayListOf())
-        } else {
-            Pair(arrayListOf(), arrayListOf(language))
         }
     }
 }

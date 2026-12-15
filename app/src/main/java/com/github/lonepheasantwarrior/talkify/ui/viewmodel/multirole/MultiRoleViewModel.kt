@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.lonepheasantwarrior.talkify.R
+import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.DelimiterPair
@@ -89,14 +90,11 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val runtimeGeneration = AtomicLong(0)
     private var runtimeJob: Job? = null
-    @Volatile
+    private var analysisJob: Job? = null
+    private var previewPreparation: Job? = null
+    private var voicePreparation: Job? = null
     private var previewPlayer: MultiRolePreviewPlayer? = null
-
-    @Volatile
     private var voicePreviewPlayer: TtsPreviewPlayer? = null
-
-    @Volatile
-    private var voicePreviewVoiceId: String? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -107,6 +105,10 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             repository.state.collect { storage ->
+                if (_uiState.value.activeProfile != storage.settings.activeProfile()) {
+                    clearAnalysis()
+                    stopPreview()
+                }
                 _uiState.update { it.copy(loading = false, storage = storage) }
                 scheduleRuntimeCheck(storage)
             }
@@ -197,10 +199,12 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearAnalysis() {
+        analysisJob?.cancel()
         _uiState.update { it.copy(analysis = null) }
     }
 
     fun setPreviewText(text: String) {
+        if (text != _uiState.value.previewText) analysisJob?.cancel()
         _uiState.update {
             it.copy(
                 previewText = text,
@@ -519,10 +523,13 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
             showMessage(app.getString(R.string.multirole_preview_need_profile), error = true)
             return
         }
-        viewModelScope.launch(Dispatchers.Default) {
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch {
             try {
-                val parsed = MultiRoleParser.parse(text, profile)
-                _uiState.update { it.copy(analysis = parsed) }
+                val parsed = withContext(Dispatchers.Default) { MultiRoleParser.parse(text, profile) }
+                _uiState.update {
+                    if (it.previewText == text && it.activeProfile == profile) it.copy(analysis = parsed) else it
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -540,103 +547,87 @@ class MultiRoleViewModel(application: Application) : AndroidViewModel(applicatio
             showMessage(app.getString(R.string.multirole_preview_need_profile), error = true)
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val config = TtsProviderFactory
-                .createConfigRepository(profile.providerId, app)
-                ?.getConfig(profile.providerId)
+        stopPreview()
+        _uiState.update { it.copy(previewPlaying = true) }
+        previewPreparation = viewModelScope.launch {
+            val config = loadPreviewConfig(profile.providerId)
             if (config == null) {
-                showMessage(app.getString(R.string.multirole_preview_provider_unavailable), error = true)
+                stopPreview()
                 return@launch
             }
-            val runtime = MultiRoleRuntimeValidator.validateProfile(app, profile)
-            if (!runtime.ok) {
-                setValidation(runtime.issues)
-                return@launch
-            }
-            withContext(Dispatchers.Main) {
-                val player = previewPlayer ?: MultiRolePreviewPlayer().also { created ->
-                    created.setStateListener { stateCode, message ->
-                        _uiState.update {
-                            it.copy(
-                                previewPlaying = stateCode == MultiRolePreviewPlayer.STATE_PLAYING,
-                                message = message ?: it.message,
-                                messageIsError = message != null,
-                            )
-                        }
+            val player = previewPlayer ?: MultiRolePreviewPlayer().also { created ->
+                created.setStateListener { stateCode, message ->
+                    _uiState.update {
+                        it.copy(
+                            previewPlaying = stateCode == MultiRolePreviewPlayer.STATE_PLAYING,
+                            message = message ?: it.message,
+                            messageIsError = message != null || it.messageIsError,
+                        )
                     }
-                    previewPlayer = created
                 }
-                player.speak(profile, config, text)
+                previewPlayer = created
             }
+            player.speak(profile, config, text, onInvalidProfile = ::setValidation)
         }
     }
 
+    private suspend fun loadPreviewConfig(providerId: String): BaseProviderConfig? {
+        val config = try {
+            withContext(Dispatchers.IO) {
+                TtsProviderFactory.createConfigRepository(providerId, app)?.getConfig(providerId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TtsLogger.e("Preview config unavailable", e, logTag)
+            null
+        }
+        if (config == null) {
+            showMessage(app.getString(R.string.multirole_preview_provider_unavailable), error = true)
+        }
+        return config
+    }
+
     fun stopPreview() {
+        previewPreparation?.cancel()
         previewPlayer?.stop()
         _uiState.update { it.copy(previewPlaying = false) }
     }
 
     fun stopVoicePreview() {
-        voicePreviewPlayer?.stop()
-        voicePreviewPlayer?.release()
+        voicePreparation?.cancel()
+        val previous = voicePreviewPlayer
         voicePreviewPlayer = null
-        voicePreviewVoiceId = null
+        previous?.release()
         _uiState.update { it.copy(voicePreviewPlayingId = null) }
     }
 
-    /**
-     * 单个角色音色的试听；使用与系统朗读相同的供应商配置与请求级覆盖路径。
-     * 试听样本只来自字符串资源，不写入日志/遥测/持久存储。
-     */
     fun toggleVoicePreview(providerId: String, voiceId: String) {
-        // 多角色试听与单音色试听互斥，避免两条音频同时播放
-        if (_uiState.value.previewPlaying) stopPreview()
-        val current = voicePreviewPlayer
-        if (current != null && voicePreviewVoiceId == voiceId) {
-            current.stop()
-            current.release()
-            voicePreviewPlayer = null
-            voicePreviewVoiceId = null
-            _uiState.update { it.copy(voicePreviewPlayingId = null) }
-            return
-        }
-        current?.stop()
-        current?.release()
-        voicePreviewPlayer = null
-        voicePreviewVoiceId = null
-        viewModelScope.launch(Dispatchers.IO) {
-            val config = TtsProviderFactory.createConfigRepository(providerId, app)
-                ?.getConfig(providerId)
+        stopPreview()
+        val toggleOff = _uiState.value.voicePreviewPlayingId == voiceId
+        stopVoicePreview()
+        if (toggleOff) return
+        val sample = app.resources.getStringArray(R.array.demo_texts).firstOrNull() ?: return
+        _uiState.update { it.copy(voicePreviewPlayingId = voiceId) }
+        voicePreparation = viewModelScope.launch {
+            val config = loadPreviewConfig(providerId)
             if (config == null) {
-                showMessage(app.getString(R.string.multirole_preview_provider_unavailable), error = true)
+                stopVoicePreview()
                 return@launch
             }
-            val sample = app.resources.getStringArray(R.array.demo_texts).firstOrNull()
-                ?: return@launch
             val player = TtsPreviewPlayer(providerId)
-            player.setStateListener { state, message ->
-                val playing = state == TtsPreviewPlayer.STATE_PLAYING
-                _uiState.update {
-                    it.copy(
-                        voicePreviewPlayingId = if (playing) voiceId else it.voicePreviewPlayingId,
-                        // 不把上游错误正文/供应商响应放进 UI 提示
-                        message = if (message != null) {
-                            app.getString(R.string.multirole_voice_preview_failed)
-                        } else {
-                            it.message
-                        },
-                        messageIsError = message != null,
-                    )
-                }
-                if (state == TtsPreviewPlayer.STATE_IDLE || state == TtsPreviewPlayer.STATE_ERROR) {
-                    if (voicePreviewVoiceId == voiceId) voicePreviewVoiceId = null
-                    _uiState.update { it.copy(voicePreviewPlayingId = null) }
+            voicePreviewPlayer = player
+            player.setStateListener { state, _ ->
+                viewModelScope.launch notify@{
+                    if (voicePreviewPlayer !== player) return@notify
+                    _uiState.update {
+                        it.copy(voicePreviewPlayingId = if (state == TtsPreviewPlayer.STATE_PLAYING) voiceId else null)
+                    }
+                    if (state == TtsPreviewPlayer.STATE_ERROR) {
+                        showMessage(app.getString(R.string.multirole_voice_preview_failed), error = true)
+                    }
                 }
             }
-            voicePreviewPlayer = player
-            voicePreviewVoiceId = voiceId
-            _uiState.update { it.copy(voicePreviewPlayingId = voiceId) }
-            // 显式请求级覆盖：OpenAI 的 customVoiceId 优先规则不得盖住用户试听的音色
             player.speak(sample, config, SynthesisParams(language = "Auto", voiceOverride = voiceId))
         }
     }

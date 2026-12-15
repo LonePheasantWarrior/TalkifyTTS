@@ -226,6 +226,7 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -236,7 +237,7 @@ android {
         buildConfig = true
     }
     lint {
-        // 固化现有 warning 基线（41+ 条历史告警），CI 只对新引入的问题硬门禁（§7.4）
+        // 仅保留资源类历史告警，CI 只对新引入的问题硬门禁（§7.4）
         baseline = file("lint-baseline.xml")
     }
     testOptions {
@@ -267,6 +268,7 @@ androidComponents {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     // 多角色方案使用独立 DataStore（单个版本化 JSON，事务内读改写）
     implementation(libs.androidx.datastore.preferences)

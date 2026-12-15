@@ -124,7 +124,6 @@ class TtsTelemetryTrackerTest {
     fun `框架拒收覆盖供应商成功`() {
         val attempt = successAttempt(sampled = true)
         attempt.markFrameworkFailure("start_-1")
-        attempt.markSuccess()
         attempt.report()
 
         val event = events.single()

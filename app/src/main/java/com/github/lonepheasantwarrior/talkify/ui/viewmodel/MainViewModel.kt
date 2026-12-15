@@ -127,7 +127,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openNetworkSettings() {
         try {
             // 联网面板为轻量弹层，可直接开关 Wi-Fi/流量，关闭后立即回到应用触发网络重查
-            context.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
+            val action = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+            } else {
+                Settings.ACTION_WIRELESS_SETTINGS
+            }
+            context.startActivity(Intent(action).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (e: Exception) {
@@ -168,6 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNotificationSettings() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return openSystemSettings()
         try {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

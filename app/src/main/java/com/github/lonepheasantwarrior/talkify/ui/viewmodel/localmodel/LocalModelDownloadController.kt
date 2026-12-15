@@ -113,7 +113,7 @@ class LocalModelDownloadController(
         val intent = Intent(application, LocalModelDownloadService::class.java).apply {
             putExtra(LocalModelDownloadService.EXTRA_MODEL_ID, modelId)
         }
-        application.startForegroundService(intent)
+        androidx.core.content.ContextCompat.startForegroundService(application, intent)
         return null
     }
 

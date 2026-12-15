@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.service.delivery
 
+import android.media.AudioFormat
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.TextToSpeech
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge.Event
@@ -78,8 +79,9 @@ class SynthesisCallbackConsumer(
         var audioBytes = 0L
         var providerCompleted = false
         var pendingFrameTail = ByteArray(0)
-        var maxBufferSize = runCatching { callback.maxBufferSize }.getOrDefault(4096)
-        if (maxBufferSize <= 0) maxBufferSize = 4096
+        val maxBufferSize = runCatching { callback.maxBufferSize }.getOrDefault(0)
+        var frameSize = 0
+        var chunkSize = 0
 
         while (true) {
             if (isCancelled() || bridge.isCancelled) {
@@ -106,6 +108,20 @@ class SynthesisCallbackConsumer(
                         if (isCancelled()) {
                             return DeliveryResult(Status.CANCELLED, providerCompleted, audioBytes, firstSampleRate)
                         }
+                        frameSize = event.channelCount * bytesPerSample(event.audioFormat)
+                        if (event.sampleRate <= 0 || event.channelCount !in 1..2 || frameSize <= 0) {
+                            return DeliveryResult(
+                                Status.FORMAT_MISMATCH, false, 0, null,
+                                errorMessage = "invalid_audio_format",
+                            )
+                        }
+                        if (maxBufferSize < frameSize) {
+                            return DeliveryResult(
+                                Status.FRAMEWORK_REJECTED, false, 0, null,
+                                frameworkDetail = "insufficient_buffer",
+                            )
+                        }
+                        chunkSize = maxBufferSize / frameSize * frameSize
                         val startResult = callback.start(
                             event.sampleRate, event.audioFormat, event.channelCount
                         )
@@ -136,16 +152,6 @@ class SynthesisCallbackConsumer(
                             frameworkDetail = "${event.sampleRate}/${event.audioFormat}/${event.channelCount}",
                         )
                     }
-                    val frameSize = channelCount * bytesPerSample(audioFormat)
-                    if (frameSize <= 0) {
-                        return DeliveryResult(
-                            Status.FORMAT_MISMATCH,
-                            providerCompleted,
-                            audioBytes,
-                            firstSampleRate,
-                            errorMessage = "invalid_audio_format",
-                        )
-                    }
                     // 供应商分块/交付桥切片可能落在帧中间：跨事件缓存不足一帧的尾字节，
                     // 只把完整帧写入框架；请求结束时仍有残留则按格式异常失败，避免错位
                     val data = if (pendingFrameTail.isEmpty()) {
@@ -160,9 +166,6 @@ class SynthesisCallbackConsumer(
                         ByteArray(0)
                     }
                     if (usableBytes > 0) {
-                        // 每次写入不超过 maxBufferSize，且切分点仍在帧边界上
-                        val writeLimit = (maxBufferSize / frameSize) * frameSize
-                        val chunkSize = if (writeLimit > 0) writeLimit else frameSize
                         var offset = 0
                         while (offset < usableBytes) {
                             if (isCancelled()) {
@@ -214,7 +217,12 @@ class SynthesisCallbackConsumer(
                 }
 
                 is Event.Failed -> return DeliveryResult(
-                    Status.ERROR,
+                    when (event.kind) {
+                        SynthesisDeliveryBridge.FailureKind.TIMEOUT -> Status.TIMEOUT
+                        SynthesisDeliveryBridge.FailureKind.ZERO_AUDIO -> Status.NO_AUDIO
+                        SynthesisDeliveryBridge.FailureKind.FORMAT_MISMATCH -> Status.FORMAT_MISMATCH
+                        SynthesisDeliveryBridge.FailureKind.PROVIDER_ERROR -> Status.ERROR
+                    },
                     providerCompleted,
                     audioBytes,
                     firstSampleRate,
@@ -225,8 +233,9 @@ class SynthesisCallbackConsumer(
     }
 
     private fun bytesPerSample(format: Int): Int = when (format) {
-        android.media.AudioFormat.ENCODING_PCM_8BIT -> 1
-        android.media.AudioFormat.ENCODING_PCM_FLOAT -> 4
-        else -> 2
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        AudioFormat.ENCODING_PCM_FLOAT -> 4
+        AudioFormat.ENCODING_PCM_16BIT -> 2
+        else -> 0
     }
 }

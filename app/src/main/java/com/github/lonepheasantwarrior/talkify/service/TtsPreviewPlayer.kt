@@ -150,7 +150,7 @@ class TtsPreviewPlayer(
 
         // 音频焦点：预览是本应用自己播放的音频，不请求焦点会与后台音乐/播客
         // 直接混音（P2-I14）。焦点被系统（如通话中）拒绝时放弃本次预览。
-        if (!requestAudioFocus()) {
+        if (!audioFocus.acquire()) {
             TtsLogger.w("Audio focus denied, aborting preview")
             onError("无法获取音频焦点，请稍后重试")
             return
@@ -428,7 +428,7 @@ class TtsPreviewPlayer(
         playbackAttempt = null
         wavePollJob?.cancel()
         wavePollJob = null
-        abandonAudioFocus()
+        audioFocus.release()
         // 捕获本场播放器/供应商的局部引用：清理只作用于本场对象，
         // 快速 stop→speak 后新场次创建的播放器不会被旧协程误杀
         val player = audioPlayer
@@ -494,41 +494,7 @@ class TtsPreviewPlayer(
 
     // ==================== 音频焦点（P2-I14） ====================
 
-    private var audioFocusRequest: android.media.AudioFocusRequest? = null
-
-    private fun audioManager(): android.media.AudioManager? {
-        val context = com.github.lonepheasantwarrior.talkify.TalkifyAppHolder.getContext()
-            ?: return null
-        return context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-    }
-
-    /** 请求瞬时独占焦点；被系统拒绝（如通话中）返回 false */
-    private fun requestAudioFocus(): Boolean {
-        val manager = audioManager() ?: return true  // 上下文不可用时不阻断预览
-        val request = audioFocusRequest ?: android.media.AudioFocusRequest.Builder(
-            android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-        )
-            .setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setOnAudioFocusChangeListener { change ->
-                if (change == android.media.AudioManager.AUDIOFOCUS_LOSS) {
-                    stop()
-                }
-            }
-            .build()
-            .also { audioFocusRequest = it }
-        return manager.requestAudioFocus(request) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-
-    private fun abandonAudioFocus() {
-        val request = audioFocusRequest ?: return
-        audioFocusRequest = null
-        audioManager()?.abandonAudioFocusRequest(request)
-    }
+    private val audioFocus = PreviewAudioFocus(::stop)
 
     private fun onError(message: String) {
         lastErrorMessage = message
@@ -555,7 +521,7 @@ class TtsPreviewPlayer(
         // native 资源泄漏（P2-I13②）。此处全部同步收尾。
         isStopped.set(true)
         sessionGeneration++          // 作废在飞收尾协程的状态写入
-        abandonAudioFocus()
+        audioFocus.release()
         wavePollJob?.cancel()
 
         // N15：先同步冲刷 stopPlayback 遗留的待收尾数据，再取消 scope——
