@@ -1,127 +1,99 @@
-<img src="doc/images/Screenshot_talkify.webp" align="right" width="25%" alt="Talkify Screenshot" style="margin-left: 20px; margin-bottom: 20px; border-radius: 8px;">
+<div align="center">
 
-# Talkify
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.webp" width="88" alt="Talkify" />
 
-**云端大模型 + 本地 AI 驱动的 Android TTS 引擎**
+<h1>Talkify</h1>
 
-Talkify 把多家云端语音合成服务与本地离线引擎封装为标准的 Android TTS 接口，供系统和任意支持 TTS 的阅读软件调用。
+<p><strong>把大模型声音装进你的阅读软件</strong></p>
+
+<p>一款 Android 系统级 TTS 引擎。安装一次，即可在 Legado（开源阅读）、Google Play 图书等任意支持 TTS 的应用中，使用 8 家云端大模型与本地离线音色朗读。</p>
 
 <p>
-  <img src="https://img.shields.io/badge/Language-Kotlin-7f52ff?style=flat-square&logo=kotlin" alt="Kotlin"/>
-  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose" alt="Compose"/>
-  <img src="https://img.shields.io/badge/Material-Design%203-6200EE?style=flat-square&logo=materialdesign" alt="Material 3"/>
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android" alt="Android"/>
+  <a href="https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-4F6BFF?style=for-the-badge&logo=android&logoColor=white" alt="下载最新版本" /></a>
+  <a href="doc/%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97.md"><img src="https://img.shields.io/badge/%E9%98%85%E8%AF%BB-%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3-24292F?style=for-the-badge" alt="开发文档" /></a>
 </p>
 
-<br clear="both"/>
+<p>
+  <img src="https://img.shields.io/github/v/release/LonePheasantWarrior/TalkifyTTS?style=flat-square&label=release&color=4F6BFF" alt="Release" />
+  <img src="https://img.shields.io/badge/License-MIT-4F6BFF?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-2.5-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Compose" />
+</p>
 
-## 核心特性
+</div>
 
-- **多供应商**：内置阿里云百炼（通义千问）、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini TTS、OpenAI，可随时切换。
-- **本地离线合成**：内置 ZipVoice 本地 AI 引擎与 12 个中文音色，无需 API Key，模型下载后断网可用。
-- **自定义配置**：支持为每个供应商自定义 API 地址与模型 ID；Google、OpenAI 额外支持 HTTP/SOCKS 代理。
-- **风格指令**：用一句自然语言控制情感、语调与语速（小米 MiMo、Google Gemini TTS、OpenAI）。
-- **沉浸式朗读**：按台词符号、人物名称与别名为小说/对话稿区分旁白、对白、应答及角色音色（详见 [沉浸式朗读规则说明](doc/沉浸式朗读规则说明.md)）。
-- **流式合成**：流式传输音频，降低首字延迟；支持长文本分块预取。
-- **稳定后台**：权限引导（网络、通知、电池优化）与前台服务保障后台连续朗读。
-- **现代界面**：Jetpack Compose + Material 3。
+<p align="center">
+  <img src="doc/images/Screenshot_talkify.webp" width="280" alt="Talkify 主界面" />
+</p>
+
+## 三步开始
+
+1. **安装**：从 [Releases](https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest) 下载 APK。绝大多数手机选 `arm64-v8a`，32 位旧机选 `armeabi-v7a`，模拟器选 `x86_64`，不确定选 `universal`。
+2. **设为默认引擎**：打开 Talkify 跟随引导完成通知、后台运行等权限设置，并将它设为系统默认的「文字转语音」引擎。
+3. **开始朗读**：在阅读软件里点击朗读即可。Azure 与本地模型开箱即用，其他供应商在 Talkify 中填入自己的 API Key 后即可切换。
+
+## 特性
+
+| 能力 | 说明 |
+|:---|:---|
+| **开箱即用** | Azure 45 种音色无需 API Key；本地模型下载后断网可用。 |
+| **8 家云端大模型** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI，随时切换。 |
+| **本地离线合成** | ZipVoice-Distill（sherpa-onnx）内置 12 个中文音色，约 200 MB 按需下载，合成不上传、无调用费用。 |
+| **沉浸式朗读** | 自动区分旁白、对白、应答，按角色分配音色，支持小说与对话稿。 |
+| **流式低延迟** | 边合成边播放，长文分块预取；前台服务与权限引导保障后台连续朗读。 |
+| **声音可控** | 自定义 API 地址、模型 ID 与自然语言风格指令；Google、OpenAI 支持 HTTP / SOCKS 代理。 |
 
 ## 支持的供应商
 
-| 默认模型 | 供应商 | 语言 | 特点 |
-|:---:|:---|:---|:---|
-| **microsoft-tts** | Azure | 中、英、日、韩、法、德、西等 | 45 种音色，无需 API Key |
-| **seed-tts-2.0** | 火山引擎 | 中、英 | 多场景音色，人声自然 |
-| **tencent-tts** | 腾讯云 | 中、英 | 48 种音色（超自然/大模型/精品） |
-| **qwen3-tts-flash** | 阿里云百炼 | 中、英、日、韩、德、法、西等 | 48 种音色，多语种 |
-| **speech-2.8-turbo** | MiniMax | 中、英 | 32 kHz 高采样率，WebSocket 流式 |
-| **mimo-v2.5-tts** | 小米 | 中、英 | OpenAI API 兼容 |
-| **gemini-3.8-flash-lite-tts** | Google | 100+ 语言 | 30 种预置音色，支持 interactions / generateContent 双接口规范 |
-| **gpt-4o-mini-tts** | OpenAI | 中、英、日、韩、法、德、西等 | 13 种音色，支持风格指令，兼容第三方转接平台 |
+| 供应商 | 默认模型 | 音色与特点 | 语言 |
+|:---|:---|:---|:---|
+| 微软 Azure | `microsoft-tts` | 45 种音色，无需 API Key | 中、英、日、韩、法、德、西等 |
+| [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `seed-tts-2.0` | 多场景音色，人声自然 | 中、英 |
+| [腾讯云](https://console.cloud.tencent.com/cam/capi) | `tencent-tts` | 48 种音色（超自然 / 大模型 / 精品） | 中、英 |
+| [阿里云百炼](https://bailian.console.aliyun.com/) | `qwen3-tts-flash` | 48 种音色，多语种 | 中、英、日、韩、德、法、西等 |
+| [MiniMax](https://platform.minimaxi.com/) | `speech-2.8-turbo` | 32 kHz 高采样率，WebSocket 流式 | 中、英 |
+| [小米 MiMo](https://api.xiaomimimo.com/) | `mimo-v2.5-tts` | OpenAI API 兼容 | 中、英 |
+| [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |
+| [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
 
-## 本地 AI 语音合成
+点击供应商名称可前往控制台获取凭据。Google Gemini 在中国大陆无法直连，可在应用内配置 HTTP / SOCKS 代理或自定义 API 地址。
 
-无需 API Key，模型下载完成后可离线朗读。
+**关于本地引擎**：ZipVoice-Distill（sherpa-onnx，int8，24 kHz）按句流式合成，模型约 200 MB，首次使用时由应用引导下载，不增加 APK 体积；下载源自动使用加速链路（GitHub：`ghfast.top` → `gh-proxy.com` → 源站；Hugging Face：`hf-mirror.com` → `huggingface.co`）。模型权重基于 Emilia 数据集训练（CC-BY-NC-4.0），仅供个人学习等非商业用途。
 
-- **引擎**：ZipVoice-Distill（sherpa-onnx，int8 量化，24 kHz），按句流式合成；12 个内置中文音色（女声、男声、解说等）。
-- **下载**：模型约 200 MB，首次使用时由应用引导下载，不增加 APK 体积；GitHub 资源自动使用加速链路（`ghfast.top` → `gh-proxy.com` → 源站），HF 资源使用 `hf-mirror.com` → `huggingface.co`。
-- **隐私**：合成在设备端完成，无网络请求、无调用费用。
+## 工程特点
 
-> **许可说明**：ZipVoice 模型权重基于 Emilia 数据集训练（CC-BY-NC-4.0），本地合成能力仅供个人学习等非商业用途。
-
-## 技术栈
-
-- **语言**：Kotlin 2.5.0
-- **架构**：MVVM + Clean Architecture
-- **UI**：Jetpack Compose（BOM 2026.12.00）+ Material 3
-- **网络**：OkHttp 4.12.0
-- **本地推理**：sherpa-onnx 1.13.1（ONNX Runtime，CPU int8）+ ZipVoice-Distill
-- **兼容范围**：Android 7.0（API 24）至 Android 17（API 37）
-
-## 快速开始
-
-### 供应商准备
-
-> Azure 与本地模型无需配置，开箱即用；本地模型需先在应用内下载。
-
-1. **火山引擎**：在[控制台](https://console.volcengine.com/speech/new/setting/apikeys)申请 API Key。
-2. **腾讯云**：在[控制台](https://console.cloud.tencent.com/cam/capi)获取 AppID、SecretID、SecretKey。
-3. **阿里云百炼**：在[控制台](https://bailian.console.aliyun.com/)申请 API Key。
-4. **MiniMax**：在[控制台](https://platform.minimaxi.com/)申请 API Key。
-5. **小米 MiMo**：在[控制台](https://api.xiaomimimo.com/)申请 API Key。
-6. **Google Gemini TTS**：在 [Google AI Studio](https://aistudio.google.com/) 获取 API Key；中国大陆无法直连，可在应用内配置 HTTP/SOCKS 代理或自定义 API 地址。
-7. **OpenAI**：在 [OpenAI Platform](https://platform.openai.com/api-keys) 申请 API Key；支持自定义 BaseURL 以对接兼容转接平台。
-
-### 构建
-
-需要 JDK 17+ 与 Android SDK 37。
-
-```bash
-git clone https://github.com/LonePheasantWarrior/TalkifyTTS.git
-cd TalkifyTTS
-
-./gradlew testDebugUnitTest   # 单元测试
-./gradlew lintDebug           # Lint
-./gradlew assembleDebug       # 调试包
-./gradlew assembleRelease     # 正式包（R8 + 资源压缩）
-```
-
-产物位于 `app/build/outputs/apk/`，文件名为 `Talkify-v<版本>-<abi>[-debug].apk`。
-
-### 推荐搭配
-
-- **Legado / 开源阅读**（社区分支仍可使用）
-- [Google Play 图书](https://play.google.com/store/apps/details?id=com.google.android.apps.books)
+- **分层清晰**：MVVM + Clean Architecture，`domain / service / infrastructure / ui` 单向依赖；云端供应商与本地引擎统一封装为标准 `TextToSpeechService`，扩展新供应商无需改动调用方。
+- **现代技术栈**：Kotlin 2.5 · Jetpack Compose + Material 3 · OkHttp 4.12 · DataStore · sherpa-onnx 1.13.1（静态链接 ONNX Runtime）。
+- **稳定可靠**：长文本分块流式合成与预取、前台服务保活、统一的系统通知与应用内提示体系、完整的权限与启动引导。
+- **质量保障**：470+ 项纯 JVM 单元测试覆盖解析、存储、通知与合成链路；R8 混淆与资源压缩；发布前执行 16 KB 原生库页对齐检查；CI 自动构建并发布多 ABI APK。
+- **兼容范围**：Android 7.0（API 24）至 Android 17（API 37）。
 
 ## 文档
 
-- [开发指南](doc/开发指南.md)：架构、关键流程、实现契约、扩展与发布门禁
-- [沉浸式朗读规则说明](doc/沉浸式朗读规则说明.md)：沉浸式朗读的解析规则、示例与边界
+- [开发指南](doc/开发指南.md)：架构、关键流程、实现契约、扩展与发布
+- [沉浸式朗读规则说明](doc/沉浸式朗读规则说明.md)：解析规则、示例与边界
+- [Releases](https://github.com/LonePheasantWarrior/TalkifyTTS/releases)：版本记录与 APK 下载
+- [Issues](https://github.com/LonePheasantWarrior/TalkifyTTS/issues)：问题反馈与功能建议
+
+问题反馈与功能建议欢迎提交 Issue；也可加入 QQ 群 `1087849270`（技术交流，禁止商业推广）。
 
 ## 支持作者
 
-<table>
-  <tr>
-    <td style="text-align: center;">
-      <img src="doc/images/alipay_1769136488503.webp" width="200" alt="支付宝"/>
-      <br>支付宝
-    </td>
-    <td style="text-align: center;">
-      <img src="doc/images/wechat_1769136466823.webp" width="200" alt="微信"/>
-      <br>微信
-    </td>
-  </tr>
-</table>
+如果 Talkify 对你有帮助，欢迎支持项目持续维护：
+
+<p align="center">
+  <img src="doc/images/alipay_1769136488503.webp" width="160" alt="支付宝赞赏码" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="doc/images/wechat_1769136466823.webp" width="160" alt="微信赞赏码" />
+  <br/>
+  <sub>支付宝 · 微信</sub>
+</p>
 
 ## 许可证
 
-项目代码以 [MIT License](LICENSE) 发布。第三方依赖与模型资产的许可信息见 [NOTICE.md](NOTICE.md)；ZipVoice 模型权重训练自 Emilia 数据集（CC-BY-NC-4.0），仅供非商业用途。
+代码以 [MIT License](LICENSE) 开源；第三方组件与模型素材许可见 [NOTICE.md](NOTICE.md)。ZipVoice 模型权重基于 Emilia 数据集（CC-BY-NC-4.0），仅供非商业用途。
 
-## 致谢
-
-- [Trae](https://www.trae.cn)
-- [CodeBuddy](https://www.codebuddy.cn)
-- [Gemini CLI](https://geminicli.com)
-- [DeepSeek](https://platform.deepseek.com)
-- [MiniMax](https://www.minimaxi.com)
-- [Gemini](https://deepmind.google/models/gemini)
+<div align="center">
+  <sub>如果 Talkify 让朗读变得更好听，欢迎点一个 Star 支持持续更新。</sub>
+</div>
