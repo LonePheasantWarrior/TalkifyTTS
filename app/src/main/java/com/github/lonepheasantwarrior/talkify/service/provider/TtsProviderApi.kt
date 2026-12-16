@@ -16,7 +16,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
  * @param audioFormat 音频格式（如 AudioFormat.ENCODING_PCM_16BIT）
  * @param language 语言类型（如 "Chinese", "English" 等，null 表示使用供应商默认值）
  * @param voiceOverride 请求级音色覆盖：null 表示既有单音色解析逻辑；非空表示本段
- *   必须使用指定声音，不得读取或修改持久配置。多角色计划逐段设置该值。
+ *   必须使用指定声音，不得读取或修改持久配置。沉浸式朗读计划逐段设置该值。
  */
 data class SynthesisParams(
     val pitch: Float = 100.0f,
@@ -160,7 +160,7 @@ interface TtsProviderApi {
     /**
      * 本次请求实际生效的音色 ID。
      *
-     * [voiceOverride] 非空时优先于持久配置（多角色逐段音色）；默认取配置值。
+     * [voiceOverride] 非空时优先于持久配置（沉浸式朗读逐段音色）；默认取配置值。
      * 自定义声音优先的供应商（如 OpenAI）覆写此方法，让遥测记录真实发声的标识。
      * 遥测层会再把未知标识归类为 `custom`，不原样上送。
      */
@@ -172,7 +172,7 @@ interface TtsProviderApi {
     /**
      * 查询「具体配置 + 具体音色」可靠的输出 PCM 格式与请求级覆盖能力。
      *
-     * 默认 `Unknown`：未知即不参与多角色，禁止把 [getAudioConfig] 的默认值
+     * 默认 `Unknown`：未知即不参与沉浸式朗读，禁止把 [getAudioConfig] 的默认值
      * 当作某个具体音色的保证。供应商完成真实请求/解码验证后可返回 `Known`。
      */
     fun getVoiceOutputCapability(
@@ -209,10 +209,10 @@ sealed interface VoiceOutputCapability {
     /** 支持请求级音色且逐包提供真实解码格式；首包锁定整个请求，变化即中止。 */
     data object Negotiated : VoiceOutputCapability
 
-    /** 供应商/音色不支持多角色请求级覆盖，或格式无法可靠确认。 */
+    /** 供应商/音色不支持沉浸式朗读请求级覆盖，或格式无法可靠确认。 */
     data class Unsupported(val reason: VoiceCapabilityReason) : VoiceOutputCapability
 
-    /** 尚未适配/无法判断；与 Unsupported 一样不能启动多角色。 */
+    /** 尚未适配/无法判断；与 Unsupported 一样不能启动沉浸式朗读。 */
     data object Unknown : VoiceOutputCapability
 }
 

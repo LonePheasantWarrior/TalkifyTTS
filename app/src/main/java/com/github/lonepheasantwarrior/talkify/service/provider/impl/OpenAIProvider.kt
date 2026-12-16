@@ -161,7 +161,7 @@ class OpenAIProvider : HttpStreamingTtsProvider() {
         } else {
             ""
         }
-        // 多角色请求级覆盖必须优先于 customVoiceId（普通单音色仍维持原优先级）
+        // 沉浸式朗读请求级覆盖必须优先于 customVoiceId（普通单音色仍维持原优先级）
         val voiceId = params.voiceOverride
             ?.takeIf { it.isNotBlank() }
             ?.let { extractRealVoiceName(it) ?: it }

@@ -76,7 +76,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -94,25 +94,25 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.DelimiterPair
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleDelimiterPresets
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssue
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleIssueCode
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleLimits
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.Role
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.RoleId
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
-import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.DelimiterPair
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingDelimiterPresets
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingIssue
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingIssueCode
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingLimits
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingValidator
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ProfileId
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.Role
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.RoleId
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef
+import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingState
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingViewModel
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.VoiceLoadState
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingState
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingViewModel
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.VoiceLoadState
 
 /**
  * 沉浸式朗读工作台。试读和配音共享一份编辑草稿，系统朗读仅读取已保存方案。
@@ -152,7 +152,7 @@ fun ImmersiveReadingScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.multirole_dialog_cancel)) }
+                TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.immersive_dialog_cancel)) }
             },
         )
     }
@@ -227,12 +227,12 @@ fun ImmersiveReadingScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.multirole_title)) },
+                    title = { Text(stringResource(R.string.immersive_title)) },
                     navigationIcon = {
                         IconButton(onClick = leave) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_multirole_back)
+                                contentDescription = stringResource(R.string.cd_immersive_back)
                             )
                         }
                     },
@@ -240,7 +240,7 @@ fun ImmersiveReadingScreen(
                         IconButton(onClick = { showHelp = true }) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.HelpOutline,
-                                contentDescription = stringResource(R.string.multirole_help_title)
+                                contentDescription = stringResource(R.string.immersive_help_title)
                             )
                         }
                     },
@@ -275,7 +275,7 @@ fun ImmersiveReadingScreen(
                 state.loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = stringResource(R.string.multirole_loading),
+                            text = stringResource(R.string.immersive_loading),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -304,8 +304,8 @@ fun ImmersiveReadingScreen(
                     fun pickVoice(layer: ReadingLayer) {
                         if (active == null) return
                         val (title, voice) = when (layer) {
-                            ReadingLayer.NARRATOR -> R.string.multirole_narrator_voice to active.narratorVoice
-                            ReadingLayer.DIALOGUE -> R.string.multirole_default_role_voice to active.defaultRoleVoice
+                            ReadingLayer.NARRATOR -> R.string.immersive_narrator_voice to active.narratorVoice
+                            ReadingLayer.DIALOGUE -> R.string.immersive_default_role_voice to active.defaultRoleVoice
                             ReadingLayer.RESPONSE -> R.string.studio_response_voice to active.effectiveResponse
                             ReadingLayer.CHARACTER -> return
                         }
@@ -350,7 +350,7 @@ fun ImmersiveReadingScreen(
                                 if (active.narratorVoice == null || active.defaultRoleVoice == null) {
                                     item {
                                         TextButton(onClick = { managing = true }) {
-                                            Text(stringResource(R.string.multirole_voice_empty))
+                                            Text(stringResource(R.string.immersive_voice_empty))
                                         }
                                     }
                                 } else if (active.narratorVoice == active.defaultRoleVoice) {
@@ -376,10 +376,10 @@ fun ImmersiveReadingScreen(
                                     val name = segment.speakerLabel
                                     when {
                                         role != null -> voiceTarget = VoiceTarget(
-                                            R.string.multirole_role_voice_label, active.providerId, role.voice?.voiceId
+                                            R.string.immersive_role_voice_label, active.providerId, role.voice?.voiceId
                                         ) { viewModel.upsertRole(active.id, role.copy(voice = VoiceRef(it))) }
                                         name != null -> roleEditor = RoleEditorState(
-                                            active.id, MultiRoleValidator.newRoleId(), "", name, "",
+                                            active.id, ImmersiveReadingValidator.newRoleId(), "", name, "",
                                             segment.voiceId
                                         )
                                         else -> pickVoice(segment.layer)
@@ -420,7 +420,7 @@ fun ImmersiveReadingScreen(
                                     onAddRole = {
                                         roleEditor = RoleEditorState(
                                             profileId = active.id,
-                                            roleId = MultiRoleValidator.newRoleId(),
+                                            roleId = ImmersiveReadingValidator.newRoleId(),
                                             originalName = "",
                                             name = "",
                                             aliasesText = "",
@@ -446,7 +446,7 @@ fun ImmersiveReadingScreen(
                                 item {
                                     SettingsRow(
                                         icon = Icons.Rounded.Tune,
-                                        title = stringResource(R.string.multirole_delimiters),
+                                        title = stringResource(R.string.immersive_delimiters),
                                         summary = delimiterSummary(active.delimiters),
                                         onClick = { showDelimiters = true },
                                     )
@@ -456,7 +456,7 @@ fun ImmersiveReadingScreen(
                                 item {
                                     OutlinedButton(onClick = viewModel::newDraft, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Rounded.Add, null)
-                                        Text(stringResource(R.string.multirole_create_profile))
+                                        Text(stringResource(R.string.immersive_create_profile))
                                     }
                                 }
                             }
@@ -545,17 +545,17 @@ fun ImmersiveReadingScreen(
     deleteRoleTarget?.let { (profile, role) ->
         AlertDialog(
             onDismissRequest = { deleteRoleTarget = null },
-            title = { Text(stringResource(R.string.multirole_delete_role_title, role.name)) },
-            text = { Text(stringResource(R.string.multirole_delete_role_message)) },
+            title = { Text(stringResource(R.string.immersive_delete_role_title, role.name)) },
+            text = { Text(stringResource(R.string.immersive_delete_role_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteRole(profile.id, role.id)
                     deleteRoleTarget = null
-                }) { Text(stringResource(R.string.multirole_dialog_delete)) }
+                }) { Text(stringResource(R.string.immersive_dialog_delete)) }
             },
             dismissButton = {
                 TextButton(onClick = { deleteRoleTarget = null }) {
-                    Text(stringResource(R.string.multirole_dialog_cancel))
+                    Text(stringResource(R.string.immersive_dialog_cancel))
                 }
             },
         )
@@ -598,17 +598,17 @@ fun ImmersiveReadingScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text(stringResource(R.string.multirole_reset_confirm_title)) },
-            text = { Text(stringResource(R.string.multirole_reset_confirm_message)) },
+            title = { Text(stringResource(R.string.immersive_reset_confirm_title)) },
+            text = { Text(stringResource(R.string.immersive_reset_confirm_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
                     viewModel.resetCorruptedSettings()
-                }) { Text(stringResource(R.string.multirole_reset)) }
+                }) { Text(stringResource(R.string.immersive_reset)) }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
-                    Text(stringResource(R.string.multirole_dialog_cancel))
+                    Text(stringResource(R.string.immersive_dialog_cancel))
                 }
             },
         )
@@ -636,7 +636,7 @@ private fun SystemReadingSwitch(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.multirole_switch_title),
+            stringResource(R.string.immersive_switch_title),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
         )
@@ -675,14 +675,14 @@ private fun CurrentProfileCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(if (state.draft == null) R.string.multirole_current_profile else R.string.studio_draft),
+                    text = stringResource(if (state.draft == null) R.string.immersive_current_profile else R.string.studio_draft),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
                 if (!state.dirty && (state.settings.profiles.size > 1 || active == null)) {
                     TextButton(onClick = onSwitchProfile) {
-                        Text(stringResource(R.string.multirole_switch_profile))
+                        Text(stringResource(R.string.immersive_switch_profile))
                     }
                 }
                 if (active != null && state.draft == null) {
@@ -690,7 +690,7 @@ private fun CurrentProfileCard(
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
                                 Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.cd_multirole_more_actions)
+                                contentDescription = stringResource(R.string.cd_immersive_more_actions)
                             )
                         }
                         DropdownMenu(
@@ -698,17 +698,17 @@ private fun CurrentProfileCard(
                             onDismissRequest = { menuOpen = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.multirole_copy_profile)) },
+                                text = { Text(stringResource(R.string.immersive_copy_profile)) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
                                 onClick = { menuOpen = false; onCopy() },
                             )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.multirole_rename_profile)) },
+                                text = { Text(stringResource(R.string.immersive_rename_profile)) },
                                 leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                                 onClick = { menuOpen = false; onRename() },
                             )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.multirole_delete_profile)) },
+                                text = { Text(stringResource(R.string.immersive_delete_profile)) },
                                 leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                                 onClick = { menuOpen = false; onDelete() },
                             )
@@ -719,8 +719,8 @@ private fun CurrentProfileCard(
             if (active == null) {
                 Text(
                     text = stringResource(
-                        if (state.settings.profiles.isEmpty()) R.string.multirole_no_profile
-                        else R.string.multirole_no_active_profile
+                        if (state.settings.profiles.isEmpty()) R.string.immersive_no_profile
+                        else R.string.immersive_no_active_profile
                     ),
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -728,9 +728,9 @@ private fun CurrentProfileCard(
                 if (state.creating) {
                     OutlinedTextField(
                         value = active.name,
-                        onValueChange = { onName(it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS)) },
+                        onValueChange = { onName(it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS)) },
                         singleLine = true,
-                        label = { Text(stringResource(R.string.multirole_profile_name_label)) },
+                        label = { Text(stringResource(R.string.immersive_profile_name_label)) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     ProviderSelectorField(active.providerId, onProvider)
@@ -746,14 +746,14 @@ private fun CurrentProfileCard(
                 }
                 HorizontalDivider()
                 VoiceRow(
-                    label = stringResource(R.string.multirole_narrator_voice),
+                    label = stringResource(R.string.immersive_narrator_voice),
                     voiceId = active.narratorVoice?.voiceId,
                     providerId = active.providerId,
                     state = state,
                     onClick = onChangeNarrator,
                 )
                 VoiceRow(
-                    label = stringResource(R.string.multirole_default_role_voice),
+                    label = stringResource(R.string.immersive_default_role_voice),
                     voiceId = active.defaultRoleVoice?.voiceId,
                     providerId = active.providerId,
                     state = state,
@@ -765,24 +765,24 @@ private fun CurrentProfileCard(
                     providerId = active.providerId, state = state, onClick = onChangeResponse,
                 )
                 Text(
-                    text = stringResource(R.string.multirole_default_role_hint),
+                    text = stringResource(R.string.immersive_default_role_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (!state.creating) Text(
-                    text = stringResource(R.string.multirole_provider_locked),
+                    text = stringResource(R.string.immersive_provider_locked),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(onClick = onOpenProviderSettings) {
                     Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.multirole_open_provider_settings))
+                    Text(stringResource(R.string.immersive_open_provider_settings))
                 }
             }
             if (active != null && state.settings.enabled && state.draft == null) {
                 Text(
-                    text = stringResource(R.string.multirole_enabled_message),
+                    text = stringResource(R.string.immersive_enabled_message),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -810,10 +810,10 @@ private fun VoiceRow(
             Text(text = label, style = MaterialTheme.typography.bodyLarge)
             Text(
                 text = if (state.voices[providerId]?.loading == true) {
-                    stringResource(R.string.multirole_voice_loading)
+                    stringResource(R.string.immersive_voice_loading)
                 } else {
                     voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                        ?: stringResource(R.string.multirole_voice_unset)
+                        ?: stringResource(R.string.immersive_voice_unset)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -822,14 +822,14 @@ private fun VoiceRow(
             )
         }
         TextButton(onClick = onClick) {
-            Text(stringResource(R.string.multirole_change_voice))
+            Text(stringResource(R.string.immersive_change_voice))
         }
     }
 }
 
 @Composable
 private fun RepairCard(
-    issues: List<MultiRoleIssue>,
+    issues: List<ImmersiveReadingIssue>,
     onOpenProviderSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -844,12 +844,12 @@ private fun RepairCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = stringResource(R.string.multirole_repair_title),
+                text = stringResource(R.string.immersive_repair_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
             Text(
-                text = stringResource(R.string.multirole_repair_message),
+                text = stringResource(R.string.immersive_repair_message),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
@@ -861,7 +861,7 @@ private fun RepairCard(
                 )
             }
             TextButton(onClick = onOpenProviderSettings) {
-                Text(stringResource(R.string.multirole_open_provider_settings))
+                Text(stringResource(R.string.immersive_open_provider_settings))
             }
         }
     }
@@ -879,22 +879,22 @@ private fun RolesSection(
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.multirole_roles),
+                    text = stringResource(R.string.immersive_roles),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(
                     onClick = onAddRole,
-                    enabled = profile.roles.size < MultiRoleLimits.MAX_ROLES_PER_PROFILE,
+                    enabled = profile.roles.size < ImmersiveReadingLimits.MAX_ROLES_PER_PROFILE,
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.multirole_add_role))
+                    Text(stringResource(R.string.immersive_add_role))
                 }
             }
             if (profile.roles.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.multirole_roles_empty),
+                    text = stringResource(R.string.immersive_roles_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -955,10 +955,10 @@ private fun RoleRow(
             )
             Text(
                 text = if (role.aliases.isEmpty()) {
-                    stringResource(R.string.multirole_role_no_alias)
+                    stringResource(R.string.immersive_role_no_alias)
                 } else {
                     stringResource(
-                        R.string.multirole_role_aliases,
+                        R.string.immersive_role_aliases,
                         role.aliases.joinToString("、")
                     )
                 },
@@ -970,9 +970,9 @@ private fun RoleRow(
         }
         Text(
             text = when {
-                state.voices[providerId]?.loading == true -> stringResource(R.string.multirole_voice_loading)
+                state.voices[providerId]?.loading == true -> stringResource(R.string.immersive_voice_loading)
                 else -> role.voice?.voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                    ?: stringResource(R.string.multirole_voice_unset)
+                    ?: stringResource(R.string.immersive_voice_unset)
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -984,17 +984,17 @@ private fun RoleRow(
             IconButton(onClick = { menuOpen = true }) {
                 Icon(
                     Icons.Filled.MoreVert,
-                    contentDescription = stringResource(R.string.cd_multirole_role_more)
+                    contentDescription = stringResource(R.string.cd_immersive_role_more)
                 )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.multirole_edit_role_title)) },
+                    text = { Text(stringResource(R.string.immersive_edit_role_title)) },
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     onClick = { menuOpen = false; onClick() },
                 )
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.multirole_delete)) },
+                    text = { Text(stringResource(R.string.immersive_delete)) },
                     leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                     onClick = { menuOpen = false; onDelete() },
                 )
@@ -1052,20 +1052,20 @@ private fun StorageFailureCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = stringResource(R.string.multirole_storage_corrupt_title),
+                text = stringResource(R.string.immersive_storage_corrupt_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
             Text(
-                text = stringResource(R.string.multirole_storage_corrupt_message),
+                text = stringResource(R.string.immersive_storage_corrupt_message),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
             TextButton(onClick = onReset) {
-                Text(stringResource(R.string.multirole_reset))
+                Text(stringResource(R.string.immersive_reset))
             }
             TextButton(onClick = onOpenProviderSettings) {
-                Text(stringResource(R.string.multirole_open_provider_settings))
+                Text(stringResource(R.string.immersive_open_provider_settings))
             }
         }
     }
@@ -1097,7 +1097,7 @@ private fun SwitchProfileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_select_profile_title)) },
+        title = { Text(stringResource(R.string.immersive_select_profile_title)) },
         text = {
             Column(
                 modifier = Modifier
@@ -1107,7 +1107,7 @@ private fun SwitchProfileDialog(
             ) {
                 if (state.settings.enabled) {
                     Text(
-                        text = stringResource(R.string.multirole_select_profile_disabled_hint),
+                        text = stringResource(R.string.immersive_select_profile_disabled_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1132,7 +1132,7 @@ private fun SwitchProfileDialog(
                         }
                         if (selected) {
                             Text(
-                                text = stringResource(R.string.multirole_current_tag),
+                                text = stringResource(R.string.immersive_current_tag),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -1143,7 +1143,7 @@ private fun SwitchProfileDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_close))
+                Text(stringResource(R.string.immersive_close))
             }
         },
     )
@@ -1158,12 +1158,12 @@ private fun RenameProfileDialog(
     var name by remember(profile.id) { mutableStateOf(profile.name) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_rename_profile)) },
+        title = { Text(stringResource(R.string.immersive_rename_profile)) },
         text = {
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS) },
-                label = { Text(stringResource(R.string.multirole_profile_name_label)) },
+                onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS) },
+                label = { Text(stringResource(R.string.immersive_profile_name_label)) },
                 singleLine = true,
             )
         },
@@ -1172,12 +1172,12 @@ private fun RenameProfileDialog(
                 enabled = name.isNotBlank(),
                 onClick = { onConfirm(name.trim()) },
             ) {
-                Text(stringResource(R.string.multirole_dialog_rename))
+                Text(stringResource(R.string.immersive_dialog_rename))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
+                Text(stringResource(R.string.immersive_dialog_cancel))
             }
         },
     )
@@ -1190,12 +1190,12 @@ private fun CopyProfileDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit,
 ) {
-    val defaultName = stringResource(R.string.multirole_copy_default_name, profile.name)
-    var name by remember(profile.id) { mutableStateOf(MultiRoleValidator.uniqueProfileName(defaultName, state.settings.profiles)) }
+    val defaultName = stringResource(R.string.immersive_copy_default_name, profile.name)
+    var name by remember(profile.id) { mutableStateOf(ImmersiveReadingValidator.uniqueProfileName(defaultName, state.settings.profiles)) }
     var providerId by remember(profile.id) { mutableStateOf(profile.providerId) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_copy_profile)) },
+        title = { Text(stringResource(R.string.immersive_copy_profile)) },
         text = {
             Column(
                 modifier = Modifier
@@ -1205,8 +1205,8 @@ private fun CopyProfileDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS) },
-                    label = { Text(stringResource(R.string.multirole_profile_name_label)) },
+                    onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS) },
+                    label = { Text(stringResource(R.string.immersive_profile_name_label)) },
                     singleLine = true,
                 )
                 ProviderSelectorField(
@@ -1215,7 +1215,7 @@ private fun CopyProfileDialog(
                 )
                 if (providerId != profile.providerId) {
                     Text(
-                        text = stringResource(R.string.multirole_copy_provider_changed_hint),
+                        text = stringResource(R.string.immersive_copy_provider_changed_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -1224,15 +1224,15 @@ private fun CopyProfileDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && MultiRoleValidator.codepointCount(name.trim()) <= MultiRoleLimits.MAX_NAME_CODE_POINTS,
+                enabled = name.isNotBlank() && ImmersiveReadingValidator.codepointCount(name.trim()) <= ImmersiveReadingLimits.MAX_NAME_CODE_POINTS,
                 onClick = { onConfirm(name.trim(), providerId) },
             ) {
-                Text(stringResource(R.string.multirole_dialog_copy))
+                Text(stringResource(R.string.immersive_dialog_copy))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
+                Text(stringResource(R.string.immersive_dialog_cancel))
             }
         },
     )
@@ -1247,13 +1247,13 @@ private fun DeleteProfileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_delete_profile_title, profile.name)) },
+        title = { Text(stringResource(R.string.immersive_delete_profile_title, profile.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.multirole_delete_profile_message))
+                Text(stringResource(R.string.immersive_delete_profile_message))
                 if (isActive) {
                     Text(
-                        text = stringResource(R.string.multirole_delete_active_profile_note),
+                        text = stringResource(R.string.immersive_delete_active_profile_note),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -1261,12 +1261,12 @@ private fun DeleteProfileDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.multirole_dialog_delete))
+                Text(stringResource(R.string.immersive_dialog_delete))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
+                Text(stringResource(R.string.immersive_dialog_cancel))
             }
         },
     )
@@ -1287,7 +1287,7 @@ private fun RoleEditorDialog(
     var voiceId by remember(editor.roleId) { mutableStateOf(editor.voiceId) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(editor.voiceId) { voiceId = editor.voiceId }
-    val genericError = stringResource(R.string.multirole_issue_generic)
+    val genericError = stringResource(R.string.immersive_issue_generic)
     val profile = state.editingProfile?.takeIf { it.id == editor.profileId }
     val voiceState = state.voices[profile?.providerId]
 
@@ -1296,8 +1296,8 @@ private fun RoleEditorDialog(
         title = {
             Text(
                 stringResource(
-                    if (editor.originalName.isBlank()) R.string.multirole_add_role_title
-                    else R.string.multirole_edit_role_title
+                    if (editor.originalName.isBlank()) R.string.immersive_add_role_title
+                    else R.string.immersive_edit_role_title
                 )
             )
         },
@@ -1310,27 +1310,27 @@ private fun RoleEditorDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.takeCodePoints(MultiRoleLimits.MAX_NAME_CODE_POINTS); error = null },
-                    label = { Text(stringResource(R.string.multirole_role_name_label)) },
+                    onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS); error = null },
+                    label = { Text(stringResource(R.string.immersive_role_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = aliasesText,
                     onValueChange = { aliasesText = it; error = null },
-                    label = { Text(stringResource(R.string.multirole_role_aliases_label)) },
-                    supportingText = { Text(stringResource(R.string.multirole_role_aliases_hint)) },
+                    label = { Text(stringResource(R.string.immersive_role_aliases_label)) },
+                    supportingText = { Text(stringResource(R.string.immersive_role_aliases_hint)) },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 VoiceSelectionButton(
-                    label = stringResource(R.string.multirole_role_voice_label),
+                    label = stringResource(R.string.immersive_role_voice_label),
                     voiceId = voiceId,
                     voiceState = voiceState,
                     onClick = {
                         onPickVoice(
                             VoiceTarget(
-                                titleRes = R.string.multirole_role_voice_label,
+                                titleRes = R.string.immersive_role_voice_label,
                                 providerId = profile?.providerId.orEmpty(),
                                 currentVoiceId = voiceId,
                                 onSelected = { onUpdateVoice(it) },
@@ -1373,11 +1373,11 @@ private fun RoleEditorDialog(
                     )
                     val activeAndEnabled = state.settings.enabled &&
                         state.settings.activeProfileId == profile.id
-                    val issues = MultiRoleValidator.validateProfile(
+                    val issues = ImmersiveReadingValidator.validateProfile(
                         candidate, state.settings.profiles
                     ).filter {
                         // 非生效方案允许保存缺少音色的草稿；启用/生效方案必须完整
-                        activeAndEnabled || it.code != MultiRoleIssueCode.VOICE_MISSING
+                        activeAndEnabled || it.code != ImmersiveReadingIssueCode.VOICE_MISSING
                     }
                     if (issues.isNotEmpty()) {
                         error = issueText(context, issues.first())
@@ -1385,11 +1385,11 @@ private fun RoleEditorDialog(
                         onSave(role)
                     }
                 }
-            ) { Text(stringResource(R.string.multirole_dialog_save)) }
+            ) { Text(stringResource(R.string.immersive_dialog_save)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
+                Text(stringResource(R.string.immersive_dialog_cancel))
             }
         },
     )
@@ -1416,9 +1416,9 @@ private fun VoiceSelectionButton(
             Text(
                 text = voiceId?.let { voiceDisplayName(voiceState, it) }
                     ?: if (voiceState?.loading == true) {
-                        stringResource(R.string.multirole_voice_loading)
+                        stringResource(R.string.immersive_voice_loading)
                     } else {
-                        stringResource(R.string.multirole_select_voice)
+                        stringResource(R.string.immersive_select_voice)
                     },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1438,7 +1438,7 @@ private fun ProviderSelectorField(
     var expanded by remember { mutableStateOf(false) }
     Column {
         Text(
-            text = stringResource(R.string.multirole_provider_label),
+            text = stringResource(R.string.immersive_provider_label),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1518,26 +1518,26 @@ private fun VoicePickerDialog(
                     value = search,
                     onValueChange = { search = it },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    placeholder = { Text(stringResource(R.string.multirole_voice_search)) },
+                    placeholder = { Text(stringResource(R.string.immersive_voice_search)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
                 when {
                     voiceState == null || voiceState.loading -> {
-                        Text(stringResource(R.string.multirole_voice_loading))
+                        Text(stringResource(R.string.immersive_voice_loading))
                     }
                     voiceState.failed -> {
                         Text(
-                            text = stringResource(R.string.multirole_voice_failed),
+                            text = stringResource(R.string.immersive_voice_failed),
                             color = MaterialTheme.colorScheme.error
                         )
                         TextButton(onClick = { onLoadVoices(target.providerId) }) {
-                            Text(stringResource(R.string.multirole_retry))
+                            Text(stringResource(R.string.immersive_retry))
                         }
                     }
                     filtered.isEmpty() -> {
-                        Text(stringResource(R.string.multirole_voice_empty))
+                        Text(stringResource(R.string.immersive_voice_empty))
                     }
                     else -> {
                         LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
@@ -1557,13 +1557,13 @@ private fun VoicePickerDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.multirole_voice_format_note),
+                    text = stringResource(R.string.immersive_voice_format_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                     TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.multirole_close))
+                        Text(stringResource(R.string.immersive_close))
                     }
                 }
             }
@@ -1606,8 +1606,8 @@ private fun VoicePickerRow(
             Icon(
                 if (previewPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
                 contentDescription = stringResource(
-                    if (previewPlaying) R.string.multirole_voice_preview_stop
-                    else R.string.multirole_voice_preview
+                    if (previewPlaying) R.string.immersive_voice_preview_stop
+                    else R.string.immersive_voice_preview
                 )
             )
         }
@@ -1623,7 +1623,7 @@ private fun DelimiterEditorDialog(
     val context = LocalContext.current
     var pairs by remember(profile.id) {
         mutableStateOf(
-            (profile.delimiters + MultiRoleDelimiterPresets.ALL.map {
+            (profile.delimiters + ImmersiveReadingDelimiterPresets.ALL.map {
                 DelimiterPair(it.open, it.close, enabled = false)
             }).distinctBy { it.open to it.close }
         )
@@ -1631,12 +1631,12 @@ private fun DelimiterEditorDialog(
     var customOpen by remember { mutableStateOf("") }
     var customClose by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val invalidDelimiterError = stringResource(R.string.multirole_issue_delimiter_invalid)
-    val duplicateDelimiterError = stringResource(R.string.multirole_issue_delimiter_duplicate)
+    val invalidDelimiterError = stringResource(R.string.immersive_issue_delimiter_invalid)
+    val duplicateDelimiterError = stringResource(R.string.immersive_issue_delimiter_duplicate)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_delimiter_title)) },
+        title = { Text(stringResource(R.string.immersive_delimiter_title)) },
         text = {
             Column(
                 modifier = Modifier
@@ -1645,17 +1645,17 @@ private fun DelimiterEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.multirole_delimiter_hint),
+                    text = stringResource(R.string.immersive_delimiter_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = stringResource(R.string.multirole_delimiter_system_note),
+                    text = stringResource(R.string.immersive_delimiter_system_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = stringResource(R.string.multirole_delimiter_presets),
+                    text = stringResource(R.string.immersive_delimiter_presets),
                     style = MaterialTheme.typography.titleSmall
                 )
                 pairs.forEachIndexed { index, pair ->
@@ -1672,7 +1672,7 @@ private fun DelimiterEditorDialog(
                                 error = null
                             }
                         )
-                        val preset = MultiRoleDelimiterPresets.matches(pair)
+                        val preset = ImmersiveReadingDelimiterPresets.matches(pair)
                         Text(
                             text = preset?.label ?: delimiterLabel(pair),
                             modifier = Modifier.weight(1f),
@@ -1683,34 +1683,34 @@ private fun DelimiterEditorDialog(
                                 pairs = pairs.toMutableList().also { it.removeAt(index) }
                                 error = null
                             }) {
-                                Text(stringResource(R.string.multirole_delimiter_remove))
+                                Text(stringResource(R.string.immersive_delimiter_remove))
                             }
                         }
                     }
                 }
                 HorizontalDivider()
                 Text(
-                    text = stringResource(R.string.multirole_delimiter_custom),
+                    text = stringResource(R.string.immersive_delimiter_custom),
                     style = MaterialTheme.typography.titleSmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = customOpen,
                         onValueChange = { customOpen = it.takeCodePoints(1); error = null },
-                        label = { Text(stringResource(R.string.multirole_delimiter_custom_open)) },
+                        label = { Text(stringResource(R.string.immersive_delimiter_custom_open)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = customClose,
                         onValueChange = { customClose = it.takeCodePoints(1); error = null },
-                        label = { Text(stringResource(R.string.multirole_delimiter_custom_close)) },
+                        label = { Text(stringResource(R.string.immersive_delimiter_custom_close)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Text(
-                    text = stringResource(R.string.multirole_delimiter_custom_hint),
+                    text = stringResource(R.string.immersive_delimiter_custom_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1718,8 +1718,8 @@ private fun DelimiterEditorDialog(
                     val open = singleCodePoint(customOpen)
                     val close = singleCodePoint(customClose)
                     if (open == null || close == null ||
-                        !MultiRoleValidator.isValidDelimiterCodePoint(open) ||
-                        !MultiRoleValidator.isValidDelimiterCodePoint(close)
+                        !ImmersiveReadingValidator.isValidDelimiterCodePoint(open) ||
+                        !ImmersiveReadingValidator.isValidDelimiterCodePoint(close)
                     ) {
                         error = invalidDelimiterError
                     } else if (pairs.any { it.open == open && it.close == close }) {
@@ -1731,7 +1731,7 @@ private fun DelimiterEditorDialog(
                         error = null
                     }
                 }) {
-                    Text(stringResource(R.string.multirole_delimiter_add_custom))
+                    Text(stringResource(R.string.immersive_delimiter_add_custom))
                 }
                 error?.let {
                     Text(
@@ -1744,17 +1744,17 @@ private fun DelimiterEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val issues = MultiRoleValidator.validateDelimiters(pairs, profile.id)
+                val issues = ImmersiveReadingValidator.validateDelimiters(pairs, profile.id)
                 if (issues.isNotEmpty()) {
                     error = issueText(context, issues.first())
                 } else {
                     onSave(pairs)
                 }
-            }) { Text(stringResource(R.string.multirole_dialog_save)) }
+            }) { Text(stringResource(R.string.immersive_dialog_save)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_dialog_cancel))
+                Text(stringResource(R.string.immersive_dialog_cancel))
             }
         },
     )
@@ -1764,17 +1764,17 @@ private fun DelimiterEditorDialog(
 private fun HelpDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_help_title)) },
+        title = { Text(stringResource(R.string.immersive_help_title)) },
         text = {
             Column(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                MarkdownText(content = stringResource(R.string.multirole_help_content))
+                MarkdownText(content = stringResource(R.string.immersive_help_content))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.multirole_help_session),
+                    text = stringResource(R.string.immersive_help_session),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1782,7 +1782,7 @@ private fun HelpDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_close))
+                Text(stringResource(R.string.immersive_close))
             }
         },
     )
@@ -1790,13 +1790,13 @@ private fun HelpDialog(onDismiss: () -> Unit) {
 
 @Composable
 private fun IssueDialog(
-    issues: List<MultiRoleIssue>,
+    issues: List<ImmersiveReadingIssue>,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.multirole_repair_title)) },
+        title = { Text(stringResource(R.string.immersive_repair_title)) },
         text = {
             Column(
                 modifier = Modifier
@@ -1814,7 +1814,7 @@ private fun IssueDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.multirole_close))
+                Text(stringResource(R.string.immersive_close))
             }
         },
     )
@@ -1824,7 +1824,7 @@ private fun IssueDialog(
 
 @Composable
 private fun profileSummary(profile: ReadingProfile) = stringResource(
-    R.string.multirole_profile_meta,
+    R.string.immersive_profile_meta,
     providerName(profile.providerId),
     stringResource(if (profile.mode == ReadingMode.NOVEL) R.string.studio_novel else R.string.studio_script),
 )
@@ -1864,35 +1864,35 @@ private fun String.takeCodePoints(max: Int): String {
     return substring(0, offsetByCodePoints(0, max))
 }
 
-private fun issueText(context: Context, issue: MultiRoleIssue): String {
+private fun issueText(context: Context, issue: ImmersiveReadingIssue): String {
     val resId = when (issue.code) {
-        MultiRoleIssueCode.PROFILE_COUNT_LIMIT -> R.string.multirole_issue_profile_count
-        MultiRoleIssueCode.PROFILE_NAME_EMPTY -> R.string.multirole_issue_profile_name_empty
-        MultiRoleIssueCode.PROFILE_NAME_DUPLICATE -> R.string.multirole_issue_profile_name_duplicate
-        MultiRoleIssueCode.PROFILE_NAME_TOO_LONG -> R.string.multirole_issue_profile_name_too_long
-        MultiRoleIssueCode.ACTIVE_PROFILE_MISSING -> R.string.multirole_issue_active_profile_missing
-        MultiRoleIssueCode.PROFILE_NOT_FOUND -> R.string.multirole_issue_profile_not_found
-        MultiRoleIssueCode.ROLE_COUNT_LIMIT -> R.string.multirole_issue_role_count
-        MultiRoleIssueCode.ROLE_NAME_EMPTY -> R.string.multirole_issue_role_name_empty
-        MultiRoleIssueCode.ROLE_NAME_TOO_LONG -> R.string.multirole_issue_role_name_too_long
-        MultiRoleIssueCode.ROLE_ALIAS_COUNT_LIMIT -> R.string.multirole_issue_alias_count
-        MultiRoleIssueCode.ROLE_ALIAS_EMPTY -> R.string.multirole_issue_alias_empty
-        MultiRoleIssueCode.ROLE_ALIAS_TOO_LONG -> R.string.multirole_issue_alias_too_long
-        MultiRoleIssueCode.NAME_DUPLICATE -> R.string.multirole_issue_name_duplicate
-        MultiRoleIssueCode.NAME_RESERVED -> R.string.multirole_issue_name_reserved
-        MultiRoleIssueCode.VOICE_MISSING -> R.string.multirole_issue_voice_missing
-        MultiRoleIssueCode.DELIMITER_NONE_ENABLED -> R.string.multirole_issue_delimiter_none
-        MultiRoleIssueCode.DELIMITER_TOO_MANY -> R.string.multirole_issue_delimiter_too_many
-        MultiRoleIssueCode.DELIMITER_INVALID_CODE_POINT -> R.string.multirole_issue_delimiter_invalid
-        MultiRoleIssueCode.DELIMITER_DUPLICATE -> R.string.multirole_issue_delimiter_duplicate
-        MultiRoleIssueCode.DELIMITER_CONFLICT -> R.string.multirole_issue_delimiter_conflict
-        MultiRoleIssueCode.PROVIDER_UNKNOWN -> R.string.multirole_issue_provider_unknown
-        MultiRoleIssueCode.PROVIDER_NOT_CONFIGURED -> R.string.multirole_issue_provider_not_configured
-        MultiRoleIssueCode.VOICE_UNAVAILABLE -> R.string.multirole_issue_voice_unavailable
-        MultiRoleIssueCode.OUTPUT_FORMAT_UNKNOWN -> R.string.multirole_issue_output_format_unknown
-        MultiRoleIssueCode.OUTPUT_FORMAT_MISMATCH -> R.string.multirole_issue_output_format_mismatch
-        MultiRoleIssueCode.MODEL_NOT_READY -> R.string.multirole_issue_model_not_ready
-        MultiRoleIssueCode.ENABLED_REQUIRES_VALID_PROFILE -> R.string.multirole_issue_enabled_requires_valid
+        ImmersiveReadingIssueCode.PROFILE_COUNT_LIMIT -> R.string.immersive_issue_profile_count
+        ImmersiveReadingIssueCode.PROFILE_NAME_EMPTY -> R.string.immersive_issue_profile_name_empty
+        ImmersiveReadingIssueCode.PROFILE_NAME_DUPLICATE -> R.string.immersive_issue_profile_name_duplicate
+        ImmersiveReadingIssueCode.PROFILE_NAME_TOO_LONG -> R.string.immersive_issue_profile_name_too_long
+        ImmersiveReadingIssueCode.ACTIVE_PROFILE_MISSING -> R.string.immersive_issue_active_profile_missing
+        ImmersiveReadingIssueCode.PROFILE_NOT_FOUND -> R.string.immersive_issue_profile_not_found
+        ImmersiveReadingIssueCode.ROLE_COUNT_LIMIT -> R.string.immersive_issue_role_count
+        ImmersiveReadingIssueCode.ROLE_NAME_EMPTY -> R.string.immersive_issue_role_name_empty
+        ImmersiveReadingIssueCode.ROLE_NAME_TOO_LONG -> R.string.immersive_issue_role_name_too_long
+        ImmersiveReadingIssueCode.ROLE_ALIAS_COUNT_LIMIT -> R.string.immersive_issue_alias_count
+        ImmersiveReadingIssueCode.ROLE_ALIAS_EMPTY -> R.string.immersive_issue_alias_empty
+        ImmersiveReadingIssueCode.ROLE_ALIAS_TOO_LONG -> R.string.immersive_issue_alias_too_long
+        ImmersiveReadingIssueCode.NAME_DUPLICATE -> R.string.immersive_issue_name_duplicate
+        ImmersiveReadingIssueCode.NAME_RESERVED -> R.string.immersive_issue_name_reserved
+        ImmersiveReadingIssueCode.VOICE_MISSING -> R.string.immersive_issue_voice_missing
+        ImmersiveReadingIssueCode.DELIMITER_NONE_ENABLED -> R.string.immersive_issue_delimiter_none
+        ImmersiveReadingIssueCode.DELIMITER_TOO_MANY -> R.string.immersive_issue_delimiter_too_many
+        ImmersiveReadingIssueCode.DELIMITER_INVALID_CODE_POINT -> R.string.immersive_issue_delimiter_invalid
+        ImmersiveReadingIssueCode.DELIMITER_DUPLICATE -> R.string.immersive_issue_delimiter_duplicate
+        ImmersiveReadingIssueCode.DELIMITER_CONFLICT -> R.string.immersive_issue_delimiter_conflict
+        ImmersiveReadingIssueCode.PROVIDER_UNKNOWN -> R.string.immersive_issue_provider_unknown
+        ImmersiveReadingIssueCode.PROVIDER_NOT_CONFIGURED -> R.string.immersive_issue_provider_not_configured
+        ImmersiveReadingIssueCode.VOICE_UNAVAILABLE -> R.string.immersive_issue_voice_unavailable
+        ImmersiveReadingIssueCode.OUTPUT_FORMAT_UNKNOWN -> R.string.immersive_issue_output_format_unknown
+        ImmersiveReadingIssueCode.OUTPUT_FORMAT_MISMATCH -> R.string.immersive_issue_output_format_mismatch
+        ImmersiveReadingIssueCode.MODEL_NOT_READY -> R.string.immersive_issue_model_not_ready
+        ImmersiveReadingIssueCode.ENABLED_REQUIRES_VALID_PROFILE -> R.string.immersive_issue_enabled_requires_valid
     }
     return context.getString(resId)
 }

@@ -226,7 +226,7 @@ class SynthesisCallbackConsumerTest {
     @Test
     fun providerMessageCannotImpersonateTimeout() {
         val bridge = SynthesisDeliveryBridge()
-        bridge.publishFailed(SynthesisDeliveryBridge.FailureKind.PROVIDER_ERROR, "multirole_timeout")
+        bridge.publishFailed(SynthesisDeliveryBridge.FailureKind.PROVIDER_ERROR, "immersive_timeout")
         assertEquals(SynthesisCallbackConsumer.Status.ERROR, consumer.deliver(bridge, 1000).status)
     }
 

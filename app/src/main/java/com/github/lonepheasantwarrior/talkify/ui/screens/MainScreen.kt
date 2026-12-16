@@ -137,9 +137,9 @@ fun MainScreen(
     // --- 启动流程状态管理 ---
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
     val isDefaultProvider by viewModel.isDefaultProvider.collectAsStateWithLifecycle()
-    val multiRoleState by viewModel.multiRoleState.collectAsStateWithLifecycle()
-    val multiRoleActiveProfile = multiRoleState?.settings?.activeProfile()
-    val multiRoleEnabled = multiRoleState?.settings?.enabled == true && multiRoleActiveProfile != null
+    val immersiveReadingStorageState by viewModel.immersiveReadingStorageState.collectAsStateWithLifecycle()
+    val immersiveReadingActiveProfile = immersiveReadingStorageState?.settings?.activeProfile()
+    val immersiveReadingEnabled = immersiveReadingStorageState?.settings?.enabled == true && immersiveReadingActiveProfile != null
 
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -320,28 +320,28 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val multiRoleDescription = when {
-                    multiRoleState == null -> stringResource(R.string.cd_multirole_button_loading)
-                    multiRoleState?.failure != null -> stringResource(R.string.cd_multirole_button_error)
-                    multiRoleEnabled -> stringResource(R.string.cd_multirole_button_enabled)
-                    else -> stringResource(R.string.cd_multirole_button_disabled)
+                val immersiveReadingDescription = when {
+                    immersiveReadingStorageState == null -> stringResource(R.string.cd_immersive_button_loading)
+                    immersiveReadingStorageState?.failure != null -> stringResource(R.string.cd_immersive_button_error)
+                    immersiveReadingEnabled -> stringResource(R.string.cd_immersive_button_enabled)
+                    else -> stringResource(R.string.cd_immersive_button_disabled)
                 }
                 FloatingActionButton(
                     onClick = onImmersiveReadingClick,
                     containerColor = when {
-                        multiRoleState?.failure != null -> MaterialTheme.colorScheme.errorContainer
-                        multiRoleState == null -> MaterialTheme.colorScheme.surfaceVariant
-                        multiRoleEnabled -> MaterialTheme.colorScheme.primary
+                        immersiveReadingStorageState?.failure != null -> MaterialTheme.colorScheme.errorContainer
+                        immersiveReadingStorageState == null -> MaterialTheme.colorScheme.surfaceVariant
+                        immersiveReadingEnabled -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.secondaryContainer
                     },
                     contentColor = when {
-                        multiRoleState?.failure != null -> MaterialTheme.colorScheme.onErrorContainer
-                        multiRoleState == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        multiRoleEnabled -> MaterialTheme.colorScheme.onPrimary
+                        immersiveReadingStorageState?.failure != null -> MaterialTheme.colorScheme.onErrorContainer
+                        immersiveReadingStorageState == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        immersiveReadingEnabled -> MaterialTheme.colorScheme.onPrimary
                         else -> MaterialTheme.colorScheme.onSecondaryContainer
                     }
                 ) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = multiRoleDescription)
+                    Icon(Icons.Rounded.Headphones, contentDescription = immersiveReadingDescription)
                 }
                 FloatingActionButton(
                     onClick = { viewModel.openConfigSheet() },
@@ -466,7 +466,7 @@ fun MainScreen(
             }
 
             AnimatedVisibility(
-                visible = multiRoleEnabled && multiRoleState?.failure == null &&
+                visible = immersiveReadingEnabled && immersiveReadingStorageState?.failure == null &&
                     startupState == StartupState.Completed,
                 enter = expandVertically(
                     expandFrom = Alignment.Top,
@@ -477,7 +477,7 @@ fun MainScreen(
                     animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
                 ) + fadeOut(TalkifyMotion.effectsDefault)
             ) {
-                val profile = multiRoleActiveProfile
+                val profile = immersiveReadingActiveProfile
                 if (profile != null) {
                     ImmersiveReadingBanner(
                         profileName = profile.name,
@@ -949,7 +949,7 @@ fun ImmersiveReadingBanner(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(
-                        R.string.multirole_home_banner,
+                        R.string.immersive_home_banner,
                         profileName,
                         providerName,
                     ),
@@ -958,7 +958,7 @@ fun ImmersiveReadingBanner(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.multirole_home_banner_content),
+                    text = stringResource(R.string.immersive_home_banner_content),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )

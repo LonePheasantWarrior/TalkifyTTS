@@ -1,13 +1,13 @@
 package com.github.lonepheasantwarrior.talkify.service
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleState
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy
-import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy.Fallback
-import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy.FallbackReason
-import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
-import com.github.lonepheasantwarrior.talkify.service.multirole.MultiRoleRuntimeValidator
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.immersive.TtsRoutingPolicy
+import com.github.lonepheasantwarrior.talkify.domain.immersive.TtsRoutingPolicy.Fallback
+import com.github.lonepheasantwarrior.talkify.domain.immersive.TtsRoutingPolicy.FallbackReason
+import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingRepository
+import com.github.lonepheasantwarrior.talkify.service.immersive.ImmersiveReadingRuntimeValidator
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.ProviderPool
 import kotlinx.coroutines.runBlocking
@@ -34,7 +34,7 @@ internal class RuntimeTargetResolver(
     private val pool: ProviderPool,
     private val loadConfig: (String) -> BaseProviderConfig?,
 ) {
-    fun acquire(mainId: String, state: MultiRoleState?): RuntimeTarget {
+    fun acquire(mainId: String, state: ImmersiveReadingStorageState?): RuntimeTarget {
         val selection = TtsRoutingPolicy.resolve(mainId, state)
         val profile = selection.profile
         var fallback = selection.fallback
@@ -46,7 +46,7 @@ internal class RuntimeTargetResolver(
             } else {
                 val config = readConfig(id)
                 val validation = try {
-                    MultiRoleRuntimeValidator.validateWithProvider(profile, lease.provider, config)
+                    ImmersiveReadingRuntimeValidator.validateWithProvider(profile, lease.provider, config)
                 } catch (e: Exception) {
                     TtsLogger.e("Profile validation failed", e)
                     null
@@ -80,7 +80,7 @@ internal class RuntimeTargetResolver(
 }
 
 /** 仅在工作线程调用。超时与读取失败均由静态选择器按设置不可读处理。 */
-internal fun MultiRoleRepository?.readRoutingSnapshot(): MultiRoleState? {
+internal fun ImmersiveReadingRepository?.readRoutingSnapshot(): ImmersiveReadingStorageState? {
     val repository = this ?: return null
     return try {
         runBlocking { withTimeoutOrNull(400L) { repository.snapshot() } }

@@ -428,7 +428,11 @@ class AzureProvider : AbstractTtsProvider() {
         } finally {
             // 非挂起关闭：协程被 stop() 取消时 withContext 会直接抛 CancellationException，
             // 导致管道永不关闭、解码线程永久阻塞在 readFrame（线程/管道泄漏）
-            runCatching { pipedOutputStream.close() }
+            try {
+                pipedOutputStream.close()
+            } catch (_: Exception) {
+                // 尽力关闭；后续以 pipeClosed 标记阻止新的写入
+            }
             pipeClosed.set(true)
 
             decodeJob.join()
@@ -984,7 +988,11 @@ class AzureProvider : AbstractTtsProvider() {
         // 此处锁等待有界，不构成 P2-B13 所避免的关闭帧等待
         runBlocking {
             connectionMutex.withLock {
-                runCatching { persistentWebSocket?.close(1000, "Provider released") }
+                try {
+                    persistentWebSocket?.close(1000, "Provider released")
+                } catch (_: Exception) {
+                    // 释放阶段连接关闭失败可忽略
+                }
                 persistentWebSocket = null
                 persistentListener = null
                 isConnectionAlive = false

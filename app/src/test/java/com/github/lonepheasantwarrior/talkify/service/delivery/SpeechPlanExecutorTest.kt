@@ -2,15 +2,15 @@ package com.github.lonepheasantwarrior.talkify.service.delivery
 
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.TextToSpeech
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
-import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AttributionReason
-import com.github.lonepheasantwarrior.talkify.domain.multirole.PlanWarnings
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlanBuilder
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechSegment
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingSettings
+import com.github.lonepheasantwarrior.talkify.domain.immersive.AnalyzedSegment
+import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
+import com.github.lonepheasantwarrior.talkify.domain.immersive.AttributionReason
+import com.github.lonepheasantwarrior.talkify.domain.immersive.PlanWarnings
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SegmentKind
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlan
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlanBuilder
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechSegment
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisCallbackConsumer
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
@@ -261,15 +261,15 @@ class SpeechPlanExecutorTest {
 
     @Test
     fun `script speaker label is not sent to provider`() {
-        val profile = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile(
-            id = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId("p"),
+        val profile = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile(
+            id = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ProfileId("p"),
             name = "p",
             providerId = "fake",
-            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("n"),
-            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("d"),
-            mode = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode.SCRIPT,
+            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("n"),
+            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("d"),
+            mode = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingMode.SCRIPT,
         )
-        val built = com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
+        val built = com.github.lonepheasantwarrior.talkify.domain.immersive.ImmersiveReadingParser
             .parse("阿晴：你好。", profile).plan
         val provider = FakeTtsProvider { _, _, listener ->
             listener.onAudioAvailable(byteArrayOf(1, 0), 24000, 2, 1)
@@ -352,12 +352,12 @@ class SpeechPlanExecutorTest {
 
     @Test
     fun `builder merges adjacent same voice but preserves every character`() {
-        val profile = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile(
-            id = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId("p"),
+        val profile = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile(
+            id = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ProfileId("p"),
             name = "p",
             providerId = "fake",
-            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("n"),
-            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("d"),
+            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("n"),
+            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("d"),
         )
         val text = "你好世界"
         val analysis = listOf(
@@ -373,12 +373,12 @@ class SpeechPlanExecutorTest {
 
     @Test
     fun `punctuation-only ranges are attached not dropped`() {
-        val profile = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile(
-            id = com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId("p"),
+        val profile = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile(
+            id = com.github.lonepheasantwarrior.talkify.domain.model.immersive.ProfileId("p"),
             name = "p",
             providerId = "fake",
-            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("n"),
-            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef("d"),
+            narratorVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("n"),
+            defaultRoleVoice = com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef("d"),
         )
         val text = "。“你好”。"
         val analysis = listOf(
@@ -396,6 +396,6 @@ class SpeechPlanExecutorTest {
 
     @Test
     fun `default settings are disabled`() {
-        assertEquals(false, MultiRoleSettings().enabled)
+        assertEquals(false, ImmersiveReadingSettings().enabled)
     }
 }

@@ -47,7 +47,7 @@ jlayer = { group = "javazoom", name = "jlayer", version.ref = "jlayer" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 # 本地 JVM 单测用：覆盖 android.jar 中抛 Stub 异常的 org.json
 org-json = { group = "org.json", name = "json", version.ref = "org-json" }
-# 多角色配置：需要事务性读改写与失败反馈，单独使用 Preferences DataStore
+# 沉浸式朗读配置：需要事务性读改写与失败反馈，单独使用 Preferences DataStore
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
 [plugins]

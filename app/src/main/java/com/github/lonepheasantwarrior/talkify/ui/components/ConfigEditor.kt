@@ -349,6 +349,7 @@ private fun AdvancedSettingsSection(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("DEPRECATION") // 受控单行输入框仍使用 PasswordVisualTransformation 隐藏 API Key
 @Composable
 private fun ConfigItemEditor(
     item: ConfigItem,

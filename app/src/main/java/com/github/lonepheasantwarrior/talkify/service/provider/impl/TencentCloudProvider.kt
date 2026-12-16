@@ -86,7 +86,7 @@ class TencentCloudProvider : AbstractTtsProvider() {
     override fun getAudioConfig(): AudioConfig = AudioConfig.TENCENT_TTS
 
     /**
-     * 腾讯云音色的采样率由 XML 的 "8k/16k/24k" 档位决定；多角色要求所有选中
+     * 腾讯云音色的采样率由 XML 的 "8k/16k/24k" 档位决定；沉浸式朗读要求所有选中
      * 音色最终采样率完全一致，因此能力必须按真实目标音色返回。
      */
     override fun getVoiceOutputCapability(

@@ -15,16 +15,16 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.multirole.MultiRoleParser
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlanBuilder
-import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.immersive.ImmersiveReadingParser
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlanBuilder
+import com.github.lonepheasantwarrior.talkify.domain.immersive.TtsRoutingPolicy
 import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
-import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.NotificationIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotifications
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleRepositoryProvider
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TtsTelemetryTracker
@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicReference
  * 本版本在保留单音色外部行为的前提下，把交付层重构为：
  * - 供应商回调线程经 [SynthesisDeliveryBridge] 有界入队；
  * - `onSynthesizeText` 所在线程串行消费并调用 [SynthesisCallback]；
- * - 单音色与多角色共用 [SpeechPlanExecutor]，多角色逐段设置 `voiceOverride`；
+ * - 单音色与沉浸式朗读共用 [SpeechPlanExecutor]，沉浸式朗读逐段设置 `voiceOverride`；
  * - 所有系统发现入口（语言/音色/CHECK 数据）使用同一个生效配置解析器。
  *
  * 供应商生命周期使用引用计数池：并发 discovery 与合成切换不会被
@@ -67,6 +67,8 @@ class TalkifyTtsService : TextToSpeechService() {
 
     private var wakeLock: PowerManager.WakeLock? = null
 
+    // API 29+ 使用低延迟模式；API 24-28 仅有 HIGH_PERF 可用（高版本已标记废弃）
+    @Suppress("DEPRECATION")
     private val wifiLock: WifiManager.WifiLock by lazy {
         val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -84,7 +86,7 @@ class TalkifyTtsService : TextToSpeechService() {
     private var appConfigRepository: AppConfigRepository? = null
 
     @Volatile
-    private var multiRoleRepository: MultiRoleRepository? = null
+    private var immersiveReadingRepository: ImmersiveReadingRepository? = null
 
     private val activeRequest = AtomicReference<ActiveRequest?>()
     private val providerPool = ProviderPool()
@@ -245,7 +247,7 @@ class TalkifyTtsService : TextToSpeechService() {
         TtsLogger.d("Initializing repositories")
         try {
             appConfigRepository = SharedPreferencesAppConfigRepository(applicationContext)
-            multiRoleRepository = MultiRoleRepositoryProvider.get(applicationContext)
+            immersiveReadingRepository = ImmersiveReadingRepositoryProvider.get(applicationContext)
             TtsLogger.i("Repositories initialized successfully")
         } catch (e: Exception) {
             TtsLogger.e("Failed to initialize repositories", e)
@@ -261,7 +263,7 @@ class TalkifyTtsService : TextToSpeechService() {
     }
 
     private fun acquireTarget(): RuntimeTarget =
-        targets.acquire(mainProviderId(), multiRoleRepository.readRoutingSnapshot())
+        targets.acquire(mainProviderId(), immersiveReadingRepository.readRoutingSnapshot())
 
     private fun withDiscoveryTarget(block: (DiscoveryTarget) -> Unit) {
         try {
@@ -284,15 +286,15 @@ class TalkifyTtsService : TextToSpeechService() {
         val key = "fallback_${fallback.reason.name}"
         val message = when (fallback.reason) {
             TtsRoutingPolicy.FallbackReason.SETTINGS_UNREADABLE ->
-                getString(R.string.multirole_fallback_settings_unreadable)
+                getString(R.string.immersive_fallback_settings_unreadable)
             TtsRoutingPolicy.FallbackReason.PROVIDER_NOT_CONFIGURED,
             TtsRoutingPolicy.FallbackReason.MODEL_NOT_READY ->
-                getString(R.string.multirole_fallback_provider_unavailable)
+                getString(R.string.immersive_fallback_provider_unavailable)
             TtsRoutingPolicy.FallbackReason.VOICE_UNAVAILABLE,
             TtsRoutingPolicy.FallbackReason.OUTPUT_FORMAT_UNKNOWN,
             TtsRoutingPolicy.FallbackReason.OUTPUT_FORMAT_MISMATCH ->
-                getString(R.string.multirole_fallback_voice_incompatible)
-            else -> getString(R.string.multirole_fallback_single_voice)
+                getString(R.string.immersive_fallback_voice_incompatible)
+            else -> getString(R.string.immersive_fallback_single_voice)
         }
         notifyOnce(key, message)
     }
@@ -468,7 +470,7 @@ class TalkifyTtsService : TextToSpeechService() {
         }
 
         val attempt = TtsTelemetryTracker.begin(target.providerId, text.length)
-        if (target.profile != null) attempt.markMultiRole()
+        if (target.profile != null) attempt.markImmersiveReading()
         var active: ActiveRequest? = null
         var blockedByConfiguration = false
 
@@ -510,7 +512,7 @@ class TalkifyTtsService : TextToSpeechService() {
 
             val profile = target.profile
             val plan = if (profile != null) {
-                MultiRoleParser.parse(text, profile).plan
+                ImmersiveReadingParser.parse(text, profile).plan
             } else {
                 SpeechPlanBuilder.narration(text)
             }
@@ -543,8 +545,8 @@ class TalkifyTtsService : TextToSpeechService() {
                 providerInstance.getKnownModelIds(),
             )
             val voice = if (profile != null) {
-                // 多角色没有单一“生效音色”；不伪装成某个角色声音
-                TelemetryIds.multiRoleVoice()
+                // 沉浸式朗读没有单一“生效音色”；不伪装成某个角色声音
+                TelemetryIds.immersiveReadingVoice()
             } else {
                 TelemetryIds.voice(
                     providerInstance.getEffectiveVoiceId(config),
@@ -619,7 +621,7 @@ class TalkifyTtsService : TextToSpeechService() {
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     // 通知只给按错误码映射的安全文案，不透传供应商错误正文（可能含响应体/请求细节）
                     val message = if (profile != null) {
-                        getString(R.string.multirole_error_synthesis_failed)
+                        getString(R.string.immersive_error_synthesis_failed)
                     } else {
                         TtsErrorCode.getErrorMessage(
                             TtsErrorCode.inferErrorCodeFromMessage(result.errorMessage.orEmpty())
@@ -633,7 +635,7 @@ class TalkifyTtsService : TextToSpeechService() {
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                     notifyOnce(
                         "format_mismatch",
-                        getString(R.string.multirole_error_audio_format)
+                        getString(R.string.immersive_error_audio_format)
                     )
                 }
 
@@ -676,7 +678,7 @@ class TalkifyTtsService : TextToSpeechService() {
             TtsLogger.e("Critical error in processRequestSynchronously", e)
             attempt.markError(e.javaClass.simpleName)
             consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
-            notifyOnce("critical_error", getString(R.string.multirole_error_synthesis_failed))
+            notifyOnce("critical_error", getString(R.string.immersive_error_synthesis_failed))
         } finally {
             active?.let {
                 activeRequest.compareAndSet(it, null)
@@ -730,7 +732,7 @@ class TalkifyTtsService : TextToSpeechService() {
         serviceScope.cancel()
         providerPool.close()
         appConfigRepository = null
-        multiRoleRepository = null
+        immersiveReadingRepository = null
         foregroundIdleHandler.removeCallbacks(exitForegroundRunnable)
         releaseWifiLock()
         releaseWakeLock()

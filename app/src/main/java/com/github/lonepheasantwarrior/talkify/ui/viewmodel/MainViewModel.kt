@@ -6,9 +6,9 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleState
-import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleRepositoryProvider
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
+import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingRepository
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.LocalModelDownloadController
@@ -39,8 +39,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val startup = StartupCoordinator(application, viewModelScope)
     private val previewPlayback = PreviewPlaybackController()
     private val modelDownload = LocalModelDownloadController(application)
-    private val multiRoleRepository: MultiRoleRepository =
-        MultiRoleRepositoryProvider.get(application)
+    private val immersiveReadingRepository: ImmersiveReadingRepository =
+        ImmersiveReadingRepositoryProvider.get(application)
 
     // --- 启动流程状态（委托 StartupCoordinator）---
     val startupState: StateFlow<StartupState> = startup.startupState
@@ -51,8 +51,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val previewErrorMessage: StateFlow<String?> = previewPlayback.previewErrorMessage
     val previewWaveform: StateFlow<FloatArray> = previewPlayback.previewWaveform
 
-    // --- 多角色状态（首页只需方案名/供应商/开关，不展示角色内容）---
-    val multiRoleState: StateFlow<MultiRoleState?> = multiRoleRepository.state
+    // --- 沉浸式朗读状态（首页只需方案名/供应商/开关，不展示角色内容）---
+    val immersiveReadingStorageState: StateFlow<ImmersiveReadingStorageState?> = immersiveReadingRepository.state
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),

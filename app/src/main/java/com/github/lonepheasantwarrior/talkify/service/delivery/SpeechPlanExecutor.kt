@@ -1,8 +1,8 @@
 package com.github.lonepheasantwarrior.talkify.service.delivery
 
 import android.media.AudioFormat
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechSegment
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlan
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechSegment
 import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDeliveryBridge.FailureKind
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.PcmFrameAssembler
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * 共享顺序执行器：系统 TTS 与多角色试听复用同一份计划、同一套音色覆盖与失败契约，
+ * 共享顺序执行器：系统 TTS 与沉浸式朗读试听复用同一份计划、同一套音色覆盖与失败契约，
  * 只是音频输出适配器不同（框架 callback vs AudioTrack）。
  *
  * 线程模型：

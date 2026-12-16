@@ -14,7 +14,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
+import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -23,17 +23,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.lonepheasantwarrior.talkify.R
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleValidator
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleLimits
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
-import com.github.lonepheasantwarrior.talkify.domain.multirole.AttributionReason
-import com.github.lonepheasantwarrior.talkify.domain.multirole.Casting
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
-import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingValidator
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingLimits
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingMode
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.immersive.AnalyzedSegment
+import com.github.lonepheasantwarrior.talkify.domain.immersive.AttributionReason
+import com.github.lonepheasantwarrior.talkify.domain.immersive.Casting
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SegmentKind
+import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlan
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
-import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingState
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingState
 import kotlinx.coroutines.delay
 
 @Composable
@@ -67,7 +67,7 @@ internal fun StudioActions(
                 enabled = state.previewPlaying || state.analysis?.plan?.hasReadableContent == true,
             ) {
                 Icon(if (state.previewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow, null)
-                Text(stringResource(if (state.previewPlaying) R.string.multirole_preview_stop else R.string.studio_play))
+                Text(stringResource(if (state.previewPlaying) R.string.immersive_preview_stop else R.string.studio_play))
             }
         }
     }
@@ -82,10 +82,10 @@ private fun ReadingLayer.tint() = when (this) {
 }
 
 private val ReadingLayer.label: Int get() = when (this) {
-    ReadingLayer.NARRATOR -> R.string.multirole_analysis_narration
+    ReadingLayer.NARRATOR -> R.string.immersive_analysis_narration
     ReadingLayer.DIALOGUE -> R.string.studio_dialogue
     ReadingLayer.RESPONSE -> R.string.studio_response
-    ReadingLayer.CHARACTER -> R.string.multirole_roles
+    ReadingLayer.CHARACTER -> R.string.immersive_roles
 }
 
 @Composable
@@ -115,12 +115,12 @@ internal fun SoundPalette(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(layer.label), style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.weight(1f))
-                            Icon(Icons.Default.Edit, stringResource(R.string.multirole_change_voice), Modifier.size(14.dp))
+                            Icon(Icons.Default.Edit, stringResource(R.string.immersive_change_voice), Modifier.size(14.dp))
                         }
                         val voiceLabel = when {
-                            voice == null -> stringResource(R.string.multirole_voice_unset)
+                            voice == null -> stringResource(R.string.immersive_voice_unset)
                             voices[voice.voiceId] != null -> voices[voice.voiceId].orEmpty()
-                            voicesLoading -> stringResource(R.string.multirole_voice_loading)
+                            voicesLoading -> stringResource(R.string.immersive_voice_loading)
                             else -> voice.voiceId
                         }
                         Text(voiceLabel,
@@ -168,7 +168,7 @@ internal fun ScriptEditor(
         if (!editing) {
             if (text.isBlank()) {
                 OutlinedButton(onClick = { onText(sample) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.multirole_use_sample))
+                    Text(stringResource(R.string.immersive_use_sample))
                 }
             }
             return@Column
@@ -182,7 +182,7 @@ internal fun ScriptEditor(
             Text(stringResource(R.string.studio_privacy), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { onText(if (text.isBlank()) sample else "") }) {
-                Text(stringResource(if (text.isBlank()) R.string.multirole_use_sample else R.string.studio_clear))
+                Text(stringResource(if (text.isBlank()) R.string.immersive_use_sample else R.string.studio_clear))
             }
         }
     }
@@ -204,12 +204,12 @@ internal fun LazyListScope.readingResults(
             plan.text.substring(segment.start, segment.endExclusive).isBlank()
     }
     val names = Casting.suggestions(plan)
-    val available = MultiRoleLimits.MAX_ROLES_PER_PROFILE - profile.roles.size
+    val available = ImmersiveReadingLimits.MAX_ROLES_PER_PROFILE - profile.roles.size
     val canAssign = names.isNotEmpty() && available > 0
     val warning = when {
-        plan.warnings.limitExceeded || plan.warnings.budgetExceeded -> R.string.multirole_analysis_limit
-        plan.warnings.unclosedQuote -> R.string.multirole_analysis_unclosed
-        !plan.hasReadableContent -> R.string.multirole_preview_no_text
+        plan.warnings.limitExceeded || plan.warnings.budgetExceeded -> R.string.immersive_analysis_limit
+        plan.warnings.unclosedQuote -> R.string.immersive_analysis_unclosed
+        !plan.hasReadableContent -> R.string.immersive_preview_no_text
         else -> null
     }
     if (warning != null || canAssign) item {
@@ -234,8 +234,8 @@ internal fun LazyListScope.readingResults(
         val label = segment.roleName ?: segment.speakerLabel ?: stringResource(segment.layer.label)
         val color = segment.layer.tint()
         val voiceLabel = voices[segment.voiceId]
-            ?: if (voicesLoading) stringResource(R.string.multirole_voice_loading)
-            else segment.voiceId.ifBlank { stringResource(R.string.multirole_voice_unset) }
+            ?: if (voicesLoading) stringResource(R.string.immersive_voice_loading)
+            else segment.voiceId.ifBlank { stringResource(R.string.immersive_voice_unset) }
         Surface(
             onClick = { onEdit(segment) },
             modifier = Modifier.revealOnFirstAppear(segment.start, index, revealedStarts),
@@ -254,21 +254,21 @@ internal fun LazyListScope.readingResults(
                     if (segment.speakerLabel != null) {
                         Icon(Icons.Default.PersonAdd, stringResource(R.string.studio_bind), Modifier.size(18.dp))
                     } else {
-                        Icon(Icons.Default.Edit, stringResource(R.string.multirole_change_voice), Modifier.size(16.dp))
+                        Icon(Icons.Default.Edit, stringResource(R.string.immersive_change_voice), Modifier.size(16.dp))
                     }
                     val playing = playingStart == segment.start
                     IconButton(
                         onClick = { onListen(segment) },
-                        enabled = remember(text) { MultiRoleValidator.hasReadableContent(text) },
+                        enabled = remember(text) { ImmersiveReadingValidator.hasReadableContent(text) },
                     ) {
                         Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow,
-                            stringResource(if (playing) R.string.multirole_preview_stop else R.string.studio_clip))
+                            stringResource(if (playing) R.string.immersive_preview_stop else R.string.studio_clip))
                     }
                 }
                 Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
                 val hint = when {
-                    segment.reason == AttributionReason.CONFLICT -> R.string.multirole_analysis_reason_conflict
-                    segment.narrationFallback -> R.string.multirole_analysis_reason_none
+                    segment.reason == AttributionReason.CONFLICT -> R.string.immersive_analysis_reason_conflict
+                    segment.narrationFallback -> R.string.immersive_analysis_reason_none
                     else -> null
                 }
                 if (hint != null) Text(
@@ -343,6 +343,6 @@ private fun CastingDialog(
                 Text(stringResource(R.string.studio_confirm, selected.size))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.multirole_dialog_cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.immersive_dialog_cancel)) } },
     )
 }

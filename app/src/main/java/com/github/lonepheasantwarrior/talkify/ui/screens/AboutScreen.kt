@@ -57,7 +57,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -131,7 +132,10 @@ fun AboutScreen(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var showUpdateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
 
     fun donateChannelKey(channel: DonateChannel): String = when (channel) {
         DonateChannel.WECHAT -> AppActionTracker.CHANNEL_WECHAT

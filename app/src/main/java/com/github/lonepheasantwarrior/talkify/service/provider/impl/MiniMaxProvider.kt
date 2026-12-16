@@ -264,7 +264,11 @@ class MiniMaxProvider : AbstractTtsProvider() {
             if (finishedNormally) {
                 // 正常完成后显式关闭连接：readTimeout(0) 使空闲连接永不超时，
                 // 不关闭则每次成功合成都遗留一条空闲连接（P1-2/P2-B4）
-                runCatching { webSocket.close(1000, "Done") }
+                try {
+                    webSocket.close(1000, "Done")
+                } catch (_: Exception) {
+                    // 正常完成后关闭空闲连接，失败不影响结果
+                }
             } else {
                 // N8：errorDeferred 未就绪即 select 超时（协议挂起），直接取超时文案，
                 // 不能再 await()（将永久挂起）；主动断开残留连接——readTimeout(0) 下
@@ -281,7 +285,11 @@ class MiniMaxProvider : AbstractTtsProvider() {
                     invalidateSynthesisSession()
                 }
                 if (timedOut) {
-                    runCatching { webSocket.close(1000, "Protocol timeout") }
+                    try {
+                        webSocket.close(1000, "Protocol timeout")
+                    } catch (_: Exception) {
+                        // 超时后尽力关闭残留连接
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -294,8 +302,16 @@ class MiniMaxProvider : AbstractTtsProvider() {
         } finally {
             // 非挂起关闭：协程被 stop() 取消时 withContext 会直接抛 CancellationException，
             // 导致管道永不关闭、解码线程永久阻塞在 readFrame（线程/管道泄漏）
-            runCatching { pipedOutputStream.flush() }
-            runCatching { pipedOutputStream.close() }
+            try {
+                pipedOutputStream.flush()
+            } catch (_: Exception) {
+                // 流水线已关闭或对端已退出，排空失败可忽略
+            }
+            try {
+                pipedOutputStream.close()
+            } catch (_: Exception) {
+                // 同上
+            }
             pipeClosed.set(true)
             decodeJob.join()
             // 仅当本会话仍是当前会话才清空引用：旧任务的 finally 可能晚于新任务的

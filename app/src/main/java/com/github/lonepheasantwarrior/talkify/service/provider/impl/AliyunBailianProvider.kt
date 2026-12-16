@@ -1,3 +1,7 @@
+@file:Suppress("DEPRECATION")
+// DashScope 流式语音合成通过 legacy_2x SDK 的 MultiModalConversation 系列提供，
+// 相关类在 SDK 中标记为废弃但仍是当前可用的流式接口，此处统一抑制废弃警告。
+
 package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
 import android.speech.tts.Voice

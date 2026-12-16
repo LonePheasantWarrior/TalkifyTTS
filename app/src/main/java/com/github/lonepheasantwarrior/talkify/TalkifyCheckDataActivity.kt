@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleRepositoryProvider
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.service.RuntimeTargetResolver
 import com.github.lonepheasantwarrior.talkify.service.TtsLanguages
@@ -18,7 +18,7 @@ import com.github.lonepheasantwarrior.talkify.service.readRoutingSnapshot
  * TTS 数据检查 Activity
  *
  * 响应系统或其他应用的 CHECK_TTS_DATA 请求，返回**当前生效供应商**支持的语言列表。
- * 生效供应商与系统发现/合成入口使用同一决策：多角色开启且方案有效时使用方案
+ * 生效供应商与系统发现/合成入口使用同一决策：沉浸式朗读开启且方案有效时使用方案
  * 绑定供应商，否则使用主界面普通供应商。方案音色/格式不兼容时回退普通单音色。
  *
  * 配置读取在后台线程完成并有界；Activity 完成前不会阻塞主线程等待磁盘。
@@ -65,13 +65,13 @@ class TalkifyCheckDataActivity : Activity() {
     )
 
     /**
-     * 读取多角色快照并决策生效供应商，随后创建一次 Provider 校验配置、取语言表。
+     * 读取沉浸式朗读快照并决策生效供应商，随后创建一次 Provider 校验配置、取语言表。
      */
     private fun resolveEffectiveProvider(): Target {
         val appConfigRepository = SharedPreferencesAppConfigRepository(this)
         val mainProviderId = appConfigRepository.getSelectedProviderId()
             ?: TtsProviderRegistry.defaultProvider.id
-        val state = MultiRoleRepositoryProvider.get(applicationContext).readRoutingSnapshot()
+        val state = ImmersiveReadingRepositoryProvider.get(applicationContext).readRoutingSnapshot()
         return ProviderPool().use { pool ->
             val resolver = RuntimeTargetResolver(pool) { id ->
                 TtsProviderFactory.createConfigRepository(id, applicationContext)?.getConfig(id)

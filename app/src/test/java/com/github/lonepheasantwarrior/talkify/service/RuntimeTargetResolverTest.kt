@@ -1,11 +1,11 @@
 package com.github.lonepheasantwarrior.talkify.service
 
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleSettings
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.MultiRoleState
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ProfileId
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingProfile
-import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
-import com.github.lonepheasantwarrior.talkify.domain.multirole.TtsRoutingPolicy.FallbackReason
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingSettings
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ProfileId
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProfile
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef
+import com.github.lonepheasantwarrior.talkify.domain.immersive.TtsRoutingPolicy.FallbackReason
 import com.github.lonepheasantwarrior.talkify.service.provider.ProviderPool
 import com.github.lonepheasantwarrior.talkify.testutil.FakeTtsProvider
 import org.junit.Assert.*
@@ -16,7 +16,7 @@ class RuntimeTargetResolverTest {
         id = ProfileId("p"), name = "方案", providerId = "xiaomi",
         narratorVoice = VoiceRef("narrator"), defaultRoleVoice = VoiceRef("default"),
     )
-    private val state = MultiRoleState(settings = MultiRoleSettings(
+    private val state = ImmersiveReadingStorageState(settings = ImmersiveReadingSettings(
         enabled = true, activeProfileId = profile.id, profiles = listOf(profile),
     ))
 

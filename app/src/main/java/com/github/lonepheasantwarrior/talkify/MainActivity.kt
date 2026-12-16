@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
 
         private const val ROUTE_MAIN = "main"
         private const val ROUTE_ABOUT = "about"
-        private const val ROUTE_IMMERSIVE_READING = "multirole"
+        private const val ROUTE_IMMERSIVE_READING = "immersive_reading"
     }
 
     @OptIn(ExperimentalSharedTransitionApi::class)
@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
     private fun telemetryRouteOf(route: String?): Pair<String, String?>? = when (route) {
         ROUTE_MAIN -> Pair("/", "Main")
         ROUTE_ABOUT -> Pair("/about", "About")
-        ROUTE_IMMERSIVE_READING -> Pair("/multirole", "MultiRole")
+        ROUTE_IMMERSIVE_READING -> Pair("/immersive-reading", "ImmersiveReading")
         else -> null
     }
 }
