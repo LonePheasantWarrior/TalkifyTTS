@@ -15,6 +15,12 @@ import java.util.concurrent.TimeUnit
  */
 class SynthesisCallbackConsumer(
     private val callback: SynthesisCallback,
+    /**
+     * 框架先 `callback.stop()` 置内部状态为 STOPPED，之后才回调服务 onStop()；
+     * 失败路径在这个窗口内调用 error() 会覆盖 STOPPED，把 onStop 变成 onError。
+     * 失败提交前最多等待这么久，让并发停止信号落地；正常错误路径会承担该延迟。
+     */
+    private val stopSettleMs: Long = 0L,
     private val isStopped: () -> Boolean = { false },
 ) {
     // 仅合成线程读写。文件合成报错后 hasFinished() 仍可能为 false，不能用它去重。
@@ -34,6 +40,8 @@ class SynthesisCallbackConsumer(
             // 查询框架状态可能与 stop 争用同一把锁，返回后再检查本次请求是否仍有效。
             if (callback.hasFinished() || isStopped()) return null
             if (errorCode != null) {
+                // 框架可能已先置 STOPPED，只是 onStop() 尚未回调到服务。
+                if (stopIsRacingError()) return null
                 callback.error(errorCode)
                 // error 只记录状态。TextToSpeechService 仅为已 start 的请求兜底 done；
                 // 此时主动补调会让 FileSynthesisCallback 重复派发 onError。
@@ -43,6 +51,23 @@ class SynthesisCallbackConsumer(
         } catch (_: Exception) {
             // 框架回调可能已产生副作用，不能在异常路径重试。
             TextToSpeech.ERROR
+        }
+    }
+
+    private fun stopIsRacingError(): Boolean {
+        if (isStopped()) return true
+        if (stopSettleMs <= 0) return false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(stopSettleMs)
+        while (true) {
+            if (isStopped()) return true
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return false
+            try {
+                Thread.sleep(1L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return true
+            }
         }
     }
 
@@ -63,6 +88,12 @@ class SynthesisCallbackConsumer(
         val firstSampleRate: Int?,
         val errorMessage: String? = null,
         val frameworkDetail: String? = null,
+        /**
+         * 框架回调已持有终态（已调用 stop/error）。此时调用方只能返回让框架自行派发，
+         * 再调用 `callback.error()` 会覆盖框架的 STOPPED 状态并错误派发 onError。
+         * 仅当我们自己在调用框架前就拒绝（如 buffer 不足）时才为 false。
+         */
+        val frameworkTerminalHandled: Boolean = false,
     )
 
     fun deliver(
@@ -132,6 +163,7 @@ class SynthesisCallbackConsumer(
                                 audioBytes,
                                 firstSampleRate,
                                 frameworkDetail = "start_$startResult",
+                                frameworkTerminalHandled = true,
                             )
                         }
                         started = true
@@ -180,6 +212,7 @@ class SynthesisCallbackConsumer(
                                     audioBytes,
                                     firstSampleRate,
                                     frameworkDetail = "audio_$result",
+                                    frameworkTerminalHandled = true,
                                 )
                             }
                             audioBytes += size

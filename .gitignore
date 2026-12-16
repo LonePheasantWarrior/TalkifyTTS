@@ -22,6 +22,7 @@ Thumbs.db
 /.vscode/
 /doc/local/
 /.zcodeignore
+/.workbuddy/
 
 # Python 工具脚本的字节码缓存（仓库根目录的 gen_voices 等本地脚本）
 __pycache__/

@@ -230,6 +230,9 @@ class TalkifyTtsService : TextToSpeechService() {
         const val FOREGROUND_IDLE_EXIT_DELAY_MS = 10_000L
         const val NOTICE_DEDUPE_MS = 60_000L
         const val REQUEST_TIMEOUT_MS = 120_000L
+
+        /** 框架 callback.stop() 先于 onStop() 回调服务，失败提交前等待停止信号落地。 */
+        const val STOP_SETTLE_TIMEOUT_MS = 100L
     }
 
     // ==================== 仓储 ====================
@@ -457,14 +460,15 @@ class TalkifyTtsService : TextToSpeechService() {
         val cancelled = AtomicBoolean(false)
         val requestStopped = { cancelled.get() || destroyed.get() || stopGeneration.get() != generationAtStart }
         if (requestStopped()) return
-        val consumer = SynthesisCallbackConsumer(callback, requestStopped)
+        val consumer = SynthesisCallbackConsumer(callback, STOP_SETTLE_TIMEOUT_MS, requestStopped)
         val text = request.charSequenceText?.toString()
         val startNanos = System.nanoTime()
         if (text.isNullOrBlank()) {
+            // 空文本常被客户端当作“清空队列”的惯用法：框架对未 start 的 done() 会派发 onDone，
+            // 客户端若把它当成上一段完成会推进自己的进度。这里不触发任何框架回调。
             val attempt = TtsTelemetryTracker.begin(mainProviderId(), 0)
             attempt.markIgnored("empty_text")
             attempt.report()
-            consumer.complete()
             return
         }
 
@@ -640,7 +644,11 @@ class TalkifyTtsService : TextToSpeechService() {
                     attempt.markFrameworkFailure(
                         result.frameworkDetail ?: "framework_rejected"
                     )
-                    consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
+                    // 框架 start/audioAvailable 返回失败时，回调内部已是 STOPPED 或框架错误态，
+                    // 由框架在 onSynthesizeText 返回后自行派发；这里再 error() 会覆盖状态。
+                    if (!result.frameworkTerminalHandled) {
+                        consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
+                    }
                 }
 
                 SynthesisCallbackConsumer.Status.CANCELLED -> {

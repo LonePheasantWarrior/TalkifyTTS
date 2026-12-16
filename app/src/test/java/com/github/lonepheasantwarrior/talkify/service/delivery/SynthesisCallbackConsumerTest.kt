@@ -3,7 +3,9 @@ package com.github.lonepheasantwarrior.talkify.service.delivery
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.TextToSpeech
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SynthesisCallbackConsumerTest {
@@ -85,6 +87,70 @@ class SynthesisCallbackConsumerTest {
         assertNull(consumer.complete())
         assertEquals(emptyList<Int>(), callback.errors)
         assertEquals(emptyList<String>(), callback.events)
+    }
+
+    @Test
+    fun stopWhoseOnStopCallbackArrivesLateDoesNotGetOverwrittenByError() {
+        callback.started = true
+        var checks = 0
+        val racing = SynthesisCallbackConsumer(
+            callback,
+            stopSettleMs = 500,
+            isStopped = { ++checks >= 3 },
+        )
+        racing.fail(TextToSpeech.ERROR_SYNTHESIS)
+
+        assertEquals(emptyList<Int>(), callback.errors)
+        assertEquals(emptyList<String>(), callback.events)
+    }
+
+    @Test
+    fun realProviderErrorStillDispatchesAfterSettleWindow() {
+        callback.started = true
+        val settling = SynthesisCallbackConsumer(callback, stopSettleMs = 20, isStopped = { false })
+        settling.fail(TextToSpeech.ERROR_SYNTHESIS)
+
+        assertEquals(listOf(TextToSpeech.ERROR_SYNTHESIS), callback.errors)
+        assertEquals(emptyList<String>(), callback.events)
+    }
+
+    @Test
+    fun frameworkRejectedCallbackOwnsTerminalStatus() {
+        val rejecting = object : FileCallback() {
+            override fun start(sampleRateInHz: Int, audioFormat: Int, channelCount: Int): Int =
+                TextToSpeech.ERROR
+        }
+        val bridge = SynthesisDeliveryBridge()
+        bridge.publishAudio(ByteArray(8), 24000, android.media.AudioFormat.ENCODING_PCM_16BIT, 1)
+        val result = SynthesisCallbackConsumer(rejecting).deliver(bridge, 1000)
+
+        assertEquals(SynthesisCallbackConsumer.Status.FRAMEWORK_REJECTED, result.status)
+        assertTrue(result.frameworkTerminalHandled)
+        assertEquals(false, rejecting.started)
+    }
+
+    @Test
+    fun rejectedAudioWriteMarksFrameworkTerminalStatusOwned() {
+        val rejecting = object : FileCallback() {
+            override fun audioAvailable(buffer: ByteArray, offset: Int, length: Int): Int =
+                TextToSpeech.ERROR
+        }
+        rejecting.started = true
+        val bridge = SynthesisDeliveryBridge()
+        bridge.publishAudio(ByteArray(8), 24000, android.media.AudioFormat.ENCODING_PCM_16BIT, 1)
+        val result = SynthesisCallbackConsumer(rejecting).deliver(bridge, 1000)
+
+        assertEquals(SynthesisCallbackConsumer.Status.FRAMEWORK_REJECTED, result.status)
+        assertTrue(result.frameworkTerminalHandled)
+    }
+
+    @Test
+    fun insufficientBufferRejectedByEngineStillNeedsExplicitError() {
+        val bridge = SynthesisDeliveryBridge()
+        bridge.publishAudio(ByteArray(8), 24000, android.media.AudioFormat.ENCODING_PCM_FLOAT, 2)
+        val result = consumer.deliver(bridge, 1000)
+        assertEquals(SynthesisCallbackConsumer.Status.FRAMEWORK_REJECTED, result.status)
+        assertFalse(result.frameworkTerminalHandled)
     }
 
     @Test
