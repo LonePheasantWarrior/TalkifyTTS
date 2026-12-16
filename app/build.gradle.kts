@@ -163,8 +163,8 @@ android {
         applicationId = "com.github.lonepheasantwarrior.talkify"
         minSdk = 24
         targetSdk = 37
-        versionCode = 39
-        versionName = "1.0.37"
+        versionCode = 40
+        versionName = "1.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
