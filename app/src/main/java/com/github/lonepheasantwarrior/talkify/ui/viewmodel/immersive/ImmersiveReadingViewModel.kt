@@ -28,6 +28,7 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReading
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.TtsPreviewPlayer
 import com.github.lonepheasantwarrior.talkify.service.immersive.ImmersiveReadingPreviewPlayer
@@ -349,6 +350,10 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         if (_uiState.value.previewEditing == editing) return
         if (editing) stopPreview()
         _uiState.update { it.copy(previewEditing = editing) }
+        AppActionTracker.immersiveReadingAction(
+            if (editing) AppActionTracker.IMMERSIVE_ACTION_EDIT_TEXT_START
+            else AppActionTracker.IMMERSIVE_ACTION_EDIT_TEXT_DONE,
+        )
     }
 
     // ==================== 方案操作 ====================
@@ -358,6 +363,10 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         if (state.busy || state.draft != null) return
         if (state.settings.profiles.size >= ImmersiveReadingLimits.MAX_PROFILES) {
             setValidation(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_COUNT_LIMIT)))
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_NEW_PROFILE,
+                AppActionTracker.RESULT_FAILED,
+            )
             return
         }
         stopPreview()
@@ -370,6 +379,10 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             it.copy(draft = draft, initialDraft = null, analysis = null, previewEditing = false,
                 previewText = if (it.previewText == sampleFor(it.editingProfile)) sampleFor(draft) else it.previewText)
         }
+        AppActionTracker.immersiveReadingAction(
+            AppActionTracker.IMMERSIVE_ACTION_NEW_PROFILE,
+            mode = modeKey(draft.mode),
+        )
     }
 
     fun setDraftName(name: String) {
@@ -393,54 +406,72 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
     /** 首次开启同时保存与启用；校验失败时两个操作都不生效。关闭不丢弃草稿。 */
     fun setEnabled(enabled: Boolean) {
         if (enabled) {
-            persistProfile(enable = true)
+            persistProfile(enable = true, action = AppActionTracker.IMMERSIVE_ACTION_ENABLE)
         } else launchMutation {
             val result = repository.update { it.copy(enabled = false) }
-            handleUpdateResult(result)
-            if (result is ImmersiveReadingUpdateResult.Success) stopPreview()
+            val success = handleUpdateResult(result)
+            if (success) stopPreview()
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_DISABLE,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+            )
         }
     }
 
     fun setActiveProfile(profileId: ProfileId) {
         launchMutation {
+            fun failSwitch(issues: List<ImmersiveReadingIssue>) {
+                setValidation(issues)
+                AppActionTracker.immersiveReadingAction(
+                    AppActionTracker.IMMERSIVE_ACTION_SWITCH_PROFILE,
+                    AppActionTracker.RESULT_FAILED,
+                )
+            }
             val current = _uiState.value.settings
             val target = current.profiles.firstOrNull { it.id == profileId }
                 ?: return@launchMutation
             if (current.enabled) {
                 val static = ImmersiveReadingValidator.validateProfile(target, current.profiles)
                 if (static.isNotEmpty()) {
-                    setValidation(static)
+                    failSwitch(static)
                     return@launchMutation
                 }
                 val runtime = validateProfile(target)
                 if (!runtime.ok) {
-                    setValidation(runtime.issues)
+                    failSwitch(runtime.issues)
                     return@launchMutation
                 }
             }
             val result = repository.update { it.copy(activeProfileId = profileId) }
-            handleUpdateResult(result)
+            val success = handleUpdateResult(result)
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_SWITCH_PROFILE,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+            )
         }
     }
 
-    fun saveDraft() = persistProfile(enable = false)
+    fun saveDraft() = persistProfile(enable = false, action = AppActionTracker.IMMERSIVE_ACTION_SAVE_PROFILE)
 
-    private fun persistProfile(enable: Boolean) {
+    private fun persistProfile(enable: Boolean, action: String) {
         launchMutation {
             val state = _uiState.value
             val draft = state.editingProfile?.let { it.copy(name = it.name.trim()) } ?: return@launchMutation
+            val mode = modeKey(draft.mode)
             val enabled = enable || state.settings.enabled
             val original = state.settings.activeProfile()
             val profiles = state.settings.profiles.filterNot { it.id == draft.id } + draft
             val issues = ImmersiveReadingValidator.validateProfile(draft, profiles)
             if (issues.isNotEmpty()) {
                 setValidation(issues)
+                AppActionTracker.immersiveReadingAction(action, AppActionTracker.RESULT_FAILED, mode = mode)
                 return@launchMutation
             }
             if (enabled) {
                 val runtime = validateProfile(draft)
                 if (!runtime.ok) {
                     setValidation(runtime.issues)
+                    AppActionTracker.immersiveReadingAction(action, AppActionTracker.RESULT_FAILED, mode = mode)
                     return@launchMutation
                 }
             }
@@ -453,11 +484,16 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                     current.copy(enabled = enabled, profiles = current.profiles.map { if (it.id == draft.id) draft else it })
                 }
             }
-            handleUpdateResult(result)
+            val success = handleUpdateResult(result)
             if (result is ImmersiveReadingUpdateResult.Success) {
                 _uiState.update { it.copy(storage = ImmersiveReadingStorageState(result.settings), draft = null, initialDraft = null) }
                 showMessage(app.getString(if (enable) R.string.immersive_enabled_message else R.string.studio_saved), false)
             }
+            AppActionTracker.immersiveReadingAction(
+                action,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+                mode = mode,
+            )
         }
     }
 
@@ -475,13 +511,20 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 previewText = if (sample) sampleFor(restored ?: it.settings.activeProfile()) else it.previewText,
             )
         }
+        AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_DISCARD_CHANGES)
     }
 
     fun setMode(mode: ReadingMode) {
         val profile = _uiState.value.editingProfile ?: return
         if (profile.mode == mode) return
         val usingSample = _uiState.value.previewText == sampleFor(profile)
-        updateProfilePart(profile.id) { it.copy(mode = mode) }
+        val applied = updateProfilePart(profile.id) { it.copy(mode = mode) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_CHANGE_MODE,
+                mode = modeKey(mode),
+            )
+        }
         if (usingSample) setPreviewText(sampleFor(_uiState.value.editingProfile))
     }
 
@@ -489,19 +532,29 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         val state = _uiState.value
         val profile = state.editingProfile ?: return
         val catalog = state.voices[profile.providerId]?.voices.orEmpty()
-        updateProfilePart(profile.id) { Casting.assign(it, names, Casting.voicePool(it, catalog)) }
+        val applied = updateProfilePart(profile.id) { Casting.assign(it, names, Casting.voicePool(it, catalog)) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_ASSIGN_SPEAKERS)
+        }
     }
 
     fun renameProfile(profileId: ProfileId, newName: String) {
         launchMutation {
+            fun failRename(issues: List<ImmersiveReadingIssue>) {
+                setValidation(issues)
+                AppActionTracker.immersiveReadingAction(
+                    AppActionTracker.IMMERSIVE_ACTION_RENAME_PROFILE,
+                    AppActionTracker.RESULT_FAILED,
+                )
+            }
             val current = _uiState.value.settings
             val normalized = ImmersiveReadingValidator.normalizeForMatch(newName)
             if (normalized.isBlank()) {
-                setValidation(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_EMPTY, profileId)))
+                failRename(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_EMPTY, profileId)))
                 return@launchMutation
             }
             if (ImmersiveReadingValidator.codepointCount(newName.trim()) > ImmersiveReadingLimits.MAX_NAME_CODE_POINTS) {
-                setValidation(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_TOO_LONG, profileId)))
+                failRename(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_TOO_LONG, profileId)))
                 return@launchMutation
             }
             if (current.profiles.any {
@@ -509,7 +562,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                         ImmersiveReadingValidator.normalizeForMatch(it.name) == normalized
                 }
             ) {
-                setValidation(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_DUPLICATE, profileId)))
+                failRename(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_NAME_DUPLICATE, profileId)))
                 return@launchMutation
             }
             val result = repository.update { settings ->
@@ -517,7 +570,11 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                     if (it.id == profileId) it.copy(name = newName.trim()) else it
                 })
             }
-            handleUpdateResult(result)
+            val success = handleUpdateResult(result)
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_RENAME_PROFILE,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+            )
         }
     }
 
@@ -526,6 +583,11 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             val current = _uiState.value.settings
             if (current.profiles.size >= ImmersiveReadingLimits.MAX_PROFILES) {
                 setValidation(listOf(ImmersiveReadingIssue(ImmersiveReadingIssueCode.PROFILE_COUNT_LIMIT)))
+                AppActionTracker.immersiveReadingAction(
+                    AppActionTracker.IMMERSIVE_ACTION_COPY_PROFILE,
+                    AppActionTracker.RESULT_FAILED,
+                    mode = modeKey(source.mode),
+                )
                 return@launchMutation
             }
             val providerChanged = source.providerId != newProviderId
@@ -552,15 +614,24 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 stopPreview()
                 stopVoicePreview()
                 _uiState.update { it.copy(draft = copy, initialDraft = null, analysis = null, previewEditing = false) }
+                AppActionTracker.immersiveReadingAction(
+                    AppActionTracker.IMMERSIVE_ACTION_COPY_PROFILE,
+                    mode = modeKey(copy.mode),
+                )
                 return@launchMutation
             }
             val result = repository.update {
                 it.copy(profiles = it.profiles + copy)
             }
-            handleUpdateResult(result)
-            if (result is ImmersiveReadingUpdateResult.Success) {
+            val success = handleUpdateResult(result)
+            if (success) {
                 showMessage(app.getString(R.string.immersive_profile_copied), error = false)
             }
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_COPY_PROFILE,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+                mode = modeKey(copy.mode),
+            )
         }
     }
 
@@ -574,28 +645,50 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                     enabled = if (isActive) false else settings.enabled,
                 )
             }
-            handleUpdateResult(result)
-            if (result is ImmersiveReadingUpdateResult.Success) {
+            val success = handleUpdateResult(result)
+            if (success) {
                 stopPreview()
                 showMessage(app.getString(R.string.immersive_profile_deleted), error = false)
             }
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_DELETE_PROFILE,
+                if (success) AppActionTracker.RESULT_SUCCESS else AppActionTracker.RESULT_FAILED,
+            )
         }
     }
 
     fun updateNarratorVoice(profileId: ProfileId, voiceId: String) {
-        updateProfilePart(profileId) { it.copy(narratorVoice = VoiceRef(voiceId)) }
+        val applied = updateProfilePart(profileId) { it.copy(narratorVoice = VoiceRef(voiceId)) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_CHANGE_VOICE,
+                layer = AppActionTracker.IMMERSIVE_LAYER_NARRATOR,
+            )
+        }
     }
 
     fun updateResponseVoice(profileId: ProfileId, voiceId: String) {
-        updateProfilePart(profileId) { it.copy(responseVoice = VoiceRef(voiceId)) }
+        val applied = updateProfilePart(profileId) { it.copy(responseVoice = VoiceRef(voiceId)) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_CHANGE_VOICE,
+                layer = AppActionTracker.IMMERSIVE_LAYER_RESPONSE,
+            )
+        }
     }
 
     fun updateDefaultRoleVoice(profileId: ProfileId, voiceId: String) {
-        updateProfilePart(profileId) { it.copy(defaultRoleVoice = VoiceRef(voiceId)) }
+        val applied = updateProfilePart(profileId) { it.copy(defaultRoleVoice = VoiceRef(voiceId)) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_CHANGE_VOICE,
+                layer = AppActionTracker.IMMERSIVE_LAYER_DIALOGUE,
+            )
+        }
     }
 
     fun upsertRole(profileId: ProfileId, role: Role) {
-        updateProfilePart(profileId) { profile ->
+        val applied = updateProfilePart(profileId) { profile ->
             val exists = profile.roles.any { it.id == role.id }
             profile.copy(
                 roles = if (exists) {
@@ -605,30 +698,40 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 }
             )
         }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_SAVE_ROLE)
+        }
     }
 
     fun deleteRole(profileId: ProfileId, roleId: RoleId) {
-        updateProfilePart(profileId) { profile ->
+        val applied = updateProfilePart(profileId) { profile ->
             profile.copy(roles = profile.roles.filterNot { it.id == roleId })
+        }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_DELETE_ROLE)
         }
     }
 
     fun updateDelimiters(profileId: ProfileId, delimiters: List<DelimiterPair>) {
-        updateProfilePart(profileId) { it.copy(delimiters = delimiters) }
+        val applied = updateProfilePart(profileId) { it.copy(delimiters = delimiters) }
+        if (applied) {
+            AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_UPDATE_DELIMITERS)
+        }
     }
 
     private fun updateProfilePart(
         profileId: ProfileId,
         transform: (ReadingProfile) -> ReadingProfile,
-    ) {
+    ): Boolean {
         val state = _uiState.value
-        val profile = state.editingProfile ?: return
-        if (state.busy || profile.id != profileId) return
+        val profile = state.editingProfile ?: return false
+        if (state.busy || profile.id != profileId) return false
         val candidate = transform(profile)
-        if (candidate == profile) return
+        if (candidate == profile) return false
         stopPreview()
         val changed = candidate != state.settings.activeProfile()
         _uiState.update { it.copy(draft = candidate.takeIf { changed }, analysis = null) }
+        return true
     }
 
     fun resetCorruptedSettings() {
@@ -637,9 +740,15 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 is ImmersiveReadingUpdateResult.Success -> {
                     stopPreview()
                     showMessage(app.getString(R.string.immersive_reset_done), error = false)
+                    AppActionTracker.immersiveReadingAction(AppActionTracker.IMMERSIVE_ACTION_RESET_STORAGE)
                 }
-                is ImmersiveReadingUpdateResult.Failure ->
+                is ImmersiveReadingUpdateResult.Failure -> {
                     showMessage(app.getString(R.string.immersive_save_failed), error = true)
+                    AppActionTracker.immersiveReadingAction(
+                        AppActionTracker.IMMERSIVE_ACTION_RESET_STORAGE,
+                        AppActionTracker.RESULT_FAILED,
+                    )
+                }
             }
         }
     }
@@ -677,15 +786,25 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         stopVoicePreview()
         val state = _uiState.value
         val profile = state.editingProfile
+        val kind = if (segment == null) AppActionTracker.IMMERSIVE_PREVIEW_FULL else AppActionTracker.IMMERSIVE_PREVIEW_SEGMENT
         if (profile == null) {
+            AppActionTracker.immersiveReadingPreviewClick(kind, null, AppActionTracker.IMMERSIVE_OUTCOME_BLOCKED)
             showMessage(app.getString(R.string.immersive_preview_need_profile), error = true)
             return
         }
-        val reading = state.analysis?.takeIf { it.profileId == profile.id } ?: return
-        if (segment != null && segment !in reading.plan.analysis) return
+        val reading = state.analysis?.takeIf { it.profileId == profile.id }
+        if (reading == null || (segment != null && segment !in reading.plan.analysis)) {
+            AppActionTracker.immersiveReadingPreviewClick(
+                kind, profile.providerId, AppActionTracker.IMMERSIVE_OUTCOME_BLOCKED,
+            )
+            return
+        }
         val plan = if (segment == null) reading.plan else SpeechPlanBuilder.excerpt(reading.plan, segment)
         stopPreview()
         _uiState.update { it.copy(previewPlaying = true, previewSegmentStart = segment?.start) }
+        AppActionTracker.immersiveReadingPreviewClick(
+            kind, profile.providerId, AppActionTracker.OUTCOME_STARTED,
+        )
         previewPreparation = viewModelScope.launch {
             val config = loadPreviewConfig(profile.providerId)
             if (config == null) {
@@ -744,8 +863,21 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         val toggleOff = _uiState.value.voicePreviewPlayingId == voiceId
         stopVoicePreview()
         if (toggleOff) return
-        val sample = app.resources.getStringArray(R.array.demo_texts).firstOrNull() ?: return
+        val sample = app.resources.getStringArray(R.array.demo_texts).firstOrNull()
+        if (sample == null) {
+            AppActionTracker.immersiveReadingPreviewClick(
+                AppActionTracker.IMMERSIVE_PREVIEW_VOICE,
+                providerId,
+                AppActionTracker.IMMERSIVE_OUTCOME_BLOCKED,
+            )
+            return
+        }
         _uiState.update { it.copy(voicePreviewPlayingId = voiceId) }
+        AppActionTracker.immersiveReadingPreviewClick(
+            AppActionTracker.IMMERSIVE_PREVIEW_VOICE,
+            providerId,
+            AppActionTracker.OUTCOME_STARTED,
+        )
         voicePreparation = viewModelScope.launch {
             val config = loadPreviewConfig(providerId)
             if (config == null) {
@@ -806,17 +938,22 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    private fun handleUpdateResult(result: ImmersiveReadingUpdateResult) {
+    private fun handleUpdateResult(result: ImmersiveReadingUpdateResult): Boolean =
         when (result) {
             is ImmersiveReadingUpdateResult.Success -> {
                 // 保存后的运行期校验由仓库流触发，避免重复创建供应商实例。
                 _uiState.update { it.copy(validationIssues = emptyList()) }
+                true
             }
             is ImmersiveReadingUpdateResult.Failure -> {
                 showMessage(app.getString(R.string.immersive_save_failed), error = true)
+                false
             }
         }
-    }
+
+    private fun modeKey(mode: ReadingMode): String =
+        if (mode == ReadingMode.SCRIPT) AppActionTracker.IMMERSIVE_MODE_SCRIPT
+        else AppActionTracker.IMMERSIVE_MODE_NOVEL
 
     private fun setValidation(issues: List<ImmersiveReadingIssue>) {
         _uiState.update { it.copy(validationIssues = issues) }

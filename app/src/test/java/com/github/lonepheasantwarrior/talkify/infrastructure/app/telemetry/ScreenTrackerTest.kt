@@ -64,6 +64,17 @@ class ScreenTrackerTest {
     }
 
     @Test
+    fun `沉浸式朗读页按独立页面计数并更新事件归属`() {
+        ScreenTracker.onAppForeground()
+        ScreenTracker.onScreenChanged("/", "Main")
+        ScreenTracker.onScreenChanged(ScreenTracker.PATH_IMMERSIVE_READING, "ImmersiveReading")
+        assertEquals(ScreenTracker.PATH_IMMERSIVE_READING, ScreenTracker.currentScreen())
+        ScreenTracker.onScreenChanged(ScreenTracker.PATH_IMMERSIVE_READING, "ImmersiveReading")
+        ScreenTracker.onScreenChanged("/", "Main")
+        assertEquals(listOf("/", "/immersive-reading", "/"), pageViews)
+    }
+
+    @Test
     fun `重新开启统计只锚定当前页面`() {
         ScreenTracker.onAppForeground()
         ScreenTracker.onScreenChanged("/about", "About")

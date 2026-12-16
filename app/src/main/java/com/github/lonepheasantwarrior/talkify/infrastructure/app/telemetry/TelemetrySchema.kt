@@ -102,6 +102,53 @@ internal object TelemetrySchema {
     private val DURATION_BUCKETS = setOf("<1s", "1-3s", "3-10s", "10-30s", "30-60s", ">30s", ">60s")
     private val NETWORK_TYPES = setOf("vpn", "wifi", "cellular", "ethernet")
     private val DENSITY_BUCKETS = setOf("ldpi", "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+    private val IMMERSIVE_ENTRY_SOURCES = setOf(
+        AppActionTracker.IMMERSIVE_ENTRY_ICON,
+        AppActionTracker.IMMERSIVE_ENTRY_BANNER,
+    )
+    private val IMMERSIVE_ACTIONS = setOf(
+        AppActionTracker.IMMERSIVE_ACTION_ENABLE,
+        AppActionTracker.IMMERSIVE_ACTION_DISABLE,
+        AppActionTracker.IMMERSIVE_ACTION_NEW_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_SAVE_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_SWITCH_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_RENAME_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_COPY_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_DELETE_PROFILE,
+        AppActionTracker.IMMERSIVE_ACTION_DISCARD_CHANGES,
+        AppActionTracker.IMMERSIVE_ACTION_RESET_STORAGE,
+        AppActionTracker.IMMERSIVE_ACTION_CHANGE_MODE,
+        AppActionTracker.IMMERSIVE_ACTION_EDIT_TEXT_START,
+        AppActionTracker.IMMERSIVE_ACTION_EDIT_TEXT_DONE,
+        AppActionTracker.IMMERSIVE_ACTION_CHANGE_VOICE,
+        AppActionTracker.IMMERSIVE_ACTION_SAVE_ROLE,
+        AppActionTracker.IMMERSIVE_ACTION_DELETE_ROLE,
+        AppActionTracker.IMMERSIVE_ACTION_UPDATE_DELIMITERS,
+        AppActionTracker.IMMERSIVE_ACTION_ASSIGN_SPEAKERS,
+        AppActionTracker.IMMERSIVE_ACTION_TAB_CHANGED,
+    )
+    private val IMMERSIVE_MODES = setOf(
+        AppActionTracker.IMMERSIVE_MODE_NOVEL,
+        AppActionTracker.IMMERSIVE_MODE_SCRIPT,
+    )
+    private val IMMERSIVE_LAYERS = setOf(
+        AppActionTracker.IMMERSIVE_LAYER_NARRATOR,
+        AppActionTracker.IMMERSIVE_LAYER_DIALOGUE,
+        AppActionTracker.IMMERSIVE_LAYER_RESPONSE,
+    )
+    private val IMMERSIVE_TABS = setOf(
+        AppActionTracker.IMMERSIVE_TAB_READ,
+        AppActionTracker.IMMERSIVE_TAB_CAST,
+    )
+    private val IMMERSIVE_PREVIEW_KINDS = setOf(
+        AppActionTracker.IMMERSIVE_PREVIEW_FULL,
+        AppActionTracker.IMMERSIVE_PREVIEW_SEGMENT,
+        AppActionTracker.IMMERSIVE_PREVIEW_VOICE,
+    )
+    private val IMMERSIVE_PREVIEW_OUTCOMES = setOf(
+        AppActionTracker.OUTCOME_STARTED,
+        AppActionTracker.IMMERSIVE_OUTCOME_BLOCKED,
+    )
 
     private sealed interface Rule
     private data class TextRule(
@@ -370,6 +417,32 @@ internal object TelemetrySchema {
                 "source" to EnumRule(
                     setOf(AppActionTracker.SOURCE_DEFAULT_BANNER, AppActionTracker.SOURCE_PERMISSION_DIALOG),
                 ),
+            ),
+            origins = setOf(TelemetryOrigin.UI),
+        ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_ENTRY_CLICK to EventSpec(
+            required = mapOf("source" to EnumRule(IMMERSIVE_ENTRY_SOURCES)),
+            origins = setOf(TelemetryOrigin.UI),
+        ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_ACTION to EventSpec(
+            required = mapOf(
+                "action" to EnumRule(IMMERSIVE_ACTIONS),
+                "result" to EnumRule(
+                    setOf(AppActionTracker.RESULT_SUCCESS, AppActionTracker.RESULT_FAILED),
+                ),
+            ),
+            optional = mapOf(
+                "mode" to EnumRule(IMMERSIVE_MODES),
+                "layer" to EnumRule(IMMERSIVE_LAYERS),
+                "tab" to EnumRule(IMMERSIVE_TABS),
+            ),
+            origins = setOf(TelemetryOrigin.UI),
+        ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_PREVIEW_CLICK to EventSpec(
+            required = mapOf(
+                "kind" to EnumRule(IMMERSIVE_PREVIEW_KINDS),
+                "provider_id" to EnumRule(PROVIDER_IDS),
+                "outcome" to EnumRule(IMMERSIVE_PREVIEW_OUTCOMES),
             ),
             origins = setOf(TelemetryOrigin.UI),
         ),

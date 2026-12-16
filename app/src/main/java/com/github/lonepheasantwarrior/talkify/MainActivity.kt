@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
     private fun telemetryRouteOf(route: String?): Pair<String, String?>? = when (route) {
         ROUTE_MAIN -> Pair("/", "Main")
         ROUTE_ABOUT -> Pair("/about", "About")
-        ROUTE_IMMERSIVE_READING -> Pair("/immersive-reading", "ImmersiveReading")
+        ROUTE_IMMERSIVE_READING -> Pair(ScreenTracker.PATH_IMMERSIVE_READING, "ImmersiveReading")
         else -> null
     }
 }

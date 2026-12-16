@@ -200,6 +200,26 @@ class TelemetrySchemaTest {
                 "source" to AppActionTracker.SOURCE_DEFAULT_BANNER,
             ),
         ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_ENTRY_CLICK to Triple(
+            TelemetryOrigin.UI, "/",
+            mapOf("source" to AppActionTracker.IMMERSIVE_ENTRY_ICON),
+        ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_ACTION to Triple(
+            TelemetryOrigin.UI, ScreenTracker.PATH_IMMERSIVE_READING,
+            mapOf(
+                "action" to AppActionTracker.IMMERSIVE_ACTION_SAVE_PROFILE,
+                "result" to AppActionTracker.RESULT_SUCCESS,
+                "mode" to AppActionTracker.IMMERSIVE_MODE_NOVEL,
+            ),
+        ),
+        AppActionTracker.EVENT_IMMERSIVE_READING_PREVIEW_CLICK to Triple(
+            TelemetryOrigin.UI, ScreenTracker.PATH_IMMERSIVE_READING,
+            mapOf(
+                "kind" to AppActionTracker.IMMERSIVE_PREVIEW_VOICE,
+                "provider_id" to "openAI",
+                "outcome" to AppActionTracker.OUTCOME_STARTED,
+            ),
+        ),
         AppActionTracker.EVENT_APP_CRASH to Triple(TelemetryOrigin.CRASH_REPAIR, "/", crashData()),
         AppActionTracker.EVENT_RX_SUPPRESSED to Triple(
             TelemetryOrigin.APP, "/",
@@ -308,6 +328,47 @@ class TelemetrySchemaTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun `沉浸式朗读事件只接收约定枚举`() {
+        assertNull(prepare(
+            AppActionTracker.EVENT_IMMERSIVE_READING_ENTRY_CLICK,
+            mapOf("source" to "unknown"),
+            url = "/",
+        ))
+        assertNull(prepare(
+            AppActionTracker.EVENT_IMMERSIVE_READING_ACTION,
+            mapOf("action" to "delete_everything", "result" to AppActionTracker.RESULT_SUCCESS),
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
+        ))
+        assertNull(prepare(
+            AppActionTracker.EVENT_IMMERSIVE_READING_ACTION,
+            mapOf(
+                "action" to AppActionTracker.IMMERSIVE_ACTION_SAVE_PROFILE,
+                "result" to AppActionTracker.RESULT_SUCCESS,
+                "mode" to "poem",
+            ),
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
+        ))
+        assertNull(prepare(
+            AppActionTracker.EVENT_IMMERSIVE_READING_PREVIEW_CLICK,
+            mapOf(
+                "kind" to AppActionTracker.IMMERSIVE_PREVIEW_FULL,
+                "provider_id" to "openAI",
+                "outcome" to "finished",
+            ),
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
+        ))
+        assertNotNull(prepare(
+            AppActionTracker.EVENT_IMMERSIVE_READING_PREVIEW_CLICK,
+            mapOf(
+                "kind" to AppActionTracker.IMMERSIVE_PREVIEW_SEGMENT,
+                "provider_id" to TelemetryIds.CATEGORY_UNKNOWN,
+                "outcome" to AppActionTracker.IMMERSIVE_OUTCOME_BLOCKED,
+            ),
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
+        ))
     }
 
     @Test

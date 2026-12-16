@@ -327,7 +327,10 @@ fun MainScreen(
                     else -> stringResource(R.string.cd_immersive_button_disabled)
                 }
                 FloatingActionButton(
-                    onClick = onImmersiveReadingClick,
+                    onClick = {
+                        AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_ICON)
+                        onImmersiveReadingClick()
+                    },
                     containerColor = when {
                         immersiveReadingStorageState?.failure != null -> MaterialTheme.colorScheme.errorContainer
                         immersiveReadingStorageState == null -> MaterialTheme.colorScheme.surfaceVariant
@@ -483,7 +486,10 @@ fun MainScreen(
                         profileName = profile.name,
                         providerName = TtsProviderRegistry.getProvider(profile.providerId)?.name
                             ?: profile.providerId,
-                        onClick = onImmersiveReadingClick,
+                        onClick = {
+                            AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_BANNER)
+                            onImmersiveReadingClick()
+                        },
                     )
                 }
             }

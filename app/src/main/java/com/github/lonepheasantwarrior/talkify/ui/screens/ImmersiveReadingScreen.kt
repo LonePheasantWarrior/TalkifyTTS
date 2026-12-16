@@ -107,6 +107,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.immersive.RoleId
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef
 import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
@@ -129,6 +130,16 @@ fun ImmersiveReadingScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var managing by rememberSaveable { mutableStateOf(false) }
+    // 听感 / 进阶设置标签切换：仅记录真实发生的切换，缺音色提示跳转也复用
+    val selectTab: (Boolean) -> Unit = { cast ->
+        if (managing != cast) {
+            managing = cast
+            AppActionTracker.immersiveReadingAction(
+                AppActionTracker.IMMERSIVE_ACTION_TAB_CHANGED,
+                tab = if (cast) AppActionTracker.IMMERSIVE_TAB_CAST else AppActionTracker.IMMERSIVE_TAB_READ,
+            )
+        }
+    }
     var confirmLeave by remember { mutableStateOf(false) }
     var leaveForSettings by remember { mutableStateOf(false) }
     val openSettings: () -> Unit = {
@@ -250,10 +261,16 @@ fun ImmersiveReadingScreen(
                 )
                 if (profile != null) {
                     PrimaryTabRow(selectedTabIndex = if (managing) 1 else 0) {
-                        Tab(selected = !managing, onClick = { managing = false },
-                            text = { Text(stringResource(R.string.studio_read)) })
-                        Tab(selected = managing, onClick = { managing = true },
-                            text = { Text(stringResource(R.string.studio_cast)) })
+                        Tab(
+                            selected = !managing,
+                            onClick = { selectTab(false) },
+                            text = { Text(stringResource(R.string.studio_read)) },
+                        )
+                        Tab(
+                            selected = managing,
+                            onClick = { selectTab(true) },
+                            text = { Text(stringResource(R.string.studio_cast)) },
+                        )
                     }
                 }
             }
@@ -349,7 +366,7 @@ fun ImmersiveReadingScreen(
                             if (!seedingDraft) {
                                 if (active.narratorVoice == null || active.defaultRoleVoice == null) {
                                     item {
-                                        TextButton(onClick = { managing = true }) {
+                                        TextButton(onClick = { selectTab(true) }) {
                                             Text(stringResource(R.string.immersive_voice_empty))
                                         }
                                     }

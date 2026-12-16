@@ -15,6 +15,7 @@ object ScreenTracker {
 
     const val PATH_MAIN = "/"
     const val PATH_ABOUT = "/about"
+    const val PATH_IMMERSIVE_READING = "/immersive-reading"
     const val PATH_TTS_SERVICE = "/tts-service"
     const val PATH_DOWNLOAD_SERVICE = "/download-service"
 

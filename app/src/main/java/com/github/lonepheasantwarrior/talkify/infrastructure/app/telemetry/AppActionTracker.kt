@@ -38,6 +38,9 @@ object AppActionTracker {
     const val EVENT_NOTIFICATION_PERMISSION = "notification_permission"
     const val EVENT_BATTERY_OPTIMIZATION = "battery_optimization"
     const val EVENT_SETTINGS_JUMP = "settings_jump"
+    const val EVENT_IMMERSIVE_READING_ENTRY_CLICK = "immersive_reading_entry_click"
+    const val EVENT_IMMERSIVE_READING_ACTION = "immersive_reading_action"
+    const val EVENT_IMMERSIVE_READING_PREVIEW_CLICK = "immersive_reading_preview_click"
     const val EVENT_APP_CRASH = "app_crash"
     const val EVENT_RX_SUPPRESSED = "rx_suppressed"
 
@@ -97,6 +100,45 @@ object AppActionTracker {
 
     const val CHANNEL_WECHAT = "wechat"
     const val CHANNEL_ALIPAY = "alipay"
+
+    // 沉浸式朗读：入口、方案/配置动作与试听点击（只带枚举与供应商分类，不带原文/名称/音色 ID）
+    const val IMMERSIVE_ENTRY_ICON = "icon"
+    const val IMMERSIVE_ENTRY_BANNER = "banner"
+
+    const val IMMERSIVE_ACTION_ENABLE = "enable"
+    const val IMMERSIVE_ACTION_DISABLE = "disable"
+    const val IMMERSIVE_ACTION_NEW_PROFILE = "new_profile"
+    const val IMMERSIVE_ACTION_SAVE_PROFILE = "save_profile"
+    const val IMMERSIVE_ACTION_SWITCH_PROFILE = "switch_profile"
+    const val IMMERSIVE_ACTION_RENAME_PROFILE = "rename_profile"
+    const val IMMERSIVE_ACTION_COPY_PROFILE = "copy_profile"
+    const val IMMERSIVE_ACTION_DELETE_PROFILE = "delete_profile"
+    const val IMMERSIVE_ACTION_DISCARD_CHANGES = "discard_changes"
+    const val IMMERSIVE_ACTION_RESET_STORAGE = "reset_storage"
+    const val IMMERSIVE_ACTION_CHANGE_MODE = "change_mode"
+    const val IMMERSIVE_ACTION_EDIT_TEXT_START = "edit_text_start"
+    const val IMMERSIVE_ACTION_EDIT_TEXT_DONE = "edit_text_done"
+    const val IMMERSIVE_ACTION_CHANGE_VOICE = "change_voice"
+    const val IMMERSIVE_ACTION_SAVE_ROLE = "save_role"
+    const val IMMERSIVE_ACTION_DELETE_ROLE = "delete_role"
+    const val IMMERSIVE_ACTION_UPDATE_DELIMITERS = "update_delimiters"
+    const val IMMERSIVE_ACTION_ASSIGN_SPEAKERS = "assign_speakers"
+    const val IMMERSIVE_ACTION_TAB_CHANGED = "tab_changed"
+
+    const val IMMERSIVE_MODE_NOVEL = "novel"
+    const val IMMERSIVE_MODE_SCRIPT = "script"
+
+    const val IMMERSIVE_LAYER_NARRATOR = "narrator"
+    const val IMMERSIVE_LAYER_DIALOGUE = "dialogue"
+    const val IMMERSIVE_LAYER_RESPONSE = "response"
+
+    const val IMMERSIVE_TAB_READ = "read"
+    const val IMMERSIVE_TAB_CAST = "cast"
+
+    const val IMMERSIVE_PREVIEW_FULL = "full"
+    const val IMMERSIVE_PREVIEW_SEGMENT = "segment"
+    const val IMMERSIVE_PREVIEW_VOICE = "voice"
+    const val IMMERSIVE_OUTCOME_BLOCKED = "blocked"
 
     const val URL_ABOUT = ScreenTracker.PATH_ABOUT
 
@@ -410,6 +452,60 @@ object AppActionTracker {
                 "target" to target,
                 "source" to source,
             )
+        )
+    }
+
+    // ==================== 沉浸式朗读 ====================
+
+    /** 首页入口点击：区分底栏耳机按钮与启用后的横幅卡片 */
+    fun immersiveReadingEntryClick(source: String) {
+        track(
+            EVENT_IMMERSIVE_READING_ENTRY_CLICK,
+            linkedMapOf("source" to source),
+            url = ScreenTracker.PATH_MAIN,
+        )
+    }
+
+    /**
+     * 沉浸式朗读页方案、配置与编辑动作。
+     *
+     * 只记录动作类型、结果与少量枚举维度；不携带方案名、角色名/别名、符号、原文或音色 ID。
+     */
+    fun immersiveReadingAction(
+        action: String,
+        result: String = RESULT_SUCCESS,
+        mode: String? = null,
+        layer: String? = null,
+        tab: String? = null,
+    ) {
+        val properties = linkedMapOf<String, Any>(
+            "action" to action,
+            "result" to result,
+        )
+        mode?.let { properties["mode"] = it }
+        layer?.let { properties["layer"] = it }
+        tab?.let { properties["tab"] = it }
+        track(
+            EVENT_IMMERSIVE_READING_ACTION,
+            properties,
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
+        )
+    }
+
+    /**
+     * 沉浸式朗读页试听点击：区分全文/片段/音色试听，只带供应商分类与即时结果。
+     *
+     * [providerId] 允许为空：缺少编辑方案时无法确定供应商，按 unknown 归类。
+     */
+    fun immersiveReadingPreviewClick(kind: String, providerId: String?, outcome: String) {
+        track(
+            EVENT_IMMERSIVE_READING_PREVIEW_CLICK,
+            linkedMapOf(
+                "kind" to kind,
+                "provider_id" to TelemetryIds.provider(providerId),
+                "outcome" to outcome,
+            ),
+            url = ScreenTracker.PATH_IMMERSIVE_READING,
         )
     }
 
