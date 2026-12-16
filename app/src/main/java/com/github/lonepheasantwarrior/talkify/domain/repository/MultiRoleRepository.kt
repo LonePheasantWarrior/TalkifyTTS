@@ -19,6 +19,14 @@ interface MultiRoleRepository {
     /** 配置流；损坏/未来版本时以 [MultiRoleState.failure] 暴露，不修改原文件。 */
     val state: Flow<MultiRoleState>
 
+    /**
+     * 进程内最近一次读取/写入后的展示态快照，仅用于页面首帧预热。
+     *
+     * 不用于任何请求决策：请求入口仍必须调用 [snapshot]；[state] 仍会立即
+     * 从 DataStore 重新发出权威值。没有缓存（首次启动、尚未订阅）时返回 null。
+     */
+    fun cachedState(): MultiRoleState? = null
+
     /** 读取当前持久化快照（请求入口使用）。 */
     suspend fun snapshot(): MultiRoleState
 

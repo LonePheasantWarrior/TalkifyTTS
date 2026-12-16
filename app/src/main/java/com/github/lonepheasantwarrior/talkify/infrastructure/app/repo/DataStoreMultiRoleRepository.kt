@@ -112,18 +112,27 @@ class DataStoreMultiRoleRepository(context: Context) : MultiRoleRepository {
     private val updateMutex = Mutex()
     private val resetSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    @Volatile
+    private var cached: MultiRoleState? = null
+
+    override fun cachedState(): MultiRoleState? = cached
+
     override val state: Flow<MultiRoleState> = flow {
         while (currentCoroutineContext().isActive) {
             val store = MultiRoleDataStoreHolder.get(appContext)
             try {
                 store.data.collect { prefs ->
-                    emit(readPreferences(prefs))
+                    val current = readPreferences(prefs)
+                    cached = current
+                    emit(current)
                 }
             } catch (e: CancellationException) {
                 // 重置会取消旧 DataStore 的作用域；只有当前收集器自身被取消才上抛
                 if (!currentCoroutineContext().isActive) throw e
             } catch (e: Exception) {
-                emit(MultiRoleState(settings = MultiRoleSettings(), failure = mapFailure(e)))
+                val failure = MultiRoleState(settings = MultiRoleSettings(), failure = mapFailure(e))
+                cached = failure
+                emit(failure)
             }
             // 正常 data flow 不会完成；异常后等待用户显式重置，再切到新实例
             resetSignal.first()
@@ -133,7 +142,7 @@ class DataStoreMultiRoleRepository(context: Context) : MultiRoleRepository {
     override suspend fun snapshot(): MultiRoleState {
         return try {
             val prefs = MultiRoleDataStoreHolder.get(appContext).data.first()
-            readPreferences(prefs)
+            readPreferences(prefs).also { cached = it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -165,8 +174,10 @@ class DataStoreMultiRoleRepository(context: Context) : MultiRoleRepository {
                 }
                 committed = next
             }
-            committed?.let { MultiRoleUpdateResult.Success(it) }
-                ?: MultiRoleUpdateResult.Failure(MultiRoleStorageFailure.Io(null))
+            committed?.let { settings ->
+                cached = MultiRoleState(settings = settings)
+                MultiRoleUpdateResult.Success(settings)
+            } ?: MultiRoleUpdateResult.Failure(MultiRoleStorageFailure.Io(null))
         } catch (e: AbortEdit) {
             MultiRoleUpdateResult.Failure(e.failure)
         } catch (e: CancellationException) {
@@ -192,6 +203,7 @@ class DataStoreMultiRoleRepository(context: Context) : MultiRoleRepository {
             }
             // 唤醒等待中的 state 收集器，让它切换到重建后的 DataStore
             resetSignal.tryEmit(Unit)
+            cached = MultiRoleState(settings = settings)
             MultiRoleUpdateResult.Success(settings)
         } catch (e: CancellationException) {
             throw e

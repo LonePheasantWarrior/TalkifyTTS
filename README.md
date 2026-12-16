@@ -61,7 +61,7 @@ Talkify 是一款基于 Android 的现代化 TTS 连接器。它将云端顶尖�
 - **UI**: Jetpack Compose (BOM 2026.09.00) + Material 3 Expressive
 - **网络**: OkHttp 4.12.0 (HTTP/2, WebSocket, Streaming)
 - **本地推理**: sherpa-onnx v1.13.1 (ONNX Runtime, CPU int8) + ZipVoice-Distill
-- **最低兼容**: Android 11 (API 30)
+- **最低兼容**: Android 7.0 (API 24)
 - **目标版本**: Android 17 (API 37)
 
 ## 🚀 快速开始

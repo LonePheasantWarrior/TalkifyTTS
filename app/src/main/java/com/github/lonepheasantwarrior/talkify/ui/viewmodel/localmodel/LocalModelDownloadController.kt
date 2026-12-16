@@ -9,6 +9,7 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelDownloadService
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
+import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,7 +47,23 @@ class LocalModelDownloadController(
             val modelId = intent.getStringExtra(LocalModelDownloadService.EXTRA_MODEL_ID) ?: return
             val modelInfo = LocalModelRegistry.getModel(modelId) ?: return
             when (intent.action) {
+                LocalModelDownloadService.ACTION_DOWNLOAD_PROGRESS -> {
+                    val progress = intent.getIntExtra(LocalModelDownloadService.EXTRA_PROGRESS, -1)
+                    if (progress < 0) return
+                    // 终态之后再到达的滞后进度不得覆盖完成/失败展示
+                    val current = _downloadProgress.value
+                    if (current != null && current.modelId == modelId &&
+                        (current.isCompleted || current.isFailed)
+                    ) return
+                    _downloadProgress.value = DownloadProgress(
+                        modelId = modelId,
+                        displayName = modelInfo.displayName,
+                        progress = progress.coerceIn(0, 100),
+                        isCompleted = false
+                    )
+                }
                 LocalModelDownloadService.ACTION_DOWNLOAD_COMPLETED -> {
+                    lastFailureMessage = null
                     _downloadProgress.value = DownloadProgress(
                         modelId = modelId,
                         displayName = modelInfo.displayName,
@@ -76,6 +93,7 @@ class LocalModelDownloadController(
 
     init {
         val filter = IntentFilter().apply {
+            addAction(LocalModelDownloadService.ACTION_DOWNLOAD_PROGRESS)
             addAction(LocalModelDownloadService.ACTION_DOWNLOAD_COMPLETED)
             addAction(LocalModelDownloadService.ACTION_DOWNLOAD_FAILED)
         }
@@ -104,6 +122,7 @@ class LocalModelDownloadController(
         }
 
         val modelInfo = LocalModelRegistry.getModel(modelId) ?: return null
+        lastFailureMessage = null
         _downloadProgress.value = DownloadProgress(
             modelId = modelId,
             displayName = modelInfo.displayName,
@@ -113,8 +132,14 @@ class LocalModelDownloadController(
         val intent = Intent(application, LocalModelDownloadService::class.java).apply {
             putExtra(LocalModelDownloadService.EXTRA_MODEL_ID, modelId)
         }
-        androidx.core.content.ContextCompat.startForegroundService(application, intent)
-        return null
+        return try {
+            androidx.core.content.ContextCompat.startForegroundService(application, intent)
+            null
+        } catch (e: Exception) {
+            TtsLogger.e("Failed to start model download service", e)
+            _downloadProgress.value = null
+            application.getString(R.string.model_download_start_failed)
+        }
     }
 
     /**

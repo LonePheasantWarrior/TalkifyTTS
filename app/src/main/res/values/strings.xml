@@ -5,9 +5,6 @@
     <!-- 通用 -->
     <string name="cancel">取消</string>
     <string name="confirm">确认</string>
-    <string name="error">错误</string>
-    <string name="success">成功</string>
-    <string name="loading">加载中…</string>
 
     <!-- 主界面 -->
     <string name="app_subtitle">AI 语音合成</string>
@@ -70,9 +67,6 @@
     <string name="advanced_settings">高级设置</string>
     <string name="expand">展开</string>
     <string name="collapse">折叠</string>
-    <string name="save_success">配置保存成功</string>
-    <string name="save_failed">配置保存失败</string>
-    <string name="config_not_saved">配置尚未保存，是否放弃？</string>
 
     <!-- 沉浸式朗读 -->
     <string name="multirole_fallback_settings_unreadable">沉浸式朗读配置暂时不可读，已回退单音色朗读；请前往沉浸式朗读设置检查或修复。</string>
@@ -283,33 +277,15 @@
     <string name="cd_multirole_more_actions">更多方案操作</string>
     <string name="cd_multirole_role_more">角色操作</string>
 
-    <!-- 错误提示 -->
-    <string name="error_voice_load_failed">加载声音列表失败</string>
-    <string name="error_invalid_api_key">API Key 格式无效</string>
-    <string name="error_voice_not_selected">请先选择声音</string>
-    <string name="error_empty_api_key">API Key 不能为空</string>
 
     <!-- TTS 服务错误 -->
-    <string name="tts_error_no_provider">未找到可用的 TTS 供应商</string>
-    <string name="tts_error_provider_not_found">供应商不存在</string>
-    <string name="tts_error_provider_not_configured">合成供应商未配置</string>
-    <string name="tts_error_config_not_ready">请完成Talkify参数设置</string>
-    <string name="tts_error_no_provider_id_available">合成供应商未选择</string>
+    <string name="tts_error_config_not_ready">当前供应商尚未配置，请打开 Talkify 完成设置</string>
     <string name="tts_error_provider_not_ready">合成供应商未初始化</string>
-    <string name="tts_error_synthesis_failed">语音合成失败</string>
-    <string name="tts_error_network_unavailable">网络不可用，请检查网络连接</string>
-    <string name="tts_error_invalid_request">无效的合成请求</string>
-    <string name="tts_error_provider_init_failed">供应商初始化失败</string>
-    <string name="tts_error_no_config_available">未找有效配置</string>
-    <string name="tts_error_unknown">发生未知错误</string>
-    <string name="tts_error_not_implemented">该供应商功能尚未实现</string>
-    <string name="tts_config_suggestion">请前往应用设置页面配置 API Key</string>
     <string name="tts_error_init_failed">应用初始化失败，请重启应用</string>
     <string name="tts_error_foreground_service_failed">启动朗读服务失败，语音合成可能受限</string>
 
     <!-- 内容描述（辅助功能） -->
     <string name="cd_play_button">播放语音</string>
-    <string name="cd_stop_button">停止播放</string>
     <string name="cd_settings_button">打开设置</string>
     <string name="cd_back">返回</string>
 
@@ -409,8 +385,6 @@
 
     <!-- MiniMax 高级设置 -->
     <string name="label_continuous_sound">合成模式</string>
-    <string name="label_language_boost">语言增强</string>
-    <string name="label_english_normalization">英文文本规范化</string>
     <string name="continuous_sound_default">默认</string>
     <string name="continuous_sound_natural">更自然韵律</string>
     <string name="continuous_sound_fast">更快速度</string>
@@ -424,6 +398,7 @@
 
     <!-- 错误与提醒通知 -->
     <string name="alert_notification_title">Talkify 提醒</string>
+    <string name="alert_channel_settings_action">通知设置</string>
 
     <!-- 本地模型 -->
     <string name="model_select_label">选择模型</string>
@@ -446,6 +421,8 @@
     <string name="model_download_error_layout">归档解压布局异常，缺少必需文件</string>
     <string name="model_download_error_verify">模型文件校验失败，部分文件不完整</string>
     <string name="model_download_error_md5">MD5 校验失败，模型文件可能已损坏</string>
+    <string name="model_download_error_timeout">下载超时被系统中断，请稍后重试</string>
+    <string name="model_download_start_failed">无法启动下载服务，请稍后重试</string>
     <string name="about_telemetry_toggle">匿名使用统计</string>
     <string name="about_telemetry_toggle_description">关闭后立即停止新的上报</string>
     <string name="model_size_unknown">大小未知</string>

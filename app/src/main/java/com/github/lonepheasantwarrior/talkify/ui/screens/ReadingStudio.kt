@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.core.Animatable
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Edit
@@ -12,10 +14,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +32,9 @@ import com.github.lonepheasantwarrior.talkify.domain.multirole.AttributionReason
 import com.github.lonepheasantwarrior.talkify.domain.multirole.Casting
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SegmentKind
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlan
+import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingState
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun StudioActions(
@@ -88,6 +92,7 @@ private val ReadingLayer.label: Int get() = when (this) {
 internal fun SoundPalette(
     profile: ReadingProfile,
     voices: Map<String, String>,
+    voicesLoading: Boolean = false,
     onPick: (ReadingLayer) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,7 +117,13 @@ internal fun SoundPalette(
                                 modifier = Modifier.weight(1f))
                             Icon(Icons.Default.Edit, stringResource(R.string.multirole_change_voice), Modifier.size(14.dp))
                         }
-                        Text(voices[voice?.voiceId] ?: voice?.voiceId ?: stringResource(R.string.multirole_voice_unset),
+                        val voiceLabel = when {
+                            voice == null -> stringResource(R.string.multirole_voice_unset)
+                            voices[voice.voiceId] != null -> voices[voice.voiceId].orEmpty()
+                            voicesLoading -> stringResource(R.string.multirole_voice_loading)
+                            else -> voice.voiceId
+                        }
+                        Text(voiceLabel,
                             style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -125,13 +136,14 @@ internal fun SoundPalette(
 internal fun ScriptEditor(
     profile: ReadingProfile,
     text: String,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit,
     onText: (String) -> Unit,
     onMode: (ReadingMode) -> Unit,
 ) {
     val script = profile.mode == ReadingMode.SCRIPT
     val sample = stringResource(if (script) R.string.studio_script_sample else R.string.studio_novel_sample)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var editing by rememberSaveable(profile.id.value) { mutableStateOf(false) }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -147,7 +159,7 @@ internal fun ScriptEditor(
                     }
                 }
             }
-            TextButton(onClick = { editing = !editing }) {
+            TextButton(onClick = { onEditingChange(!editing) }) {
                 Icon(if (editing) Icons.Default.Check else Icons.Default.Edit, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(if (editing) R.string.studio_done else R.string.studio_edit))
@@ -180,7 +192,9 @@ internal fun LazyListScope.readingResults(
     profile: ReadingProfile,
     plan: SpeechPlan,
     voices: Map<String, String>,
+    voicesLoading: Boolean,
     playingStart: Int?,
+    revealedStarts: MutableSet<Int>,
     onAssign: (List<String>) -> Unit,
     onListen: (AnalyzedSegment) -> Unit,
     onEdit: (AnalyzedSegment) -> Unit,
@@ -216,16 +230,24 @@ internal fun LazyListScope.readingResults(
             }
         }
     }
-    items(visible, key = { it.start }) { segment ->
+    itemsIndexed(visible, key = { _, segment -> segment.start }) { index, segment ->
         val label = segment.roleName ?: segment.speakerLabel ?: stringResource(segment.layer.label)
         val color = segment.layer.tint()
-        Surface(onClick = { onEdit(segment) }, shape = MaterialTheme.shapes.large, color = color) {
+        val voiceLabel = voices[segment.voiceId]
+            ?: if (voicesLoading) stringResource(R.string.multirole_voice_loading)
+            else segment.voiceId.ifBlank { stringResource(R.string.multirole_voice_unset) }
+        Surface(
+            onClick = { onEdit(segment) },
+            modifier = Modifier.revealOnFirstAppear(segment.start, index, revealedStarts),
+            shape = MaterialTheme.shapes.large,
+            color = color,
+        ) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 4.dp, bottom = 14.dp)) {
                 val text = remember(plan, segment) { plan.text.substring(segment.start, segment.endExclusive).trim() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1,
                         modifier = Modifier.weight(1f), overflow = TextOverflow.Ellipsis)
-                    Text(voices[segment.voiceId] ?: segment.voiceId.ifBlank { stringResource(R.string.multirole_voice_unset) },
+                    Text(voiceLabel,
                         style = MaterialTheme.typography.labelMedium, maxLines = 1,
                         modifier = Modifier.weight(1f), textAlign = TextAlign.End, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(8.dp))
@@ -254,6 +276,37 @@ internal fun LazyListScope.readingResults(
                 )
             }
         }
+    }
+}
+
+/**
+ * 解析结果卡片首次出现时的入场修饰：线性渐显 + 轻微上移。
+ *
+ * - 解析结果晚于页面骨架到达，若直接出现会有明显跳动；这里用 [graphicsLayer]
+ *   只改变绘制属性，不触发布局二次测量，卡片占位稳定。
+ * - [revealedStarts] 记录已展示过的片段起点，滚动回收后重新组合不重复播放。
+ * - 逐项错峰封顶在 [TalkifyMotion.LIST_REVEAL_MAX_STAGGER_STEPS] 步，长文本
+ *   不会让列表末尾等待过久。
+ */
+@Composable
+private fun Modifier.revealOnFirstAppear(
+    key: Int,
+    index: Int,
+    revealedStarts: MutableSet<Int>,
+): Modifier {
+    val animate = remember(key) { revealedStarts.add(key) }
+    val progress = remember(key) { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(key) {
+        if (animate) {
+            val delayMs = minOf(index, TalkifyMotion.LIST_REVEAL_MAX_STAGGER_STEPS) *
+                TalkifyMotion.LIST_REVEAL_STAGGER_MS
+            if (delayMs > 0) delay(delayMs)
+            progress.animateTo(1f, TalkifyMotion.listReveal)
+        }
+    }
+    return this.graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * 8.dp.toPx()
     }
 }
 

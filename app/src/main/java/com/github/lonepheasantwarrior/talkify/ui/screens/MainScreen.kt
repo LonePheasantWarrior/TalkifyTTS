@@ -170,7 +170,7 @@ fun MainScreen(
         viewModel.onNotificationPermissionResult()
         if (!granted) {
             // 用户拒绝后补充后果说明，避免后台朗读无通知时误以为功能异常
-            messenger.show(permissionDeniedHint)
+            messenger.show(permissionDeniedHint, FeedbackTone.ERROR)
         }
     }
 

@@ -29,4 +29,19 @@ class ReadingStateTest {
         assertNull(ready.copy(previewPlaying = true).pendingReading)
         assertEquals(pending.pendingReading, ready.copy(analysis = null).pendingReading)
     }
+
+    @Test fun editingDefersParsingUntilDone() {
+        val editing = ImmersiveReadingState(draft = profile, previewText = "新文本", previewEditing = true)
+        assertNull(editing.pendingReading)
+        val done = editing.copy(previewEditing = false)
+        assertEquals(profile to "新文本", done.pendingReading)
+        // 再次进入编辑态时不应解析，直到再次结束编辑
+        assertNull(done.copy(previewEditing = true).pendingReading)
+    }
+
+    @Test fun newAnalysisRevisionIsDistinctFromInitial() {
+        val initial = ImmersiveReadingState(previewText = "文本")
+        assertEquals(0L, initial.analysisRevision)
+        assertEquals(1L, initial.copy(analysisRevision = initial.analysisRevision + 1).analysisRevision)
+    }
 }

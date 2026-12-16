@@ -94,9 +94,9 @@ abstract class HttpStreamingTtsProvider(
     /**
      * 自定义 API 地址的明文端点校验（N19-f）
      *
-     * minSdk 30 平台默认全面禁明文（cleartext）流量，用户填入 http:// 端点只会得到
-     * 误导性的"网络不可用"；在配置校验层显式拦截并给出可操作提示。
-     * 刻意不开 networkSecurityConfig 白名单（平台默认禁明文是安全资产）
+     * targetSdk 28+ 在 Android 9+ 默认禁明文（cleartext）流量；Android 7-8 虽默认允许，
+     * 为保持全版本一致的安全策略，统一在配置校验层显式拦截 http:// 并给出可操作提示。
+     * 刻意不开 networkSecurityConfig 明文白名单（默认禁明文是安全资产）
      */
     protected fun validateCleartextEndpoint(apiUrl: String): String? {
         if (apiUrl.trim().startsWith("http://")) {

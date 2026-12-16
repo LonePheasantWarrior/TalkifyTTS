@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TalkifyTheme {
                 val versionName = remember {
-                    // minSdk 30：PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
+                    // PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
                     @Suppress("DEPRECATION")
                     val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))

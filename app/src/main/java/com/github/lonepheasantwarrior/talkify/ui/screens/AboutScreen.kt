@@ -1,13 +1,19 @@
 package com.github.lonepheasantwarrior.talkify.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -88,6 +94,8 @@ import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 enum class DonateChannel {
     WECHAT,
@@ -110,6 +118,8 @@ fun AboutScreen(
     var showDonateSheet by remember { mutableStateOf(false) }
     var showDonateInstruction by remember { mutableStateOf<DonateChannel?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+    // API 24-28 写入公共 Pictures 目录前需运行时申请旧存储权限；记住等待授权的渠道
+    var pendingQrChannel by remember { mutableStateOf<DonateChannel?>(null) }
 
     val githubUrl = stringResource(R.string.about_github_url)
     // 回调内取资源须用顶层 stringResource（组合期解析，配置变化安全）
@@ -140,9 +150,31 @@ fun AboutScreen(
         }
     }
 
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val channel = pendingQrChannel
+        pendingQrChannel = null
+        if (channel == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            saveAndReportQr(channel)
+        } else {
+            AppActionTracker.donateQrSaved(donateChannelKey(channel), false, AppActionTracker.URL_ABOUT)
+            messenger.show(donateSaveFailedMessage, FeedbackTone.ERROR)
+        }
+    }
+
     fun requestSaveQrCode(channel: DonateChannel) {
         AppActionTracker.donateChannelClick(donateChannelKey(channel), AppActionTracker.URL_ABOUT)
-        saveAndReportQr(channel)
+        val needsLegacyStoragePermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        if (needsLegacyStoragePermission) {
+            pendingQrChannel = channel
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            saveAndReportQr(channel)
+        }
     }
 
     Scaffold(
@@ -733,6 +765,7 @@ fun AboutScreen(
     }
 }
 
+@Suppress("DEPRECATION")
 private suspend fun saveQrCodeToGallery(context: Context, channel: DonateChannel): Boolean {
     return withContext(Dispatchers.IO) {
         try {
@@ -749,22 +782,68 @@ private suspend fun saveQrCodeToGallery(context: Context, channel: DonateChannel
                 DonateChannel.ALIPAY -> "talkify_alipay_donate_qr.png"
             }
 
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Talkify")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Android 10+ 分区存储：经 MediaStore 写入 Pictures/Talkify，无需存储权限
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Talkify")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    contentValues
+                ) ?: return@withContext false
+                val written = try {
+                    context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                    } ?: false
+                } catch (e: Exception) {
+                    TtsLogger.e("Failed to write QR code to MediaStore", e)
+                    false
+                }
+                if (!written) {
+                    try {
+                        context.contentResolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                        // 清理半成品失败不影响失败结果
+                    }
+                    return@withContext false
+                }
+                val finished = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                context.contentResolver.update(uri, finished, null, null)
+                true
+            } else {
+                // Android 7-9：公共 Pictures 目录需要 WRITE_EXTERNAL_STORAGE（已按 maxSdkVersion=28 声明）
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "Talkify"
+                )
+                if (!dir.exists() && !dir.mkdirs()) return@withContext false
+                val file = File(dir, filename)
+                val written = try {
+                    FileOutputStream(file).use { outputStream ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                    }
+                } catch (e: Exception) {
+                    TtsLogger.e("Failed to write QR code to gallery", e)
+                    file.delete()
+                    return@withContext false
+                }
+                if (!written) {
+                    file.delete()
+                    return@withContext false
+                }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(file.absolutePath),
+                    arrayOf("image/png"),
+                    null
+                )
+                true
             }
-            val uri = context.contentResolver.insert(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                contentValues
-            )
-            val outputStream = uri?.let { context.contentResolver.openOutputStream(it) }
-
-            outputStream?.use {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
-
-            true
         } catch (e: Exception) {
             TtsLogger.e("Failed to save QR code to gallery", e)
             false

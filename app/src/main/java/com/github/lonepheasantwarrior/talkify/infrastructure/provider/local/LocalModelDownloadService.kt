@@ -59,6 +59,12 @@ class LocalModelDownloadService : Service() {
         /** Intent Extra: 失败原因（随 ACTION_DOWNLOAD_FAILED 广播携带） */
         const val EXTRA_ERROR = "error"
 
+        /** Intent Extra: 下载进度百分比（随 ACTION_DOWNLOAD_PROGRESS 广播携带） */
+        const val EXTRA_PROGRESS = "progress"
+
+        /** 下载进度广播 Action（进程内可见，供应用内进度条实时更新） */
+        const val ACTION_DOWNLOAD_PROGRESS = "com.github.lonepheasantwarrior.talkify.DOWNLOAD_PROGRESS"
+
         /** 取消下载的广播 Action */
         const val ACTION_CANCEL = "com.github.lonepheasantwarrior.talkify.CANCEL_DOWNLOAD"
 
@@ -100,6 +106,13 @@ class LocalModelDownloadService : Service() {
     @Volatile
     private var lastProgress = 0
 
+    /** 当前在飞下载的模型 ID（进度广播随附，供界面按下载项展示） */
+    @Volatile
+    private var activeModelId: String? = null
+
+    /** 终态只允许提交一次（超时/取消与下载线程收尾可能并发到达） */
+    private val terminalHandled = AtomicBoolean(false)
+
     /** 本次下载任务开始时刻（耗时统计） */
     @Volatile
     private var downloadStartUptimeMs = 0L
@@ -130,21 +143,27 @@ class LocalModelDownloadService : Service() {
             // getForegroundService 语义等同 startForegroundService：targetSdk 31+ 要求
             // 服务启动后必须调用 startForeground，否则抛 ForegroundServiceDidNotStartInTimeException。
             // 进程被杀后残留的取消 PendingIntent 重建服务实例时，此分支可能是唯一入口
-            runCatching { startForeground(
-                NotificationIds.DOWNLOAD,
-                TalkifyNotifications.downloadIdleForegroundNotification(this)
-            ) }
-                .onFailure { TtsLogger.w("startForeground on cancel failed: ${it.message}", tag = TAG) }
+            try {
+                startForeground(
+                    NotificationIds.DOWNLOAD_PROGRESS,
+                    TalkifyNotifications.downloadIdleForegroundNotification(this)
+                )
+            } catch (e: Exception) {
+                TtsLogger.w("startForeground on cancel failed: ${e.message}", tag = TAG)
+            }
             isCancelled.set(true)
             // 无在飞下载时取消分支不会有循环命中（下载循环才消费取消标志）：
             // 进程重建后的残留取消 PendingIntent 直达此处，必须自行清理前台状态，
             // 否则前台服务与通知永久滞留（P2-I1）
             if (downloadJob?.isActive != true) {
+                activeModelId = null
                 LocalModelManager.setDownloadingModelId(null)
-                runCatching {
+                try {
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                } catch (e: Exception) {
+                    TtsLogger.w("stopForeground on cancel failed: ${e.message}", tag = TAG)
                 }
+                stopSelf()
             }
             // 有在飞下载时不在此处 stopSelf：让下载循环命中取消分支，统一走
             // onDownloadCancelled（清理文件/移除通知/停止服务）
@@ -153,15 +172,13 @@ class LocalModelDownloadService : Service() {
 
         val modelId = intent?.getStringExtra(EXTRA_MODEL_ID)
         if (modelId.isNullOrBlank()) {
-            TtsLogger.e("No model ID provided, stopping service", tag = TAG)
-            stopSelf()
+            stopOnInvalidStart("No model ID provided, stopping service")
             return START_NOT_STICKY
         }
 
         val modelInfo = LocalModelRegistry.getModel(modelId)
         if (modelInfo == null) {
-            TtsLogger.e("Unknown model ID: $modelId", tag = TAG)
-            stopSelf()
+            stopOnInvalidStart("Unknown model ID: $modelId")
             return START_NOT_STICKY
         }
 
@@ -173,26 +190,31 @@ class LocalModelDownloadService : Service() {
             val runningId = LocalModelManager.getDownloadingModelId()
             val runningName = runningId?.let { LocalModelRegistry.getModel(it)?.displayName }
                 ?: modelInfo.displayName
-            runCatching {
+            try {
                 startForeground(
-                    NotificationIds.DOWNLOAD,
+                    NotificationIds.DOWNLOAD_PROGRESS,
                     TalkifyNotifications.downloadProgressNotification(
                         this, runningName, lastProgress, buildCancelPendingIntent()
                     )
                 )
+            } catch (e: Exception) {
+                TtsLogger.w("startForeground on duplicate start failed: ${e.message}", tag = TAG)
             }
             return START_NOT_STICKY
         }
 
-        // 设为前台服务
+        // 设为前台服务；同时清理上一次下载遗留的结果通知
+        TalkifyNotifications.cancelDownloadResult(this)
         val notification = TalkifyNotifications.downloadProgressNotification(
             this, modelInfo.displayName, 0, buildCancelPendingIntent()
         )
-        startForeground(NotificationIds.DOWNLOAD, notification)
+        startForeground(NotificationIds.DOWNLOAD_PROGRESS, notification)
 
         // 标记下载状态
+        activeModelId = modelId
         LocalModelManager.setDownloadingModelId(modelId)
         isCancelled.set(false)
+        terminalHandled.set(false)
         downloadStartUptimeMs = SystemClock.elapsedRealtime()
         lastProgress = 0
 
@@ -213,13 +235,31 @@ class LocalModelDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     /**
+     * 无效启动请求的合规收尾：经 startForegroundService 启动的分支必须先进入前台，
+     * 再移除占位通知并停止，避免系统按"未及时 startForeground"抛异常杀进程
+     */
+    private fun stopOnInvalidStart(reason: String) {
+        TtsLogger.e(reason, tag = TAG)
+        try {
+            startForeground(
+                NotificationIds.DOWNLOAD_PROGRESS,
+                TalkifyNotifications.downloadIdleForegroundNotification(this)
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: Exception) {
+            TtsLogger.w("Invalid start foreground cleanup failed: ${e.message}", tag = TAG)
+        }
+        stopSelf()
+    }
+
+    /**
      * dataSync 型前台服务运行限额超时（N19-a，Android 15+）
      *
      * Android 15 起 dataSync 型前台服务有 6 小时/24 小时运行限额，超时后未在系统
      * 给定的短暂窗口内自行停止将抛 ForegroundServiceDidNotStopInTimeException 崩溃。
-     * 弱网重试下 200MB 级模型下载可达小时级，可能触达限额：此处置位取消标志并立即
-     * 停止服务（窗口内同步收尾），清理由 [onDestroy] 统一承担；已下载的部分文件
-     * 留待下次下载入口的整包清理，断点续传属 R-G 立项范围
+     * 弱网重试下 200MB 级模型下载可达小时级，可能触达限额：此处置位取消标志、
+     * 停止下载任务并清理半成品，按失败终态投递结果通知与广播后立即停止服务
+     * （窗口内同步收尾），确保应用内进度与错误提示闭环；断点续传属 R-G 立项范围
      *
      * 框架分派随系统版本而异：API 35 设备回调单参 [onTimeout]，API 36+ 回调双参
      * 版本，两个默认实现均为空——必须同时覆写，缺一即在该版本系统上崩溃
@@ -232,14 +272,28 @@ class LocalModelDownloadService : Service() {
         TtsLogger.w("FGS dataSync timeout (fgsType=$fgsType), stopping download gracefully", tag = TAG)
         isCancelled.set(true)
         downloadJob?.cancel()
-        runCatching {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        val modelInfo = activeModelId?.let { LocalModelRegistry.getModel(it) }
+        if (modelInfo != null) {
+            // 超时属于失败终态：清理半成品并向界面/通知栏交付失败结果，避免应用内进度条悬置
+            LocalModelManager.getModelDownloadedDir(modelInfo.id)?.let(::cleanupPartialFiles)
+            onDownloadFailed(
+                modelInfo,
+                getString(R.string.model_download_error_timeout),
+                "timeout",
+            )
         }
+        // 无论终态是否已由其他路径提交，都在系统给定窗口内确保前台状态移除并停止服务
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: Exception) {
+            TtsLogger.w("stopForeground on timeout failed: ${e.message}", tag = TAG)
+        }
+        stopSelf()
     }
 
     override fun onDestroy() {
         isServiceRunning = false
+        activeModelId = null
         isCancelled.set(true)
         downloadJob?.cancel()
         scope.cancel()
@@ -731,18 +785,27 @@ class LocalModelDownloadService : Service() {
         val notification = TalkifyNotifications.downloadProgressNotification(
             this, displayName, progress, buildCancelPendingIntent()
         )
-        TalkifyNotifications.postDownloadNotification(this, notification)
+        TalkifyNotifications.postDownloadProgressNotification(this, notification)
+        activeModelId?.let { modelId ->
+            sendBroadcast(Intent(ACTION_DOWNLOAD_PROGRESS).apply {
+                putExtra(EXTRA_MODEL_ID, modelId)
+                putExtra(EXTRA_PROGRESS, progress)
+                setPackage(packageName)
+            })
+        }
     }
 
     private fun updateVerifyingNotification(displayName: String) {
         val notification = TalkifyNotifications.downloadVerifyingNotification(this, displayName)
-        TalkifyNotifications.postDownloadNotification(this, notification)
+        TalkifyNotifications.postDownloadProgressNotification(this, notification)
     }
 
     // ==================== 结果处理 ====================
 
     private fun onDownloadCompleted(modelInfo: com.github.lonepheasantwarrior.talkify.domain.model.LocalModelInfo) {
         TtsLogger.i("Download completed: ${modelInfo.id}", tag = TAG)
+        if (!terminalHandled.compareAndSet(false, true)) return
+        activeModelId = null
         LocalModelManager.setDownloadingModelId(null)
         AppActionTracker.modelDownloadResult(
             modelInfo.id,
@@ -751,7 +814,11 @@ class LocalModelDownloadService : Service() {
             progress = 100
         )
 
-        val resultPosted = TalkifyNotifications.postDownloadNotification(
+        // 先结束前台状态并移除进度通知，再投递到独立的一次性结果槽位：
+        // 系统会按 FGS 通知 ID 执行取消，结果通知若复用同一槽位会被一并移除
+        // （真机验证），独立槽位可保证展示且保留 AUTO_CANCEL。
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        TalkifyNotifications.postDownloadResultNotification(
             this,
             TalkifyNotifications.downloadCompletedNotification(this, modelInfo.displayName)
         )
@@ -761,9 +828,6 @@ class LocalModelDownloadService : Service() {
             putExtra(EXTRA_MODEL_ID, modelInfo.id)
             setPackage(packageName)
         })
-
-        // 无通知权限时结果通知未落地，需移除前台占位进度通知，避免残留旧进度
-        stopForeground(if (resultPosted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
         // 延迟停止 Service，确保通知已渲染到系统
         scope.launch {
             kotlinx.coroutines.delay(500)
@@ -777,6 +841,8 @@ class LocalModelDownloadService : Service() {
         failureCode: String
     ) {
         TtsLogger.e("Download failed: ${modelInfo.id}, reason: $reason", tag = TAG)
+        if (!terminalHandled.compareAndSet(false, true)) return
+        activeModelId = null
         LocalModelManager.setDownloadingModelId(null)
         AppActionTracker.modelDownloadResult(
             modelInfo.id,
@@ -786,7 +852,8 @@ class LocalModelDownloadService : Service() {
             failureCode = failureCode
         )
 
-        val resultPosted = TalkifyNotifications.postDownloadNotification(
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        TalkifyNotifications.postDownloadResultNotification(
             this,
             TalkifyNotifications.downloadFailedNotification(this, modelInfo.displayName, reason)
         )
@@ -797,7 +864,6 @@ class LocalModelDownloadService : Service() {
             setPackage(packageName)
         })
 
-        stopForeground(if (resultPosted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -806,6 +872,8 @@ class LocalModelDownloadService : Service() {
         modelDir: File
     ) {
         TtsLogger.i("Download cancelled: ${modelInfo.id}", tag = TAG)
+        if (!terminalHandled.compareAndSet(false, true)) return
+        activeModelId = null
         LocalModelManager.setDownloadingModelId(null)
         AppActionTracker.modelDownloadResult(
             modelInfo.id,
@@ -815,7 +883,6 @@ class LocalModelDownloadService : Service() {
         )
         cleanupPartialFiles(modelDir)
 
-        TalkifyNotifications.cancelDownloadNotification(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

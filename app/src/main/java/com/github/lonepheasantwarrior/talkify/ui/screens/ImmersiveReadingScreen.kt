@@ -90,6 +90,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
@@ -157,12 +158,14 @@ fun ImmersiveReadingScreen(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
+        val lifecycle = lifecycleOwner.lifecycle
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshRuntimeCheck()
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) viewModel.refreshRuntimeCheck()
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+            lifecycle.removeObserver(observer)
             viewModel.stopPreview()
             viewModel.stopVoicePreview()
         }
@@ -183,13 +186,32 @@ fun ImmersiveReadingScreen(
     val settingsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val readingScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val profile = state.editingProfile
+    // 音色列表加载中（尚未拿到任何音色）才视为加载态；刷新已有列表不闪烁占位文案。
+    // 统一用于顶部细进度条与占位文案，避免在列表流里增删条目把下方卡片顶来顶去。
+    val voiceState = profile?.providerId?.let { state.voices[it] }
+    val voicesLoading = !state.loading && !state.failureAvailable && profile != null && !managing &&
+        (voiceState == null || (voiceState.loading && voiceState.voices.isEmpty()))
+    // 已播放过入场动画的解析卡片起点；按方案与解析批次隔离，滚动回看不重复渐显，
+    // 新文本/新解析结果（含点击“完成”触发的解析）必定重新播放完整入场动画。
+    val revealedStarts = remember(profile?.id, state.analysisRevision) { mutableSetOf<Int>() }
     LaunchedEffect(profile?.id) {
-        settingsScroll.scrollToItem(0)
-        readingScroll.scrollToItem(0)
+        if (profile == null) return@LaunchedEffect
+        // 首帧已在顶部时不发起无意义滚动，避免入场转场期间触发额外测量
+        if (settingsScroll.firstVisibleItemIndex != 0 || settingsScroll.firstVisibleItemScrollOffset != 0) {
+            settingsScroll.scrollToItem(0)
+        }
+        if (readingScroll.firstVisibleItemIndex != 0 || readingScroll.firstVisibleItemScrollOffset != 0) {
+            readingScroll.scrollToItem(0)
+        }
     }
 
-    LaunchedEffect(state.editingProfile?.id, state.editingProfile?.providerId) {
-        state.editingProfile?.providerId?.let(viewModel::loadVoices)
+    // 音色列表延迟到页面生命周期 RESUMED（转场动画结束）后再触发，
+    // 避免加载结果在页面切换动画进行中回写导致整页重组掉帧。
+    LaunchedEffect(state.editingProfile?.id, state.editingProfile?.providerId, lifecycleOwner) {
+        val providerId = state.editingProfile?.providerId ?: return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.loadVoices(providerId)
+        }
     }
 
     LaunchedEffect(state.feedback) {
@@ -310,22 +332,40 @@ fun ImmersiveReadingScreen(
                     ) {
                         if (active != null && !managing) {
                             item { SystemReadingSwitch(state, viewModel::setEnabled) }
-                            item { SoundPalette(active, voiceNames, ::pickVoice) }
-                            item { ScriptEditor(active, state.previewText, viewModel::setPreviewText, viewModel::setMode) }
-                            if (state.voices[active.providerId]?.loading == true) {
-                                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                            } else if (active.narratorVoice == null || active.defaultRoleVoice == null) {
-                                item {
-                                    TextButton(onClick = { managing = true }) {
-                                        Text(stringResource(R.string.multirole_voice_empty))
+                            item { SoundPalette(active, voiceNames, voicesLoading, ::pickVoice) }
+                            item {
+                                ScriptEditor(
+                                    active,
+                                    state.previewText,
+                                    state.previewEditing,
+                                    viewModel::setPreviewEditing,
+                                    viewModel::setPreviewText,
+                                    viewModel::setMode,
+                                )
+                            }
+                            // 新建草稿等待自动配音期间不显示临时状态条目：
+                            // 否则它会在“缺音色按钮 → 加载条 → 消失”间切换高度，顶动下方卡片。
+                            val seedingDraft = state.creating && voicesLoading
+                            if (!seedingDraft) {
+                                if (active.narratorVoice == null || active.defaultRoleVoice == null) {
+                                    item {
+                                        TextButton(onClick = { managing = true }) {
+                                            Text(stringResource(R.string.multirole_voice_empty))
+                                        }
+                                    }
+                                } else if (active.narratorVoice == active.defaultRoleVoice) {
+                                    item {
+                                        Text(
+                                            stringResource(R.string.studio_same_voice),
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
                                     }
                                 }
-                            } else if (active.narratorVoice == active.defaultRoleVoice) {
-                                item { Text(stringResource(R.string.studio_same_voice), color = MaterialTheme.colorScheme.tertiary) }
                             }
                             state.analysis?.plan?.let { plan ->
                                 readingResults(
-                                    active, plan, voiceNames, state.previewSegmentStart,
+                                    active, plan, voiceNames, voicesLoading, state.previewSegmentStart,
+                                    revealedStarts,
                                     viewModel::assignSpeakers,
                                     onListen = {
                                         if (state.previewSegmentStart == it.start) viewModel.stopPreview()
@@ -425,8 +465,12 @@ fun ImmersiveReadingScreen(
                 }
             }
 
-            if (state.busy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (state.busy || voicesLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                )
             }
         }
     }

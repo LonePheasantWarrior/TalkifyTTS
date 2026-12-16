@@ -40,7 +40,6 @@ import com.github.lonepheasantwarrior.talkify.domain.multirole.AnalyzedSegment
 import com.github.lonepheasantwarrior.talkify.domain.multirole.SpeechPlanBuilder
 import com.github.lonepheasantwarrior.talkify.domain.multirole.Casting
 import com.github.lonepheasantwarrior.talkify.domain.model.multirole.ReadingMode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,10 +58,17 @@ data class VoiceLoadState(
     val failed: Boolean = false,
 )
 
+/** 自动配音完成时用于同帧替换分析结果的种子快照。 */
+private data class SeededDraft(
+    val draft: ReadingProfile,
+    val seeded: ReadingProfile,
+    val text: String,
+    val analysis: ParsedReading?,
+)
+
 data class ImmersiveReadingState(
     val loading: Boolean = true,
     val storage: MultiRoleState = MultiRoleState(),
-    val defaultProviderId: String = TtsProviderRegistry.defaultProvider.id,
     val voices: Map<String, VoiceLoadState> = emptyMap(),
     val runtimeProfileId: ProfileId? = null,
     val runtimeCheck: MultiRoleRuntimeValidator.Result? = null,
@@ -71,8 +77,12 @@ data class ImmersiveReadingState(
     val draft: ReadingProfile? = null,
     val initialDraft: ReadingProfile? = null,
     val analysis: ParsedReading? = null,
+    /** 每次产生新的解析结果递增，用于重置卡片入场动画的可见范围。 */
+    val analysisRevision: Long = 0,
     /** 试听原文只保存在 ViewModel 内存中，不写入 SavedStateHandle/持久存储。 */
     val previewText: String = "",
+    /** 文本编辑中：暂不解析，待点击“完成”后再统一解析并播放卡片入场动画。 */
+    val previewEditing: Boolean = false,
     val previewPlaying: Boolean = false,
     val previewSegmentStart: Int? = null,
     val voicePreviewPlayingId: String? = null,
@@ -83,7 +93,8 @@ data class ImmersiveReadingState(
     val dirty: Boolean get() = draft != null && draft != (settings.activeProfile() ?: initialDraft)
     val creating: Boolean get() = draft != null && draft.id != settings.activeProfileId
     internal val pendingReading: Pair<ReadingProfile, String>?
-        get() = if (analysis != null || previewText.isBlank()) null else editingProfile?.let { it to previewText }
+        get() = if (previewEditing || analysis != null || previewText.isBlank()) null
+        else editingProfile?.let { it to previewText }
     val failureAvailable: Boolean get() = storage.failure != null
 }
 
@@ -100,8 +111,11 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
     private val app = application
     private val repository: MultiRoleRepository = MultiRoleRepositoryProvider.get(application)
     private val appConfigRepository = SharedPreferencesAppConfigRepository(application)
+    private var selectedProviderId: String = TtsProviderRegistry.defaultProvider.id
 
-    private val _uiState = MutableStateFlow(ImmersiveReadingState())
+    private val primedInitialState: ImmersiveReadingState = buildInitialState()
+    private val primedFromCache: Boolean = !primedInitialState.loading
+    private val _uiState = MutableStateFlow(primedInitialState)
     val uiState: StateFlow<ImmersiveReadingState> = _uiState.asStateFlow()
 
     private val runtimeGeneration = AtomicLong(0)
@@ -117,7 +131,8 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             val main = withContext(Dispatchers.IO) {
                 appConfigRepository.getSelectedProviderId() ?: TtsProviderRegistry.defaultProvider.id
             }
-            _uiState.update { it.copy(defaultProviderId = main) }
+            selectedProviderId = main
+            var firstEmission = true
             repository.state.collect { storage ->
                 val previous = _uiState.value
                 val empty = storage.usable && storage.settings.profiles.isEmpty()
@@ -135,15 +150,49 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 if (previous.editingProfile != next || changeSample) {
                     stopPreview()
                 }
+                val profileChanged = previous.editingProfile != next || changeSample
                 _uiState.update { it.copy(
                     loading = false, storage = storage, draft = draft,
-                    analysis = it.analysis.takeIf { _ -> it.editingProfile == next && !changeSample },
+                    analysis = it.analysis.takeIf { _ -> !profileChanged },
                     initialDraft = if (empty) previous.initialDraft ?: draft else null,
                     previewText = if (it.loading || changeSample) sampleFor(next) else it.previewText,
+                    previewEditing = if (profileChanged) false else it.previewEditing,
                 ) }
-                scheduleRuntimeCheck(storage)
+                // 缓存预热路径已经按该快照组合过首帧；运行期校验留到页面转场结束、
+                // 生命周期 RESUMED 后由 refreshRuntimeCheck 触发，避免在切换动画中重组。
+                val skipInitialCheck = firstEmission && primedFromCache && previous.storage == storage
+                firstEmission = false
+                if (!skipInitialCheck) scheduleRuntimeCheck(storage)
             }
         }
+    }
+
+    /**
+     * 页面首帧预热：复用仓储最近一次已展示的状态，并在构造期同步完成示例文本解析。
+     * 这样进入页面时只需一次完整组合，不再经历「加载占位 → 整页 → 卡片 → 音色」
+     * 的多轮状态替换，避免页面切换动画期间连续掉帧。
+     */
+    private fun buildInitialState(): ImmersiveReadingState {
+        val cached = repository.cachedState()
+            ?.takeIf { it.usable && it.settings.profiles.isNotEmpty() }
+            ?: return ImmersiveReadingState()
+        val profile = cached.settings.activeProfile()
+        val sample = sampleFor(profile)
+        val parsed = profile?.let { active ->
+            try {
+                MultiRoleParser.parse(sample, active)
+            } catch (e: Exception) {
+                TtsLogger.e("Failed to prime reading analysis", e, logTag)
+                null
+            }
+        }
+        return ImmersiveReadingState(
+            loading = false,
+            storage = cached,
+            analysis = parsed,
+            analysisRevision = if (parsed != null) 1 else 0,
+            previewText = sample,
+        )
     }
 
     private fun sampleFor(profile: ReadingProfile?): String = app.getString(
@@ -166,6 +215,8 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         _uiState.update {
             val current = it.voices[providerId] ?: VoiceLoadState()
             if (current.loading) return
+            // 已有音色列表时静默刷新：不切换 loading，结果相同则不触发整页重组。
+            if (current.voices.isNotEmpty()) return@update it
             it.copy(voices = it.voices + (providerId to current.copy(loading = true)))
         }
         val provider = TtsProviderRegistry.getProvider(providerId)
@@ -200,6 +251,27 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 )
             }
         }
+        // 自动配音只改音色绑定：趁等待音色列表的间隙先按新音色重算同一份文本，
+        // 以便在同一帧内替换分析结果，避免卡片先消失再出现造成视觉跳变。
+        val seeded = _uiState.value.let { state ->
+            val draft = state.draft
+            val needsSeed = draft != null && state.creating && draft.providerId == providerId &&
+                (draft.narratorVoice == null || draft.defaultRoleVoice == null)
+            if (!needsSeed || draft == null) return@let null
+            val next = Casting.seed(draft, voices, providerConfig?.voiceId)
+            val text = state.previewText
+            val parsed = if (next != draft && text.isNotBlank()) {
+                try {
+                    MultiRoleParser.parse(text, next)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    TtsLogger.e("Failed to parse seeded draft", e, logTag)
+                    null
+                }
+            } else null
+            SeededDraft(draft, next, text, parsed)
+        }
         _uiState.update {
             val draft = it.draft
             val seed = draft != null && it.creating && draft.providerId == providerId &&
@@ -213,8 +285,19 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                     (base.narratorVoice == null || base.defaultRoleVoice == null)
                 if (needsSeed) Casting.seed(base, voices, providerConfig?.voiceId) else base
             }
+            val analysis = if (next == draft) {
+                it.analysis
+            } else if (seeded != null && seeded.draft == draft && seeded.seeded == next &&
+                seeded.text == it.previewText
+            ) {
+                seeded.analysis
+            } else {
+                null
+            }
+            val analysisChanged = analysis != null && analysis !== it.analysis
             it.copy(
-                analysis = if (next != draft) null else it.analysis,
+                analysis = analysis,
+                analysisRevision = if (analysisChanged) it.analysisRevision + 1 else it.analysisRevision,
                 initialDraft = seededInitial,
                 draft = next,
                 voices = it.voices + (providerId to VoiceLoadState(
@@ -258,6 +341,16 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    /**
+     * 进入/结束试听原文编辑。编辑期间不解析，点击“完成”后再统一解析；
+     * 新解析结果会递增 [ImmersiveReadingState.analysisRevision]，卡片据此重新播放入场动画。
+     */
+    fun setPreviewEditing(editing: Boolean) {
+        if (_uiState.value.previewEditing == editing) return
+        if (editing) stopPreview()
+        _uiState.update { it.copy(previewEditing = editing) }
+    }
+
     // ==================== 方案操作 ====================
 
     fun newDraft() {
@@ -271,10 +364,10 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         val draft = ReadingProfile(
             MultiRoleValidator.newProfileId(),
             MultiRoleValidator.uniqueProfileName(app.getString(R.string.studio_default_name), state.settings.profiles),
-            state.defaultProviderId,
+            selectedProviderId,
         )
         _uiState.update {
-            it.copy(draft = draft, initialDraft = null, analysis = null,
+            it.copy(draft = draft, initialDraft = null, analysis = null, previewEditing = false,
                 previewText = if (it.previewText == sampleFor(it.editingProfile)) sampleFor(draft) else it.previewText)
         }
     }
@@ -378,6 +471,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 draft = restored,
                 initialDraft = it.initialDraft,
                 analysis = null,
+                previewEditing = false,
                 previewText = if (sample) sampleFor(restored ?: it.settings.activeProfile()) else it.previewText,
             )
         }
@@ -457,7 +551,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 // 旧供应商的音色无法复用。先在新建草稿中完成配音，避免保存无法启用的半成品。
                 stopPreview()
                 stopVoicePreview()
-                _uiState.update { it.copy(draft = copy, initialDraft = null, analysis = null) }
+                _uiState.update { it.copy(draft = copy, initialDraft = null, analysis = null, previewEditing = false) }
                 return@launchMutation
             }
             val result = repository.update {
@@ -558,12 +652,17 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             .collectLatest { pending ->
                 val (profile, text) = pending ?: return@collectLatest
                 try {
-                    delay(220)
+                    // 解析只在非编辑态发起：进入页面时示例立即解析；编辑中等待“完成”，
+                    // 避免边输入边重组卡片，也确保完成时必定以新内容重播入场动画。
                     val parsed = withContext(Dispatchers.Default) {
                         MultiRoleParser.parse(text, profile)
                     }
                     _uiState.update {
-                        if (it.previewText == text && it.editingProfile == profile) it.copy(analysis = parsed) else it
+                        if (it.previewText == text && it.editingProfile == profile &&
+                            !it.previewEditing && it.analysis == null
+                        ) {
+                            it.copy(analysis = parsed, analysisRevision = it.analysisRevision + 1)
+                        } else it
                     }
                 } catch (e: CancellationException) {
                     throw e

@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.github.lonepheasantwarrior.talkify.R
@@ -31,6 +32,7 @@ object TalkifyNotifications {
 
     private const val TAG = "TalkifyNotifications"
     private const val CONTENT_INTENT_REQUEST_CODE = 0
+    private const val CHANNEL_SETTINGS_REQUEST_CODE = 1
     private const val RUNTIME_ALERT_WINDOW_MS = 60_000L
 
     private val runtimeAlertThrottle = NotificationThrottle(RUNTIME_ALERT_WINDOW_MS)
@@ -56,6 +58,10 @@ object TalkifyNotifications {
                     if (channel.silent) {
                         setSound(null, null)
                         enableVibration(false)
+                    } else {
+                        // 高重要性通道同时保留系统默认声音与振动：锁屏/静音或振动模式下
+                        // 仍满足系统“可打扰”判定，保证错误提醒以悬浮通知呈现。
+                        enableVibration(true)
                     }
                 }
             )
@@ -87,8 +93,8 @@ object TalkifyNotifications {
     /**
      * 运行时提醒（合成失败、前台服务启动失败、回退等）
      *
-     * 同一 [key] 60 秒内只提醒一次；不同 key 互不影响。同类提醒覆盖同一通知栏，
-     * 仅首次发声（onlyAlertOnce）。
+     * 同一 [key] 60 秒内只提醒一次；不同 key 互不影响。提醒覆盖同一通知栏，
+     * 每次通过限频的提醒都会重新发声并触发悬浮。
      *
      * @return true 表示本次实际提交给系统通知管理器
      */
@@ -101,7 +107,6 @@ object TalkifyNotifications {
             context = context,
             notificationId = NotificationIds.ALERT_RUNTIME,
             message = message,
-            alertOnce = true,
         )
     }
 
@@ -113,15 +118,17 @@ object TalkifyNotifications {
             context = context,
             notificationId = NotificationIds.ALERT_CRASH,
             message = context.getString(R.string.crash_notification_message),
-            alertOnce = false,
         )
     }
 
-    // ---------- 下载槽位（固定通知 ID，同一时刻仅一条；由下载服务驱动生命周期） ----------
+    // ---------- 下载通知（进度走前台服务槽位，结果走独立一次性槽位） ----------
 
     /**
      * 下载进度通知（也用于服务被重建时恢复上次进度；调用方交给 startForeground
-     * 或经 [postDownloadNotification] 更新）
+     * 或经 [postDownloadProgressNotification] 更新）
+     *
+     * 仅用于 [NotificationIds.DOWNLOAD_PROGRESS]：由服务 stopForeground 统一移除，
+     * 不能承载结果通知，否则会被系统按 FGS 通知一起取消。
      *
      * @param cancelIntent 通知栏"取消"动作，由下载服务自行构建
      */
@@ -204,19 +211,31 @@ object TalkifyNotifications {
     }
 
     /**
-     * 向下载槽位投递/更新通知
+     * 更新前台服务槽位上的下载进度/校验通知
      *
-     * @return true 表示已提交给系统通知管理器；无通知权限时为 false，
-     * 调用方需据此选择 stopForeground 的 DETACH/REMOVE，避免残留旧进度
+     * 仅用于 [NotificationIds.DOWNLOAD_PROGRESS]；未授权时静默跳过（不中断下载，
+     * 前台服务本身仍由系统约束运行）。返回结果不用于决定通知去留——进度通知的
+     * 生命周期只归 startForeground/stopForeground 管理。
      */
-    fun postDownloadNotification(context: Context, notification: Notification): Boolean {
-        return post(context, NotificationIds.DOWNLOAD, notification)
+    fun postDownloadProgressNotification(context: Context, notification: Notification): Boolean {
+        return post(context, NotificationIds.DOWNLOAD_PROGRESS, notification)
     }
 
-    /** 移除下载槽位通知（取消下载时调用） */
-    fun cancelDownloadNotification(context: Context) {
+    /**
+     * 投递下载结果通知（完成/失败）
+     *
+     * 独立的 [NotificationIds.DOWNLOAD_RESULT] 一次性槽位，与前台服务进度槽位分离：
+     * 先 stopForeground(REMOVE) 移除进度通知后再投递本通知，既不会被 FGS 取消连带
+     * 删除，也能保留 AUTO_CANCEL（点击后自动消除）。无权限时返回 false 且不留痕。
+     */
+    fun postDownloadResultNotification(context: Context, notification: Notification): Boolean {
+        return post(context, NotificationIds.DOWNLOAD_RESULT, notification)
+    }
+
+    /** 清理上一次下载遗留的结果通知（开始新下载时调用） */
+    fun cancelDownloadResult(context: Context) {
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-            ?.cancel(NotificationIds.DOWNLOAD)
+            ?.cancel(NotificationIds.DOWNLOAD_RESULT)
     }
 
     // ==================== 内部构建与门控 ====================
@@ -225,19 +244,26 @@ object TalkifyNotifications {
         context: Context,
         notificationId: Int,
         message: String,
-        alertOnce: Boolean,
     ): Boolean {
-        val notification = baseBuilder(context, TalkifyNotificationChannel.ALERTS)
+        // 不使用 onlyAlertOnce：同 ID 的后续提醒（超过限频窗口或不同 key）仍需重新发声
+        // 与悬浮；频率控制由 [runtimeAlertThrottle] 的 key 维度窗口承担。
+        val builder = baseBuilder(context, TalkifyNotificationChannel.ALERTS)
             .setContentTitle(context.getString(R.string.alert_notification_title))
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(alertOnce)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .setContentIntent(launchAppIntent(context))
-            .build()
-        return post(context, notificationId, notification)
+        // 通知通道设置页仅 API 26+ 存在；旧系统只有应用级通知开关，不展示该动作
+        channelSettingsIntent(context)?.let { settingsIntent ->
+            builder.addAction(
+                0,
+                context.getString(R.string.alert_channel_settings_action),
+                settingsIntent,
+            )
+        }
+        return post(context, notificationId, builder.build())
     }
 
     /**
@@ -273,8 +299,14 @@ object TalkifyNotifications {
             TtsLogger.w("Skip notification #$notificationId: NotificationManager unavailable", tag = TAG)
             return false
         }
-        manager.notify(notificationId, notification)
-        return true
+        return try {
+            manager.notify(notificationId, notification)
+            true
+        } catch (e: Exception) {
+            // 通知属于旁路反馈，任何系统/ROM 限制都不能拖垮下载或朗读主流程
+            TtsLogger.w("Failed to notify #$notificationId: ${e.message}", tag = TAG)
+            false
+        }
     }
 
     /**
@@ -292,6 +324,28 @@ object TalkifyNotifications {
         return PendingIntent.getActivity(
             context,
             CONTENT_INTENT_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    /**
+     * 跳转到当前提醒通道的系统设置页
+     *
+     * 部分 ROM（如小米 HyperOS）把「悬浮通知 / 振动」拆成通道级用户开关且默认关闭；
+     * 应用无法静默开启，只能提供直达入口，让用户一次点击完成开启。
+     * 使用系统公开的通道设置 Action 与 Extra，不反向依赖设置应用实现。
+     */
+    private fun channelSettingsIntent(context: Context): PendingIntent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, TalkifyNotificationChannel.ALERTS.channelId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            context,
+            CHANNEL_SETTINGS_REQUEST_CODE,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

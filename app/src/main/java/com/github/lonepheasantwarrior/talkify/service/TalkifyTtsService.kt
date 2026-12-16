@@ -470,6 +470,7 @@ class TalkifyTtsService : TextToSpeechService() {
         val attempt = TtsTelemetryTracker.begin(target.providerId, text.length)
         if (target.profile != null) attempt.markMultiRole()
         var active: ActiveRequest? = null
+        var blockedByConfiguration = false
 
         try {
             attempt.updateTextLength(text.length)
@@ -479,28 +480,31 @@ class TalkifyTtsService : TextToSpeechService() {
                 return
             }
 
-            acquireWakeLock()
-            acquireWifiLock()
-            foregroundIdleHandler.post { enterForegroundState() }
-
-            target.fallback?.let(::notifyFallbackOnce)
+            // 前置配置校验必须先于前台状态与唤醒锁：配置不完整时并未开始朗读，
+            // 不能出现“Talkify 正在朗读”的常驻通知（否则与错误提醒并存，误导用户）。
+            // 同时此路径不调用 consumer.fail：
+            // 阅读类客户端（如 Legado）把 onError 当作当前段落完成并自动跳到下一段，
+            // 配置错误时逐段提交 onError 会让朗读进度快速推进、丢掉阅读位置。
+            // 保持请求不产生框架终态（未 start 的请求框架也不会补 done），客户端会停在
+            // 当前段落等待，且只展示唯一的可操作提醒通知。
             val providerInstance = target.provider
             if (providerInstance == null) {
                 attempt.markError("no_provider", TtsTelemetryTracker.STAGE_PREPARATION)
-                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
                 notifyOnce("no_provider", getString(R.string.tts_error_provider_not_ready))
+                blockedByConfiguration = true
                 return
             }
             val config = target.config
             if (config == null) {
                 attempt.markError("config_unavailable", TtsTelemetryTracker.STAGE_PREPARATION)
-                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_NO_PROVIDER))
+                notifyOnce("not_configured", getString(R.string.tts_error_config_not_ready))
+                blockedByConfiguration = true
                 return
             }
             if (!providerInstance.isConfigured(config)) {
                 attempt.markError("not_configured", TtsTelemetryTracker.STAGE_PREPARATION)
-                consumer.fail(TtsErrorCode.toAndroidError(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
                 notifyOnce("not_configured", getString(R.string.tts_error_config_not_ready))
+                blockedByConfiguration = true
                 return
             }
 
@@ -515,6 +519,17 @@ class TalkifyTtsService : TextToSpeechService() {
                 consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
                 return
             }
+            if (requestStopped()) {
+                attempt.markCancelled("stopped_before_start")
+                return
+            }
+
+            acquireWakeLock()
+            acquireWifiLock()
+            foregroundIdleHandler.post { enterForegroundState() }
+            // 回退提醒只在主链路真正可合成时提示；主链路本身未配置时统一由上面的
+            // 配置提醒告知，避免同一故障连续弹出两条不同提醒。
+            target.fallback?.let(::notifyFallbackOnce)
 
             if (profile == null && config.voiceId.isNotBlank() && !request.voiceName.isNullOrEmpty()) {
                 if (config.voiceId != request.voiceName) {
@@ -668,7 +683,13 @@ class TalkifyTtsService : TextToSpeechService() {
                 it.cancel()
             }
             target.close()
-            foregroundIdleHandler.post { scheduleForegroundIdleExit() }
+            if (blockedByConfiguration) {
+                // 前置失败可能发生在上一轮朗读刚结束的 10 秒保留窗口内；立即撤下
+                // “正在朗读”通知，保证用户看到的只有配置提醒。
+                foregroundIdleHandler.post { exitForegroundState() }
+            } else {
+                foregroundIdleHandler.post { scheduleForegroundIdleExit() }
+            }
             releaseWifiLock()
             releaseWakeLock()
             attempt.report()

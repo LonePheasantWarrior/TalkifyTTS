@@ -339,7 +339,7 @@ class StartupCoordinator(
     // --- 辅助方法 ---
     private fun getCurrentAppVersion(): String {
         return try {
-            // minSdk 30：PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
+            // PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
             @Suppress("DEPRECATION")
             val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 application.packageManager.getPackageInfo(
