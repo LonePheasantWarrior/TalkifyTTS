@@ -18,11 +18,15 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -89,8 +94,11 @@ import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
 import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.components.UpdateDialog
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
+import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandMark
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandTitle
+import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
 import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,6 +123,7 @@ fun AboutScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val messenger = LocalAppMessenger.current
+    val windowLayout = LocalWindowLayout.current
 
     var showDonateSheet by remember { mutableStateOf(false) }
     var showDonateInstruction by remember { mutableStateOf<DonateChannel?>(null) }
@@ -184,355 +193,373 @@ fun AboutScreen(
     Scaffold(
         snackbarHost = { AppSnackbarHost(messenger) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.about_title),
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
+            // 顶栏内容与居中内容列同宽，宽屏下返回键/标题不会贴屏幕左侧
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .windowInsetsPadding(WindowInsets.horizontalSafeArea),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                TopAppBar(
+                    modifier = Modifier.fillContentWidth(windowLayout),
+                    title = {
+                        Text(
+                            text = stringResource(R.string.about_title),
+                            style = MaterialTheme.typography.headlineSmall
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBackClick) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 )
-            )
+            }
         }
     ) { innerPadding ->
         val scrollState = rememberScrollState()
         TelemetryScrollObserver(scrollState)
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 24.dp)
-                .verticalScroll(scrollState),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // adaptive 图标不能直接 painterResource，经 PackageManager 取渲染后的位图
-            val appIconBitmap = remember {
-                context.packageManager
-                    .getApplicationIcon(context.packageName)
-                    .toBitmap()
-                    .asImageBitmap()
-            }
-            Image(
-                bitmap = appIconBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
+            Column(
                 modifier = Modifier
-                    .size(88.dp)
-                    .clip(MaterialTheme.shapes.large)
-                    .sharedBrandBounds(
-                        SharedKeyBrandMark,
+                    .fillContentWidth(windowLayout)
+                    .fillMaxHeight()
+                    .padding(horizontal = 24.dp)
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(modifier = Modifier.height(32.dp))
+
+                // adaptive 图标不能直接 painterResource，经 PackageManager 取渲染后的位图
+                val appIconBitmap = remember {
+                    context.packageManager
+                        .getApplicationIcon(context.packageName)
+                        .toBitmap()
+                        .asImageBitmap()
+                }
+                Image(
+                    bitmap = appIconBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(MaterialTheme.shapes.large)
+                        .sharedBrandBounds(
+                            SharedKeyBrandMark,
+                            sharedTransitionScope,
+                            animatedVisibilityScope
+                        )
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.sharedBrandBounds(
+                        SharedKeyBrandTitle,
                         sharedTransitionScope,
                         animatedVisibilityScope
                     )
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.sharedBrandBounds(
-                    SharedKeyBrandTitle,
-                    sharedTransitionScope,
-                    animatedVisibilityScope
                 )
-            )
 
-            Surface(
-                shape = RoundedCornerShape(percent = 50),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
+                Surface(
+                    shape = RoundedCornerShape(percent = 50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_version_format, versionName),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
                 Text(
-                    text = stringResource(R.string.about_version_format, versionName),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = stringResource(R.string.about_description),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    textAlign = TextAlign.Center
                 )
-            }
 
-            Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-            Text(
-                text = stringResource(R.string.about_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            OutlinedButton(
-                onClick = {
-                    isCheckingUpdate = true
-                    scope.launch {
-                        val startedAt = SystemClock.elapsedRealtime()
-                        val result = withContext(Dispatchers.IO) {
-                            updateChecker.checkForUpdates(versionName)
-                        }
-                        AppActionTracker.updateCheck(
-                            AppActionTracker.TRIGGER_MANUAL,
-                            result,
-                            (SystemClock.elapsedRealtime() - startedAt).toInt()
-                        )
-                        if (result is UpdateCheckResult.UpdateAvailable) {
-                            AppPageTracker.surfaceOpened(
-                                AppPageTracker.SURFACE_UPDATE,
-                                AppPageTracker.SOURCE_MANUAL
+                OutlinedButton(
+                    onClick = {
+                        isCheckingUpdate = true
+                        scope.launch {
+                            val startedAt = SystemClock.elapsedRealtime()
+                            val result = withContext(Dispatchers.IO) {
+                                updateChecker.checkForUpdates(versionName)
+                            }
+                            AppActionTracker.updateCheck(
+                                AppActionTracker.TRIGGER_MANUAL,
+                                result,
+                                (SystemClock.elapsedRealtime() - startedAt).toInt()
                             )
+                            if (result is UpdateCheckResult.UpdateAvailable) {
+                                AppPageTracker.surfaceOpened(
+                                    AppPageTracker.SURFACE_UPDATE,
+                                    AppPageTracker.SOURCE_MANUAL
+                                )
+                            }
+                            isCheckingUpdate = false
+                            showUpdateResult = result
                         }
-                        isCheckingUpdate = false
-                        showUpdateResult = result
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isCheckingUpdate
-            ) {
-                if (isCheckingUpdate) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text(stringResource(R.string.check_for_updates))
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        // N19-i：TalkBack 语义标签——与下方 QQ 群"复制"卡片可区分
-                        onClickLabel = stringResource(R.string.about_github_open_action)
-                    ) {
-                        AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
-                        openUriSafely(uriHandler, githubUrl)
                     },
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isCheckingUpdate
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.check_for_updates))
+                }
+
+                Spacer(modifier = Modifier.height(32.dp))
+
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable(
+                            // N19-i：TalkBack 语义标签——与下方 QQ 群"复制"卡片可区分
+                            onClickLabel = stringResource(R.string.about_github_open_action)
+                        ) {
+                            AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
+                            openUriSafely(uriHandler, githubUrl)
+                        },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    shape = MaterialTheme.shapes.large
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.about_github),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = githubUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            val qqGroupNumber = stringResource(R.string.about_qq_group_number)
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        // N19-i：复制语义标签 + 复制图标（原 OpenInNew 与 GitHub 卡片对
-                        // TalkBack 不可区分）
-                        onClickLabel = stringResource(R.string.about_qq_group_copy_action)
-                    ) {
-                        AppActionTracker.qqGroupCopied(AppActionTracker.URL_ABOUT)
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText(qqClipboardLabel, qqGroupNumber)
-                        clipboard.setPrimaryClip(clip)
-                        messenger.show(qqGroupCopiedMessage)
-                    },
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.about_qq_group),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = qqGroupNumber,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = stringResource(R.string.about_qq_group_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                    // N19-i：复制语义图标（原 OpenInNew 与 GitHub 卡片对 TalkBack 不可区分）
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 关于隐私
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        AppPageTracker.surfaceOpened(
-                            AppPageTracker.SURFACE_PRIVACY,
-                            AppPageTracker.SOURCE_ABOUT
-                        )
-                        showPrivacyDialog = true
-                    },
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.about_privacy),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.about_privacy_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // 匿名使用统计：关闭后立即停止新的上报
-                    val appConfigRepository = remember {
-                        com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository(context)
-                    }
-                    var telemetryEnabled by remember { mutableStateOf(appConfigRepository.isTelemetryEnabled()) }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.about_telemetry_toggle),
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = stringResource(R.string.about_github),
+                                style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = stringResource(R.string.about_telemetry_toggle_description),
+                                text = githubUrl,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = telemetryEnabled,
-                            onCheckedChange = { checked ->
-                                telemetryEnabled = checked
-                                TelemetryController.setTelemetryEnabled(context, checked)
-                            }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Column(
+                val qqGroupNumber = stringResource(R.string.about_qq_group_number)
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = stringResource(R.string.about_donate),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.about_donate_description),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            AppPageTracker.surfaceOpened(
-                                AppPageTracker.SURFACE_DONATE,
-                                AppPageTracker.SOURCE_ABOUT
-                            )
-                            showDonateSheet = true
+                        .clickable(
+                            // N19-i：复制语义标签 + 复制图标（原 OpenInNew 与 GitHub 卡片对
+                            // TalkBack 不可区分）
+                            onClickLabel = stringResource(R.string.about_qq_group_copy_action)
+                        ) {
+                            AppActionTracker.qqGroupCopied(AppActionTracker.URL_ABOUT)
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = ClipData.newPlainText(qqClipboardLabel, qqGroupNumber)
+                            clipboard.setPrimaryClip(clip)
+                            messenger.show(qqGroupCopiedMessage)
                         },
-                        modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.about_qq_group),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = qqGroupNumber,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = stringResource(R.string.about_qq_group_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
+                        }
+                        // N19-i：复制语义图标（原 OpenInNew 与 GitHub 卡片对 TalkBack 不可区分）
                         Icon(
-                            imageVector = Icons.Filled.Favorite,
+                            imageVector = Icons.Filled.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            tint = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.about_donate))
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(48.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 关于隐私
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            AppPageTracker.surfaceOpened(
+                                AppPageTracker.SURFACE_PRIVACY,
+                                AppPageTracker.SOURCE_ABOUT
+                            )
+                            showPrivacyDialog = true
+                        },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_privacy),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.about_privacy_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // 匿名使用统计：关闭后立即停止新的上报
+                        val appConfigRepository = remember {
+                            com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository(context)
+                        }
+                        var telemetryEnabled by remember { mutableStateOf(appConfigRepository.isTelemetryEnabled()) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.about_telemetry_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.about_telemetry_toggle_description),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = telemetryEnabled,
+                                onCheckedChange = { checked ->
+                                    telemetryEnabled = checked
+                                    TelemetryController.setTelemetryEnabled(context, checked)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_donate),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.about_donate_description),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                AppPageTracker.surfaceOpened(
+                                    AppPageTracker.SURFACE_DONATE,
+                                    AppPageTracker.SOURCE_ABOUT
+                                )
+                                showDonateSheet = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Favorite,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.about_donate))
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(48.dp))
+            }
         }
     }
 
     if (showDonateSheet) {
         ModalBottomSheet(
             onDismissRequest = { showDonateSheet = false },
-            sheetState = sheetState
+            sheetState = sheetState,
+            sheetMaxWidth = windowLayout.contentMaxWidth
         ) {
             Column(
                 modifier = Modifier

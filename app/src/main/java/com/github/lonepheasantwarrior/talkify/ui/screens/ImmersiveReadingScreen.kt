@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,7 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.selection.toggleable
@@ -85,7 +85,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -111,6 +110,9 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppAc
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
+import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
+import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingState
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.VoiceLoadState
@@ -129,6 +131,7 @@ fun ImmersiveReadingScreen(
     viewModel: ImmersiveReadingViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val windowLayout = LocalWindowLayout.current
     var managing by rememberSaveable { mutableStateOf(false) }
     // 听感 / 进阶设置标签切换：仅记录真实发生的切换，缺音色提示跳转也复用
     val selectTab: (Boolean) -> Unit = { cast ->
@@ -237,40 +240,62 @@ fun ImmersiveReadingScreen(
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.immersive_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = leave) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_immersive_back)
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showHelp = true }) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.HelpOutline,
-                                contentDescription = stringResource(R.string.immersive_help_title)
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                // 顶栏内容与居中内容列同宽，宽屏下返回键/标题/帮助按钮不会贴屏幕两侧
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .windowInsetsPadding(WindowInsets.horizontalSafeArea),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    TopAppBar(
+                        modifier = Modifier.fillContentWidth(windowLayout),
+                        title = { Text(stringResource(R.string.immersive_title)) },
+                        navigationIcon = {
+                            IconButton(onClick = leave) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.cd_immersive_back)
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { showHelp = true }) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.HelpOutline,
+                                    contentDescription = stringResource(R.string.immersive_help_title)
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
                     )
-                )
+                }
                 if (profile != null) {
-                    PrimaryTabRow(selectedTabIndex = if (managing) 1 else 0) {
-                        Tab(
-                            selected = !managing,
-                            onClick = { selectTab(false) },
-                            text = { Text(stringResource(R.string.studio_read)) },
-                        )
-                        Tab(
-                            selected = managing,
-                            onClick = { selectTab(true) },
-                            text = { Text(stringResource(R.string.studio_cast)) },
-                        )
+                    // 标签栏与内容列同宽居中，宽屏下指示器不会横跨整屏
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .windowInsetsPadding(WindowInsets.horizontalSafeArea),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PrimaryTabRow(
+                            selectedTabIndex = if (managing) 1 else 0,
+                            modifier = Modifier.fillContentWidth(windowLayout)
+                        ) {
+                            Tab(
+                                selected = !managing,
+                                onClick = { selectTab(false) },
+                                text = { Text(stringResource(R.string.studio_read)) },
+                            )
+                            Tab(
+                                selected = managing,
+                                onClick = { selectTab(true) },
+                                text = { Text(stringResource(R.string.studio_cast)) },
+                            )
+                        }
                     }
                 }
             }
@@ -301,7 +326,9 @@ fun ImmersiveReadingScreen(
                 state.failureAvailable -> {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillContentWidth(windowLayout)
+                            .fillMaxHeight()
+                            .align(Alignment.TopCenter)
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -339,8 +366,7 @@ fun ImmersiveReadingScreen(
                         state = if (managing) settingsScroll else readingScroll,
                         modifier = Modifier
                             .fillMaxHeight()
-                            .widthIn(max = 840.dp)
-                            .fillMaxWidth()
+                            .fillContentWidth(windowLayout)
                             .align(Alignment.TopCenter),
                         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp
@@ -485,7 +511,7 @@ fun ImmersiveReadingScreen(
             if (state.busy || voicesLoading) {
                 LinearProgressIndicator(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillContentWidth(windowLayout)
                         .align(Alignment.TopCenter)
                 )
             }
@@ -1510,10 +1536,7 @@ private fun VoicePickerDialog(
                 it.voiceId.contains(search, ignoreCase = true)
         }
     }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = true),
-    ) {
+    Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surface,

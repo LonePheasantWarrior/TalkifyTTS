@@ -52,6 +52,7 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.Loca
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
 
 /**
@@ -215,6 +216,7 @@ fun ConfigBottomSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth,
             modifier = modifier
         ) {
             Column(

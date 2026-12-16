@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,7 +167,8 @@ fun ProviderSelector(
 
         ModalBottomSheet(
             onDismissRequest = { showBottomSheet = false },
-            sheetState = sheetState
+            sheetState = sheetState,
+            sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth
         ) {
             Column(
                 modifier = Modifier

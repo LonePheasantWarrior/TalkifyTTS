@@ -32,7 +32,10 @@ import com.github.lonepheasantwarrior.talkify.domain.immersive.AttributionReason
 import com.github.lonepheasantwarrior.talkify.domain.immersive.Casting
 import com.github.lonepheasantwarrior.talkify.domain.immersive.SegmentKind
 import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlan
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
+import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
+import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.ImmersiveReadingState
 import kotlinx.coroutines.delay
 
@@ -45,29 +48,41 @@ internal fun StudioActions(
     managing: Boolean,
     onDiscard: () -> Unit,
 ) {
+    val windowLayout = LocalWindowLayout.current
     Surface(tonalElevation = 3.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.horizontalSafeArea)
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center
         ) {
-            if (state.dirty && (state.settings.profiles.isNotEmpty() || state.initialDraft != null)) {
-                TextButton(onClick = onDiscard, enabled = !state.busy) {
-                    Text(stringResource(R.string.studio_revert))
-                }
-            }
-            if (state.dirty || (managing && state.draft != null)) {
-                OutlinedButton(onClick = onSave, enabled = !state.busy) {
-                    Text(stringResource(R.string.studio_save))
-                }
-            }
-            Button(
-                onClick = if (state.previewPlaying) onStop else onPlay,
-                modifier = Modifier.weight(1f),
-                enabled = state.previewPlaying || state.analysis?.plan?.hasReadableContent == true,
+            Row(
+                modifier = Modifier
+                    .fillContentWidth(windowLayout)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(if (state.previewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow, null)
-                Text(stringResource(if (state.previewPlaying) R.string.immersive_preview_stop else R.string.studio_play))
+                if (state.dirty && (state.settings.profiles.isNotEmpty() || state.initialDraft != null)) {
+                    TextButton(onClick = onDiscard, enabled = !state.busy) {
+                        Text(stringResource(R.string.studio_revert))
+                    }
+                }
+                if (state.dirty || (managing && state.draft != null)) {
+                    OutlinedButton(onClick = onSave, enabled = !state.busy) {
+                        Text(stringResource(R.string.studio_save))
+                    }
+                }
+                Button(
+                    onClick = if (state.previewPlaying) onStop else onPlay,
+                    modifier = Modifier.weight(1f),
+                    enabled = state.previewPlaying || state.analysis?.plan?.hasReadableContent == true,
+                ) {
+                    Icon(if (state.previewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow, null)
+                    Text(stringResource(if (state.previewPlaying) R.string.immersive_preview_stop else R.string.studio_play))
+                }
             }
         }
     }

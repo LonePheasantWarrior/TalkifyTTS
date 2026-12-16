@@ -1,5 +1,7 @@
 package com.github.lonepheasantwarrior.talkify
 
+import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -37,7 +39,9 @@ import com.github.lonepheasantwarrior.talkify.ui.feedback.rememberAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.screens.AboutScreen
 import com.github.lonepheasantwarrior.talkify.ui.screens.MainScreen
 import com.github.lonepheasantwarrior.talkify.ui.screens.ImmersiveReadingScreen
+import com.github.lonepheasantwarrior.talkify.ui.theme.ProvideWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyTheme
+import com.github.lonepheasantwarrior.talkify.ui.theme.isPhoneFormFactor
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -56,97 +60,100 @@ class MainActivity : ComponentActivity() {
         TtsLogger.i(TAG) { "MainActivity.onCreate: 应用启动" }
 
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
+        applyPhonePortraitLock()
 
         enableEdgeToEdge()
         setContent {
             TalkifyTheme {
-                val versionName = remember {
-                    // PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
-                    @Suppress("DEPRECATION")
-                    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-                    } else {
-                        packageManager.getPackageInfo(packageName, 0)
+                ProvideWindowLayout {
+                    val versionName = remember {
+                        // PackageInfoFlags 重载仅 API 33+ 存在，低版本走旧 int 重载
+                        @Suppress("DEPRECATION")
+                        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                        } else {
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        info.versionName ?: "1.0.0"
                     }
-                    info.versionName ?: "1.0.0"
-                }
-                val navController = rememberNavController()
-                // Activity 级 ViewModel：从沉浸式朗读页返回后可直接打开供应商设置抽屉
-                val mainViewModel: MainViewModel = viewModel()
-                val messenger = rememberAppMessenger()
+                    val navController = rememberNavController()
+                    // Activity 级 ViewModel：从沉浸式朗读页返回后可直接打开供应商设置抽屉
+                    val mainViewModel: MainViewModel = viewModel()
+                    val messenger = rememberAppMessenger()
 
-                ObserveRouteForTelemetry(navController)
+                    ObserveRouteForTelemetry(navController)
 
-                CompositionLocalProvider(LocalAppMessenger provides messenger) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
-                        TelemetryCaptureHost(modifier = Modifier.fillMaxSize()) {
-                            SharedTransitionLayout {
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = ROUTE_MAIN,
-                                    enterTransition = {
-                                        slideInHorizontally(animationSpec = tween(250)) { it / 4 } +
-                                                fadeIn(animationSpec = tween(250))
-                                    },
-                                    exitTransition = { fadeOut(animationSpec = tween(200)) },
-                                    popEnterTransition = { fadeIn(animationSpec = tween(250)) },
-                                    popExitTransition = {
-                                        slideOutHorizontally(animationSpec = tween(250)) { it / 4 } +
-                                                // fade 与 slide 同长：此前 200ms 先消失，尾段 50ms
-                                                // 位移在不可见中进行，收尾读起来像被截断
-                                                fadeOut(animationSpec = tween(250))
-                                    },
-                                    // 返回手势期间 NavHost 会用 SeekableTransitionState 按手指进度
-                                    // 搓动这套预测转场；不传则走默认的 scaleOut(0.7)（整页向中心
-                                    // 缩放）。与 popExit/popEnter 保持同一规格，松手提交后续播无跳变
-                                    predictivePopEnterTransition = {
-                                        fadeIn(animationSpec = tween(250))
-                                    },
-                                    predictivePopExitTransition = { _ ->
-                                        slideOutHorizontally(animationSpec = tween(250)) { it / 4 } +
-                                                fadeOut(animationSpec = tween(250))
-                                    }
-                                ) {
-                                    composable(ROUTE_MAIN) {
-                                        MainScreen(
-                                            modifier = Modifier.fillMaxSize(),
-                                            viewModel = mainViewModel,
-                                            sharedTransitionScope = this@SharedTransitionLayout,
-                                            animatedVisibilityScope = this,
-                                            onAboutClick = {
-                                                // 经领域仓储持久化"关于页已打开"，键名收敛在仓储实现内
-                                                SharedPreferencesAppConfigRepository(this@MainActivity)
-                                                    .setAboutPageOpened(true)
-                                                navController.navigate(ROUTE_ABOUT) { launchSingleTop = true } // 快速连点防堆叠（P3-16）
-                                            },
-                                            onImmersiveReadingClick = {
-                                                // 进入沉浸式朗读页前停止首页单音色试听，避免两个播放器叠加
-                                                mainViewModel.stopPreview()
-                                                navController.navigate(ROUTE_IMMERSIVE_READING) {
-                                                    launchSingleTop = true
+                    CompositionLocalProvider(LocalAppMessenger provides messenger) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            TelemetryCaptureHost(modifier = Modifier.fillMaxSize()) {
+                                SharedTransitionLayout {
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = ROUTE_MAIN,
+                                        enterTransition = {
+                                            slideInHorizontally(animationSpec = tween(250)) { it / 4 } +
+                                                    fadeIn(animationSpec = tween(250))
+                                        },
+                                        exitTransition = { fadeOut(animationSpec = tween(200)) },
+                                        popEnterTransition = { fadeIn(animationSpec = tween(250)) },
+                                        popExitTransition = {
+                                            slideOutHorizontally(animationSpec = tween(250)) { it / 4 } +
+                                                    // fade 与 slide 同长：此前 200ms 先消失，尾段 50ms
+                                                    // 位移在不可见中进行，收尾读起来像被截断
+                                                    fadeOut(animationSpec = tween(250))
+                                        },
+                                        // 返回手势期间 NavHost 会用 SeekableTransitionState 按手指进度
+                                        // 搓动这套预测转场；不传则走默认的 scaleOut(0.7)（整页向中心
+                                        // 缩放）。与 popExit/popEnter 保持同一规格，松手提交后续播无跳变
+                                        predictivePopEnterTransition = {
+                                            fadeIn(animationSpec = tween(250))
+                                        },
+                                        predictivePopExitTransition = { _ ->
+                                            slideOutHorizontally(animationSpec = tween(250)) { it / 4 } +
+                                                    fadeOut(animationSpec = tween(250))
+                                        }
+                                    ) {
+                                        composable(ROUTE_MAIN) {
+                                            MainScreen(
+                                                modifier = Modifier.fillMaxSize(),
+                                                viewModel = mainViewModel,
+                                                sharedTransitionScope = this@SharedTransitionLayout,
+                                                animatedVisibilityScope = this,
+                                                onAboutClick = {
+                                                    // 经领域仓储持久化"关于页已打开"，键名收敛在仓储实现内
+                                                    SharedPreferencesAppConfigRepository(this@MainActivity)
+                                                        .setAboutPageOpened(true)
+                                                    navController.navigate(ROUTE_ABOUT) { launchSingleTop = true } // 快速连点防堆叠（P3-16）
+                                                },
+                                                onImmersiveReadingClick = {
+                                                    // 进入沉浸式朗读页前停止首页单音色试听，避免两个播放器叠加
+                                                    mainViewModel.stopPreview()
+                                                    navController.navigate(ROUTE_IMMERSIVE_READING) {
+                                                        launchSingleTop = true
+                                                    }
                                                 }
-                                            }
-                                        )
-                                    }
-                                    composable(ROUTE_IMMERSIVE_READING) {
-                                        ImmersiveReadingScreen(
-                                            onBack = { navController.popBackStack() },
-                                            onOpenProviderSettings = {
-                                                navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                                                mainViewModel.openConfigSheet()
-                                            },
-                                        )
-                                    }
-                                    composable(ROUTE_ABOUT) {
-                                        AboutScreen(
-                                            onBackClick = { navController.popBackStack() },
-                                            versionName = versionName,
-                                            sharedTransitionScope = this@SharedTransitionLayout,
-                                            animatedVisibilityScope = this
-                                        )
+                                            )
+                                        }
+                                        composable(ROUTE_IMMERSIVE_READING) {
+                                            ImmersiveReadingScreen(
+                                                onBack = { navController.popBackStack() },
+                                                onOpenProviderSettings = {
+                                                    navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                                                    mainViewModel.openConfigSheet()
+                                                },
+                                            )
+                                        }
+                                        composable(ROUTE_ABOUT) {
+                                            AboutScreen(
+                                                onBackClick = { navController.popBackStack() },
+                                                versionName = versionName,
+                                                sharedTransitionScope = this@SharedTransitionLayout,
+                                                animatedVisibilityScope = this
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -154,6 +161,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 手机形态（sw600dp 以下）固定竖屏：手机横屏对单列内容没有收益，
+     * 反而压缩纵向可视区域。平板（sw600dp 及以上）保持系统默认方向，横竖屏均由
+     * [ProvideWindowLayout] 的居中内容列适配。按系统最小宽度限定符
+     * [android.content.res.Configuration.smallestScreenWidthDp] 判定，与资源限定一致，
+     * 不受窗口分屏/小窗尺寸影响，避免平板分屏时被误判为手机。
+     */
+    @SuppressLint("SourceLockedOrientationActivity")
+    private fun applyPhonePortraitLock() {
+        if (isPhoneFormFactor(resources.configuration.smallestScreenWidthDp) &&
+            requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        ) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 

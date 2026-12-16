@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -109,9 +111,12 @@ import com.github.lonepheasantwarrior.talkify.ui.components.ProviderSelector
 import com.github.lonepheasantwarrior.talkify.ui.components.TelemetryScrollObserver
 import com.github.lonepheasantwarrior.talkify.ui.components.UpdateDialog
 import com.github.lonepheasantwarrior.talkify.ui.components.VoicePreview
+import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
+import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandMark
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandTitle
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
+import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
 import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
@@ -133,6 +138,7 @@ fun MainScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val messenger = LocalAppMessenger.current
+    val windowLayout = LocalWindowLayout.current
 
     // --- 启动流程状态管理 ---
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
@@ -315,8 +321,14 @@ fun MainScreen(
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         bottomBar = {
+            // 宽屏下悬浮按钮与居中内容列的右边缘对齐，避免紧贴屏幕边角显得孤立
+            val barHorizontalPadding = 16.dp + windowLayout.contentEdgeInset
+            val barVerticalPadding = if (windowLayout.isCompactWidth) 10.dp else 16.dp
             Row(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.horizontalSafeArea)
+                    .navigationBarsPadding()
+                    .padding(horizontal = barHorizontalPadding, vertical = barVerticalPadding),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -394,7 +406,9 @@ fun MainScreen(
                             Modifier
                         }
                     Row(
-                        modifier = Modifier.clickable(onClick = onAboutClick),
+                        modifier = Modifier
+                            .padding(start = windowLayout.contentEdgeInset)
+                            .clickable(onClick = onAboutClick),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         EqualizerBars(
@@ -448,255 +462,262 @@ fun MainScreen(
         Column(
             modifier = Modifier.fillMaxSize().then(viewport)
         ) {
-            // 经领域仓储读取，键名收敛在仓储实现内（与 MainActivity 的写入对称）
-            val aboutPageOpenedBefore = remember { appConfigRepository.hasOpenedAboutPage() }
-            var aboutHintDismissed by remember { mutableStateOf(false) }
-
-            AnimatedVisibility(
-                visible = !aboutPageOpenedBefore && !aboutHintDismissed && startupState == StartupState.Completed,
-                enter = expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeIn(TalkifyMotion.effectsDefault),
-                exit = shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeOut(TalkifyMotion.effectsDefault)
+            // 宽屏（平板横竖屏、分屏窗口）内容收束到居中最大宽度列，避免卡片横跨整屏
+            Column(
+                modifier = Modifier
+                    .fillContentWidth(windowLayout)
+                    .align(Alignment.CenterHorizontally)
             ) {
-                AboutPageHintBanner(
-                    onClick = { aboutHintDismissed = true }
-                )
-            }
+                // 经领域仓储读取，键名收敛在仓储实现内（与 MainActivity 的写入对称）
+                val aboutPageOpenedBefore = remember { appConfigRepository.hasOpenedAboutPage() }
+                var aboutHintDismissed by remember { mutableStateOf(false) }
 
-            AnimatedVisibility(
-                visible = immersiveReadingEnabled && immersiveReadingStorageState?.failure == null &&
-                    startupState == StartupState.Completed,
-                enter = expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeIn(TalkifyMotion.effectsDefault),
-                exit = shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeOut(TalkifyMotion.effectsDefault)
-            ) {
-                val profile = immersiveReadingActiveProfile
-                if (profile != null) {
-                    ImmersiveReadingBanner(
-                        profileName = profile.name,
-                        providerName = TtsProviderRegistry.getProvider(profile.providerId)?.name
-                            ?: profile.providerId,
-                        onClick = {
-                            AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_BANNER)
-                            onImmersiveReadingClick()
-                        },
+                AnimatedVisibility(
+                    visible = !aboutPageOpenedBefore && !aboutHintDismissed && startupState == StartupState.Completed,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeIn(TalkifyMotion.effectsDefault),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeOut(TalkifyMotion.effectsDefault)
+                ) {
+                    AboutPageHintBanner(
+                        onClick = { aboutHintDismissed = true }
                     )
                 }
-            }
 
-            AnimatedVisibility(
-                visible = !isDefaultProvider && startupState == StartupState.Completed,
-                enter = expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeIn(TalkifyMotion.effectsDefault),
-                exit = shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                ) + fadeOut(TalkifyMotion.effectsDefault)
-            ) {
-                 DefaultProviderBanner(
-                     onClick = {
-                         AppActionTracker.settingsJump(
-                             AppActionTracker.TARGET_TTS,
-                             AppActionTracker.SOURCE_DEFAULT_BANNER
-                         )
-                         viewModel.openTtsSettings()
-                     }
-                 )
-            }
-
-            when (val state = startupState) {
-                StartupState.CheckingNetwork -> {
-                    // 显示加载中
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            EqualizerBars(
-                                barCount = 5,
-                                color = MaterialTheme.colorScheme.primary,
-                                barWidth = 5.dp,
-                                minHeight = 10.dp,
-                                maxHeight = 36.dp
-                            )
-                            Text(
-                                text = stringResource(R.string.checking_network),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                AnimatedVisibility(
+                    visible = immersiveReadingEnabled && immersiveReadingStorageState?.failure == null &&
+                        startupState == StartupState.Completed,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeIn(TalkifyMotion.effectsDefault),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeOut(TalkifyMotion.effectsDefault)
+                ) {
+                    val profile = immersiveReadingActiveProfile
+                    if (profile != null) {
+                        ImmersiveReadingBanner(
+                            profileName = profile.name,
+                            providerName = TtsProviderRegistry.getProvider(profile.providerId)?.name
+                                ?: profile.providerId,
+                            onClick = {
+                                AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_BANNER)
+                                onImmersiveReadingClick()
+                            },
+                        )
                     }
                 }
-                is StartupState.NetworkBlocked -> {
-                    NetworkBlockedDialog(
-                        offlineCapable = state.offlineCapable,
-                        onOpenSettings = {
-                            AppActionTracker.startupNetworkAction(
-                                AppActionTracker.ACTION_OPEN_SETTINGS,
-                                state.offlineCapable
-                            )
-                            viewModel.openNetworkSettings()
-                        },
-                        onAcknowledge = {
-                            AppActionTracker.startupNetworkAction(
-                                AppActionTracker.ACTION_ACKNOWLEDGED,
-                                state.offlineCapable
-                            )
-                            viewModel.onNetworkBlockedAcknowledged()
-                        }
-                    )
+
+                AnimatedVisibility(
+                    visible = !isDefaultProvider && startupState == StartupState.Completed,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeIn(TalkifyMotion.effectsDefault),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
+                    ) + fadeOut(TalkifyMotion.effectsDefault)
+                ) {
+                     DefaultProviderBanner(
+                         onClick = {
+                             AppActionTracker.settingsJump(
+                                 AppActionTracker.TARGET_TTS,
+                                 AppActionTracker.SOURCE_DEFAULT_BANNER
+                             )
+                             viewModel.openTtsSettings()
+                         }
+                     )
                 }
-                else -> {
-                    // 网络检查通过，显示主界面内容
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Spacer(modifier = Modifier.height(8.dp))
 
-                        ProviderSelector(
-                            currentProvider = displayProvider,
-                            availableProviders = displayProviders,
-                            onProviderSelected = { provider ->
-                                AppActionTracker.providerSwitched(currentProvider.id, provider.id)
-                                currentProvider = provider
-                                appConfigRepository.saveSelectedProviderId(provider.id)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        VoicePreview(
-                            inputText = inputText,
-                            onInputTextChange = { inputText = it },
-                            availableVoices = availableVoices,
-                            selectedVoice = selectedVoice,
-                            onVoiceSelected = { voice ->
-                                AppActionTracker.previewVoiceSelected(
-                                    currentProvider.id,
-                                    TelemetryIds.voice(voice.voiceId, isKnown = { id ->
-                                        availableVoices.any { it.voiceId == id }
-                                    })
+                when (val state = startupState) {
+                    StartupState.CheckingNetwork -> {
+                        // 显示加载中
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                EqualizerBars(
+                                    barCount = 5,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    barWidth = 5.dp,
+                                    minHeight = 10.dp,
+                                    maxHeight = 36.dp
                                 )
-                                selectedVoice = voice
+                                Text(
+                                    text = stringResource(R.string.checking_network),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    is StartupState.NetworkBlocked -> {
+                        NetworkBlockedDialog(
+                            offlineCapable = state.offlineCapable,
+                            onOpenSettings = {
+                                AppActionTracker.startupNetworkAction(
+                                    AppActionTracker.ACTION_OPEN_SETTINGS,
+                                    state.offlineCapable
+                                )
+                                viewModel.openNetworkSettings()
                             },
-                            isPlaying = isPreviewPlaying,
-                            waveform = previewWaveform,
-                            onPlayClick = {
-                                if (inputText.isBlank()) {
-                                    trackPlayClick(AppActionTracker.OUTCOME_EMPTY_TEXT)
-                                    messenger.show(emptyInputHint, FeedbackTone.ERROR)
-                                    return@VoicePreview
-                                }
+                            onAcknowledge = {
+                                AppActionTracker.startupNetworkAction(
+                                    AppActionTracker.ACTION_ACKNOWLEDGED,
+                                    state.offlineCapable
+                                )
+                                viewModel.onNetworkBlockedAcknowledged()
+                            }
+                        )
+                    }
+                    else -> {
+                        // 网络检查通过，显示主界面内容
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                                val config = when (savedConfig) {
-                                    is AliyunBailianConfig -> {
-                                        val qwenConfig = savedConfig as? AliyunBailianConfig ?: AliyunBailianConfig()
-                                        qwenConfig.copy(voiceId = selectedVoice?.voiceId ?: qwenConfig.voiceId)
-                                    }
-                                    is VolcengineConfig -> {
-                                        val seedConfig = savedConfig as? VolcengineConfig ?: VolcengineConfig()
-                                        seedConfig.copy(voiceId = selectedVoice?.voiceId ?: seedConfig.voiceId)
-                                    }
-                                    is TencentCloudConfig -> {
-                                        val tencentConfig = savedConfig as? TencentCloudConfig ?: TencentCloudConfig()
-                                        tencentConfig.copy(voiceId = selectedVoice?.voiceId ?: tencentConfig.voiceId)
-                                    }
-                                    is AzureConfig -> {
-                                        val msConfig = savedConfig as? AzureConfig ?: AzureConfig()
-                                        msConfig.copy(voiceId = selectedVoice?.voiceId ?: msConfig.voiceId)
-                                    }
-                                    is XiaomiConfig -> {
-                                        val xmConfig = savedConfig as? XiaomiConfig ?: XiaomiConfig()
-                                        xmConfig.copy(voiceId = selectedVoice?.voiceId ?: xmConfig.voiceId)
-                                    }
-                                    is MiniMaxConfig -> {
-                                        val mmConfig = savedConfig as? MiniMaxConfig ?: MiniMaxConfig()
-                                        mmConfig.copy(voiceId = selectedVoice?.voiceId ?: mmConfig.voiceId)
-                                    }
-                                    is GoogleConfig -> {
-                                        val googleConfig = savedConfig as? GoogleConfig ?: GoogleConfig()
-                                        googleConfig.copy(voiceId = selectedVoice?.voiceId ?: googleConfig.voiceId)
-                                    }
-                                    is OpenAIConfig -> {
-                                        val openaiConfig = savedConfig as? OpenAIConfig ?: OpenAIConfig()
-                                        openaiConfig.copy(voiceId = selectedVoice?.voiceId ?: openaiConfig.voiceId)
-                                    }
-                                    is LocalModelConfig -> {
-                                        val lmConfig = savedConfig as? LocalModelConfig ?: LocalModelConfig()
-                                        lmConfig.copy(voiceId = selectedVoice?.voiceId ?: lmConfig.voiceId)
-                                    }
-                                    else -> savedConfig
-                                }
+                            ProviderSelector(
+                                currentProvider = displayProvider,
+                                availableProviders = displayProviders,
+                                onProviderSelected = { provider ->
+                                    AppActionTracker.providerSwitched(currentProvider.id, provider.id)
+                                    currentProvider = provider
+                                    appConfigRepository.saveSelectedProviderId(provider.id)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                                val isConfigured = when (config) {
-                                    is AliyunBailianConfig -> config.apiKey.isNotBlank()
-                                    is VolcengineConfig -> config.apiKey.isNotBlank()
-                                    is TencentCloudConfig -> config.appId.isNotBlank() &&
-                                            config.secretId.isNotBlank() && 
-                                            config.secretKey.isNotBlank()
-                                    is AzureConfig -> true
-                                    is XiaomiConfig -> config.apiKey.isNotBlank()
-                                    is MiniMaxConfig -> config.apiKey.isNotBlank()
-                                    is GoogleConfig -> config.apiKey.isNotBlank()
-                                    is OpenAIConfig -> config.apiKey.isNotBlank()
-                                    is LocalModelConfig -> config.modelId.isNotBlank() && LocalModelManager.isModelDownloaded(config.modelId)
-                                    else -> false
-                                }
-
-                                if (!isConfigured) {
-                                    // 本地模型：已选择模型但未下载 → 弹出下载确认对话框
-                                    if (config is LocalModelConfig && config.modelId.isNotBlank()) {
-                                        trackPlayClick(AppActionTracker.OUTCOME_MODEL_NEED_DOWNLOAD)
-                                        AppPageTracker.surfaceOpened(
-                                            AppPageTracker.SURFACE_MODEL_DOWNLOAD_CONFIRM,
-                                            AppPageTracker.SOURCE_PREVIEW
-                                        )
-                                        pendingLocalModelConfig = config
-                                    } else {
-                                        trackPlayClick(AppActionTracker.OUTCOME_NOT_CONFIGURED)
-                                        messenger.show(providerNotConfiguredHint, FeedbackTone.ERROR)
-                                        viewModel.openConfigSheet()
-                                    }
-                                    return@VoicePreview
-                                }
-
-                                // 本地模型下载中时阻止播放
-                                if (config is LocalModelConfig) {
-                                    val conflict = viewModel.checkLocalModelPlayable(config.modelId)
-                                    if (conflict != null) {
-                                        trackPlayClick(AppActionTracker.OUTCOME_MODEL_DOWNLOADING)
-                                        messenger.show(conflict, FeedbackTone.ERROR)
+                            VoicePreview(
+                                inputText = inputText,
+                                onInputTextChange = { inputText = it },
+                                availableVoices = availableVoices,
+                                selectedVoice = selectedVoice,
+                                onVoiceSelected = { voice ->
+                                    AppActionTracker.previewVoiceSelected(
+                                        currentProvider.id,
+                                        TelemetryIds.voice(voice.voiceId, isKnown = { id ->
+                                            availableVoices.any { it.voiceId == id }
+                                        })
+                                    )
+                                    selectedVoice = voice
+                                },
+                                isPlaying = isPreviewPlaying,
+                                waveform = previewWaveform,
+                                onPlayClick = {
+                                    if (inputText.isBlank()) {
+                                        trackPlayClick(AppActionTracker.OUTCOME_EMPTY_TEXT)
+                                        messenger.show(emptyInputHint, FeedbackTone.ERROR)
                                         return@VoicePreview
                                     }
-                                }
 
-                                trackPlayClick(AppActionTracker.OUTCOME_STARTED)
-                                viewModel.playPreview(currentProvider.id, inputText, config)
-                            },
-                            onStopClick = {
-                                viewModel.stopPreview()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                                    val config = when (savedConfig) {
+                                        is AliyunBailianConfig -> {
+                                            val qwenConfig = savedConfig as? AliyunBailianConfig ?: AliyunBailianConfig()
+                                            qwenConfig.copy(voiceId = selectedVoice?.voiceId ?: qwenConfig.voiceId)
+                                        }
+                                        is VolcengineConfig -> {
+                                            val seedConfig = savedConfig as? VolcengineConfig ?: VolcengineConfig()
+                                            seedConfig.copy(voiceId = selectedVoice?.voiceId ?: seedConfig.voiceId)
+                                        }
+                                        is TencentCloudConfig -> {
+                                            val tencentConfig = savedConfig as? TencentCloudConfig ?: TencentCloudConfig()
+                                            tencentConfig.copy(voiceId = selectedVoice?.voiceId ?: tencentConfig.voiceId)
+                                        }
+                                        is AzureConfig -> {
+                                            val msConfig = savedConfig as? AzureConfig ?: AzureConfig()
+                                            msConfig.copy(voiceId = selectedVoice?.voiceId ?: msConfig.voiceId)
+                                        }
+                                        is XiaomiConfig -> {
+                                            val xmConfig = savedConfig as? XiaomiConfig ?: XiaomiConfig()
+                                            xmConfig.copy(voiceId = selectedVoice?.voiceId ?: xmConfig.voiceId)
+                                        }
+                                        is MiniMaxConfig -> {
+                                            val mmConfig = savedConfig as? MiniMaxConfig ?: MiniMaxConfig()
+                                            mmConfig.copy(voiceId = selectedVoice?.voiceId ?: mmConfig.voiceId)
+                                        }
+                                        is GoogleConfig -> {
+                                            val googleConfig = savedConfig as? GoogleConfig ?: GoogleConfig()
+                                            googleConfig.copy(voiceId = selectedVoice?.voiceId ?: googleConfig.voiceId)
+                                        }
+                                        is OpenAIConfig -> {
+                                            val openaiConfig = savedConfig as? OpenAIConfig ?: OpenAIConfig()
+                                            openaiConfig.copy(voiceId = selectedVoice?.voiceId ?: openaiConfig.voiceId)
+                                        }
+                                        is LocalModelConfig -> {
+                                            val lmConfig = savedConfig as? LocalModelConfig ?: LocalModelConfig()
+                                            lmConfig.copy(voiceId = selectedVoice?.voiceId ?: lmConfig.voiceId)
+                                        }
+                                        else -> savedConfig
+                                    }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                                    val isConfigured = when (config) {
+                                        is AliyunBailianConfig -> config.apiKey.isNotBlank()
+                                        is VolcengineConfig -> config.apiKey.isNotBlank()
+                                        is TencentCloudConfig -> config.appId.isNotBlank() &&
+                                                config.secretId.isNotBlank() &&
+                                                config.secretKey.isNotBlank()
+                                        is AzureConfig -> true
+                                        is XiaomiConfig -> config.apiKey.isNotBlank()
+                                        is MiniMaxConfig -> config.apiKey.isNotBlank()
+                                        is GoogleConfig -> config.apiKey.isNotBlank()
+                                        is OpenAIConfig -> config.apiKey.isNotBlank()
+                                        is LocalModelConfig -> config.modelId.isNotBlank() && LocalModelManager.isModelDownloaded(config.modelId)
+                                        else -> false
+                                    }
+
+                                    if (!isConfigured) {
+                                        // 本地模型：已选择模型但未下载 → 弹出下载确认对话框
+                                        if (config is LocalModelConfig && config.modelId.isNotBlank()) {
+                                            trackPlayClick(AppActionTracker.OUTCOME_MODEL_NEED_DOWNLOAD)
+                                            AppPageTracker.surfaceOpened(
+                                                AppPageTracker.SURFACE_MODEL_DOWNLOAD_CONFIRM,
+                                                AppPageTracker.SOURCE_PREVIEW
+                                            )
+                                            pendingLocalModelConfig = config
+                                        } else {
+                                            trackPlayClick(AppActionTracker.OUTCOME_NOT_CONFIGURED)
+                                            messenger.show(providerNotConfiguredHint, FeedbackTone.ERROR)
+                                            viewModel.openConfigSheet()
+                                        }
+                                        return@VoicePreview
+                                    }
+
+                                    // 本地模型下载中时阻止播放
+                                    if (config is LocalModelConfig) {
+                                        val conflict = viewModel.checkLocalModelPlayable(config.modelId)
+                                        if (conflict != null) {
+                                            trackPlayClick(AppActionTracker.OUTCOME_MODEL_DOWNLOADING)
+                                            messenger.show(conflict, FeedbackTone.ERROR)
+                                            return@VoicePreview
+                                        }
+                                    }
+
+                                    trackPlayClick(AppActionTracker.OUTCOME_STARTED)
+                                    viewModel.playPreview(currentProvider.id, inputText, config)
+                                },
+                                onStopClick = {
+                                    viewModel.stopPreview()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
                     }
                 }
             }
