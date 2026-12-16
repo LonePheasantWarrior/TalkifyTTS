@@ -47,8 +47,6 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -60,7 +58,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -116,9 +113,11 @@ import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandMark
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandTitle
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
 import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
+import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
+import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.startup.StartupState
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -133,8 +132,7 @@ fun MainScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val context = LocalContext.current
     val activity = context as? Activity
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val messenger = LocalAppMessenger.current
 
     // --- 启动流程状态管理 ---
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
@@ -162,6 +160,7 @@ fun MainScreen(
     }
 
     // 权限请求 Launcher
+    val permissionDeniedHint = stringResource(R.string.notification_permission_denied)
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -169,6 +168,10 @@ fun MainScreen(
             if (granted) AppActionTracker.ACTION_GRANTED else AppActionTracker.ACTION_DENIED
         )
         viewModel.onNotificationPermissionResult()
+        if (!granted) {
+            // 用户拒绝后补充后果说明，避免后台朗读无通知时误以为功能异常
+            messenger.show(permissionDeniedHint)
+        }
     }
 
     // --- 现有业务逻辑 ---
@@ -222,10 +225,8 @@ fun MainScreen(
 
     LaunchedEffect(previewError) {
         previewError?.let { msg ->
-            scope.launch {
-                snackbarHostState.showSnackbar(msg)
-            }
             viewModel.clearPreviewError()
+            messenger.show(msg, FeedbackTone.ERROR)
         }
     }
 
@@ -236,9 +237,7 @@ fun MainScreen(
         val progress = downloadProgress
         if (progress != null && progress.isCompleted) {
             val message = context.getString(R.string.model_download_complete, progress.displayName)
-            scope.launch {
-                snackbarHostState.showSnackbar(message)
-            }
+            messenger.show(message)
             viewModel.clearDownloadProgress()
             // 刷新配置版本以更新下拉菜单状态
             configVersion++
@@ -250,9 +249,7 @@ fun MainScreen(
             } else {
                 context.getString(R.string.model_download_failed_reason, progress.displayName, reason)
             }
-            scope.launch {
-                snackbarHostState.showSnackbar(message)
-            }
+            messenger.show(message, FeedbackTone.ERROR)
             viewModel.clearDownloadProgress()
         }
     }
@@ -428,7 +425,7 @@ fun MainScreen(
                 )
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { AppSnackbarHost(messenger) }
     ) { innerPadding ->
         val scrollState = rememberScrollState()
         TelemetryScrollObserver(scrollState)
@@ -598,9 +595,7 @@ fun MainScreen(
                             onPlayClick = {
                                 if (inputText.isBlank()) {
                                     trackPlayClick(AppActionTracker.OUTCOME_EMPTY_TEXT)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(emptyInputHint)
-                                    }
+                                    messenger.show(emptyInputHint, FeedbackTone.ERROR)
                                     return@VoicePreview
                                 }
 
@@ -670,9 +665,7 @@ fun MainScreen(
                                         pendingLocalModelConfig = config
                                     } else {
                                         trackPlayClick(AppActionTracker.OUTCOME_NOT_CONFIGURED)
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(providerNotConfiguredHint)
-                                        }
+                                        messenger.show(providerNotConfiguredHint, FeedbackTone.ERROR)
                                         viewModel.openConfigSheet()
                                     }
                                     return@VoicePreview
@@ -683,7 +676,7 @@ fun MainScreen(
                                     val conflict = viewModel.checkLocalModelPlayable(config.modelId)
                                     if (conflict != null) {
                                         trackPlayClick(AppActionTracker.OUTCOME_MODEL_DOWNLOADING)
-                                        scope.launch { snackbarHostState.showSnackbar(conflict) }
+                                        messenger.show(conflict, FeedbackTone.ERROR)
                                         return@VoicePreview
                                     }
                                 }
@@ -738,7 +731,7 @@ fun MainScreen(
         onDownloadRequested = { modelId ->
             val conflict = viewModel.startModelDownload(modelId)
             if (conflict != null) {
-                scope.launch { snackbarHostState.showSnackbar(conflict) }
+                messenger.show(conflict, FeedbackTone.ERROR)
             }
         }
     )
@@ -778,7 +771,7 @@ fun MainScreen(
                         pendingLocalModelConfig = null
                         val conflict = viewModel.startModelDownload(pendingConfig.modelId)
                         if (conflict != null) {
-                            scope.launch { snackbarHostState.showSnackbar(conflict) }
+                            messenger.show(conflict, FeedbackTone.ERROR)
                         }
                     }
                 ) {
@@ -849,9 +842,7 @@ fun MainScreen(
                             val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                             context.startActivity(intent)
                         } catch (_: Exception) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(batteryOpenFailed)
-                            }
+                            messenger.show(batteryOpenFailed, FeedbackTone.ERROR)
                         }
                     }
                     viewModel.onBatteryOptimizationResult()

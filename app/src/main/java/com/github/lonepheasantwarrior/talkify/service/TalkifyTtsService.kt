@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
@@ -24,7 +23,7 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigReposit
 import com.github.lonepheasantwarrior.talkify.domain.repository.MultiRoleRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.NotificationIds
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotificationHelper
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotifications
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.MultiRoleRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
@@ -94,9 +93,6 @@ class TalkifyTtsService : TextToSpeechService() {
 
     /** onStop/onDestroy 递增；用于关闭“准备阶段尚未登记 activeRequest”的取消窗口 */
     private val stopGeneration = java.util.concurrent.atomic.AtomicLong(0)
-
-    /** 最近一次回退/错误通知时间，避免连续段落刷屏 */
-    private val lastNoticeAt = HashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -170,14 +166,14 @@ class TalkifyTtsService : TextToSpeechService() {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     startForeground(
-                        NotificationIds.TTS_PLAYBACK,
-                        TalkifyNotificationHelper.buildForegroundWithNotification(this),
+                        NotificationIds.PLAYBACK,
+                        TalkifyNotifications.playbackForeground(this),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                     )
                 } else {
                     startForeground(
-                        NotificationIds.TTS_PLAYBACK,
-                        TalkifyNotificationHelper.buildForegroundWithNotification(this)
+                        NotificationIds.PLAYBACK,
+                        TalkifyNotifications.playbackForeground(this)
                     )
                 }
                 isForegroundServiceRunning = true
@@ -189,9 +185,7 @@ class TalkifyTtsService : TextToSpeechService() {
                     TtsLogger.w("Cannot start foreground service from background, continuing without foreground status")
                 } else {
                     TtsLogger.w("Failed to start foreground service: ${e.message}")
-                    TalkifyNotificationHelper.sendSystemNotification(
-                        this, getString(R.string.tts_error_foreground_service_failed)
-                    )
+                    notifyOnce("foreground_failed", getString(R.string.tts_error_foreground_service_failed))
                 }
                 isForegroundServiceRunning = false
             }
@@ -215,20 +209,13 @@ class TalkifyTtsService : TextToSpeechService() {
     private val foregroundIdleHandler = Handler(Looper.getMainLooper())
     private val exitForegroundRunnable = Runnable { exitForegroundState() }
 
-    /** 去重后的系统通知（同一 key 60s 内只发一次） */
+    /** 运行时提醒（同类 key 的限频由通知门面统一负责） */
     private fun notifyOnce(key: String, message: String) {
-        synchronized(lastNoticeAt) {
-            val now = SystemClock.elapsedRealtime()
-            val last = lastNoticeAt[key]
-            if (last != null && now - last < NOTICE_DEDUPE_MS) return
-            lastNoticeAt[key] = now
-        }
-        TalkifyNotificationHelper.sendSystemNotification(this, message)
+        TalkifyNotifications.notifyRuntimeAlert(this, key, message)
     }
 
     private companion object {
         const val FOREGROUND_IDLE_EXIT_DELAY_MS = 10_000L
-        const val NOTICE_DEDUPE_MS = 60_000L
         const val REQUEST_TIMEOUT_MS = 120_000L
 
         /** 框架 callback.stop() 先于 onStop() 回调服务，失败提交前等待停止信号落地。 */
@@ -615,12 +602,12 @@ class TalkifyTtsService : TextToSpeechService() {
                 SynthesisCallbackConsumer.Status.ERROR -> {
                     attempt.markError("synthesis_error", TtsTelemetryTracker.STAGE_SYNTHESIS)
                     consumer.fail(TextToSpeech.ERROR_SYNTHESIS)
+                    // 通知只给按错误码映射的安全文案，不透传供应商错误正文（可能含响应体/请求细节）
                     val message = if (profile != null) {
                         getString(R.string.multirole_error_synthesis_failed)
                     } else {
                         TtsErrorCode.getErrorMessage(
-                            TtsErrorCode.inferErrorCodeFromMessage(result.errorMessage.orEmpty()),
-                            result.errorMessage,
+                            TtsErrorCode.inferErrorCodeFromMessage(result.errorMessage.orEmpty())
                         )
                     }
                     notifyOnce("synthesis_error", message)

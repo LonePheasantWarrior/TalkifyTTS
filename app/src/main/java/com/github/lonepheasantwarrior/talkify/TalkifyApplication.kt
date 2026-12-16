@@ -6,8 +6,7 @@ import android.os.Bundle
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotificationChannel
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotificationHelper
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotifications
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryController
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 
@@ -28,7 +27,7 @@ class TalkifyApplication : Application() {
         // 遥测控制器是许可、队列、会话与前后台状态的唯一写入口：
         // 必须在进程创建时初始化，TTS 服务可在无 Activity 场景独立产生合成事件
         TelemetryController.initialize(this)
-        createNotificationChannels()
+        TalkifyNotifications.initialize(this)
         deleteLegacyTelemetryPrefs()
         observeAppForeground()
         trackCurrentActivity()
@@ -90,29 +89,4 @@ class TalkifyApplication : Application() {
         deleteSharedPreferences("talkify_tts_telemetry")
     }
 
-    /**
-     * 创建所有应用通知通道
-     *
-     * 在应用启动时预创建所有通知通道
-     * 确保后续发送通知时通道已存在
-     */
-    private fun createNotificationChannels() {
-        TtsLogger.d(TAG) { "Creating notification channels" }
-
-        TalkifyNotificationHelper.ensureNotificationChannel(
-            context = this,
-            channel = TalkifyNotificationChannel.TTS_PLAYBACK,
-            channelNameResId = R.string.notification_channel_name,
-            channelDescriptionResId = R.string.notification_channel_description
-        )
-
-        TalkifyNotificationHelper.ensureNotificationChannel(
-            context = this,
-            channel = TalkifyNotificationChannel.SYSTEM_NOTIFICATION,
-            channelNameResId = R.string.system_notification_channel_name,
-            channelDescriptionResId = R.string.system_notification_channel_description
-        )
-
-        TtsLogger.d(TAG) { "Notification channels created" }
-    }
 }

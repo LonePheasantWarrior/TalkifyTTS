@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -79,6 +78,9 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.Telem
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.update.UpdateChecker
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.ui.components.TelemetryScrollObserver
+import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
+import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.components.UpdateDialog
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandMark
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandTitle
@@ -103,6 +105,7 @@ fun AboutScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val messenger = LocalAppMessenger.current
 
     var showDonateSheet by remember { mutableStateOf(false) }
     var showDonateInstruction by remember { mutableStateOf<DonateChannel?>(null) }
@@ -111,6 +114,8 @@ fun AboutScreen(
     val githubUrl = stringResource(R.string.about_github_url)
     // 回调内取资源须用顶层 stringResource（组合期解析，配置变化安全）
     val qqClipboardLabel = stringResource(R.string.about_clipboard_qq_label)
+    val donateSaveFailedMessage = stringResource(R.string.donate_save_failed)
+    val qqGroupCopiedMessage = stringResource(R.string.about_qq_group_copied)
 
     val updateChecker = remember { UpdateChecker() }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -130,7 +135,7 @@ fun AboutScreen(
             if (success) {
                 showDonateInstruction = channel
             } else {
-                Toast.makeText(context, R.string.donate_save_failed, Toast.LENGTH_SHORT).show()
+                messenger.show(donateSaveFailedMessage, FeedbackTone.ERROR)
             }
         }
     }
@@ -141,6 +146,7 @@ fun AboutScreen(
     }
 
     Scaffold(
+        snackbarHost = { AppSnackbarHost(messenger) },
         topBar = {
             TopAppBar(
                 title = {
@@ -327,7 +333,7 @@ fun AboutScreen(
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         val clip = ClipData.newPlainText(qqClipboardLabel, qqGroupNumber)
                         clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, R.string.about_qq_group_copied, Toast.LENGTH_SHORT).show()
+                        messenger.show(qqGroupCopiedMessage)
                     },
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh

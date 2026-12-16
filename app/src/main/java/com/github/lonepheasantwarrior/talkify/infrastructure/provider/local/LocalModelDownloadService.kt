@@ -5,13 +5,11 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.os.SystemClock
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.github.lonepheasantwarrior.talkify.BuildConfig
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.NotificationIds
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.permission.PermissionChecker
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotifications
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelDownloadService.Companion.DISK_SPACE_HEADROOM_BYTES
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
@@ -70,16 +68,8 @@ class LocalModelDownloadService : Service() {
         /** 下载失败广播 Action */
         const val ACTION_DOWNLOAD_FAILED = "com.github.lonepheasantwarrior.talkify.DOWNLOAD_FAILED"
 
-        /** 通知 ID（全工程通知 ID 收敛于 [NotificationIds]，P1-14） */
-        private const val NOTIFICATION_ID = NotificationIds.MODEL_DOWNLOAD_PROGRESS
-
         /** 磁盘空间预检的安全余量（128MB），防写满用户分区（P2-I2） */
         private const val DISK_SPACE_HEADROOM_BYTES = 128L * 1024 * 1024
-
-        /** 通知通道 ID */
-        const val CHANNEL_ID = "talkify_model_download"
-        private const val CHANNEL_NAME = "模型下载"
-        private const val CHANNEL_DESC = "显示模型下载进度"
 
         /** OkHttp 超时配置 */
         private const val CONNECT_TIMEOUT = 30L
@@ -129,7 +119,6 @@ class LocalModelDownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
-        createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -141,7 +130,10 @@ class LocalModelDownloadService : Service() {
             // getForegroundService 语义等同 startForegroundService：targetSdk 31+ 要求
             // 服务启动后必须调用 startForeground，否则抛 ForegroundServiceDidNotStartInTimeException。
             // 进程被杀后残留的取消 PendingIntent 重建服务实例时，此分支可能是唯一入口
-            runCatching { startForeground(NOTIFICATION_ID, buildIdleForegroundNotification()) }
+            runCatching { startForeground(
+                NotificationIds.DOWNLOAD,
+                TalkifyNotifications.downloadIdleForegroundNotification(this)
+            ) }
                 .onFailure { TtsLogger.w("startForeground on cancel failed: ${it.message}", tag = TAG) }
             isCancelled.set(true)
             // 无在飞下载时取消分支不会有循环命中（下载循环才消费取消标志）：
@@ -181,13 +173,22 @@ class LocalModelDownloadService : Service() {
             val runningId = LocalModelManager.getDownloadingModelId()
             val runningName = runningId?.let { LocalModelRegistry.getModel(it)?.displayName }
                 ?: modelInfo.displayName
-            runCatching { startForeground(NOTIFICATION_ID, buildProgressNotification(runningName, lastProgress)) }
+            runCatching {
+                startForeground(
+                    NotificationIds.DOWNLOAD,
+                    TalkifyNotifications.downloadProgressNotification(
+                        this, runningName, lastProgress, buildCancelPendingIntent()
+                    )
+                )
+            }
             return START_NOT_STICKY
         }
 
         // 设为前台服务
-        val notification = buildProgressNotification(modelInfo.displayName, 0)
-        startForeground(NOTIFICATION_ID, notification)
+        val notification = TalkifyNotifications.downloadProgressNotification(
+            this, modelInfo.displayName, 0, buildCancelPendingIntent()
+        )
+        startForeground(NotificationIds.DOWNLOAD, notification)
 
         // 标记下载状态
         LocalModelManager.setDownloadingModelId(modelId)
@@ -259,17 +260,17 @@ class LocalModelDownloadService : Service() {
     private suspend fun downloadModel(modelInfo: com.github.lonepheasantwarrior.talkify.domain.model.LocalModelInfo) {
         val modelDir = LocalModelManager.getModelDownloadedDir(modelInfo.id)
         if (modelDir == null) {
-            onDownloadFailed(modelInfo, "无法创建模型目录", "dir_create")
+            onDownloadFailed(modelInfo, getString(R.string.model_download_error_dir_unavailable), "dir_create")
             return
         }
         if (!modelDir.exists() && !modelDir.mkdirs()) {
-            onDownloadFailed(modelInfo, "创建模型目录失败", "dir_create")
+            onDownloadFailed(modelInfo, getString(R.string.model_download_error_dir_create), "dir_create")
             return
         }
 
         // 磁盘空间预检：下载体积超出可用空间时提前失败，避免写满用户磁盘（P2-I2）
         if (!hasEnoughDiskSpace(modelDir, modelInfo.downloadSizeBytes)) {
-            onDownloadFailed(modelInfo, "磁盘空间不足，请清理后重试", "disk_space")
+            onDownloadFailed(modelInfo, getString(R.string.model_download_error_disk_space), "disk_space")
             cleanupPartialFiles(modelDir)
             return
         }
@@ -280,7 +281,7 @@ class LocalModelDownloadService : Service() {
             modelDir.deleteRecursively()
         }
         if (!modelDir.exists() && !modelDir.mkdirs()) {
-            onDownloadFailed(modelInfo, "创建模型目录失败", "dir_create")
+            onDownloadFailed(modelInfo, getString(R.string.model_download_error_dir_create), "dir_create")
             return
         }
 
@@ -311,7 +312,7 @@ class LocalModelDownloadService : Service() {
                 if (isCancelled.get()) {
                     onDownloadCancelled(modelInfo, modelDir)
                 } else {
-                    onDownloadFailed(modelInfo, "文件下载失败: $fileName", "file_download")
+                    onDownloadFailed(modelInfo, getString(R.string.model_download_error_file, fileName), "file_download")
                     cleanupPartialFiles(modelDir)
                 }
                 return
@@ -336,7 +337,7 @@ class LocalModelDownloadService : Service() {
                         if (isCancelled.get()) {
                             onDownloadCancelled(modelInfo, modelDir)
                         } else {
-                            onDownloadFailed(modelInfo, "归档资源下载失败: $archiveUrl", "archive_download")
+                            onDownloadFailed(modelInfo, getString(R.string.model_download_error_archive), "archive_download")
                             cleanupPartialFiles(modelDir)
                         }
                         return
@@ -350,7 +351,7 @@ class LocalModelDownloadService : Service() {
                         if (isCancelled.get()) {
                             onDownloadCancelled(modelInfo, modelDir)
                         } else {
-                            onDownloadFailed(modelInfo, "归档资源解压失败: $subDir", "archive_extract")
+                            onDownloadFailed(modelInfo, getString(R.string.model_download_error_extract, subDir), "archive_extract")
                             cleanupPartialFiles(modelDir)
                         }
                         return
@@ -365,7 +366,7 @@ class LocalModelDownloadService : Service() {
         // ========== 阶段切换：归档布局归一化 ==========
         if (modelInfo.archiveAssets.isNotEmpty()) {
             if (!normalizeArchiveLayout(modelDir, modelInfo)) {
-                onDownloadFailed(modelInfo, "归档解压布局异常，缺少必需文件", "archive_layout")
+                onDownloadFailed(modelInfo, getString(R.string.model_download_error_layout), "archive_layout")
                 cleanupPartialFiles(modelDir)
                 return
             }
@@ -381,7 +382,7 @@ class LocalModelDownloadService : Service() {
 
         // 验证所有文件完整性（downloadFileInfo + archiveAssets 解压产物）
         if (!verifyDownloadedFiles(modelDir, urlEntries, modelInfo.requiredLocalFiles)) {
-            onDownloadFailed(modelInfo, "模型文件校验失败，部分文件不完整", "file_verify")
+            onDownloadFailed(modelInfo, getString(R.string.model_download_error_verify), "file_verify")
             cleanupPartialFiles(modelDir)
             return
         }
@@ -389,7 +390,7 @@ class LocalModelDownloadService : Service() {
         // MD5 校验（占位，后续补充真实 MD5 值后启用）
         if (modelInfo.md5.isNotBlank()) {
             if (!verifyModelIntegrity(modelDir, modelInfo)) {
-                onDownloadFailed(modelInfo, "MD5 校验失败，模型文件可能已损坏", "md5_mismatch")
+                onDownloadFailed(modelInfo, getString(R.string.model_download_error_md5), "md5_mismatch")
                 cleanupPartialFiles(modelDir)
                 return
             }
@@ -712,112 +713,30 @@ class LocalModelDownloadService : Service() {
         return true
     }
 
-    // ==================== 通知管理 ====================
+    // ==================== 通知投递 ====================
 
-    private fun createNotificationChannel() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
-        val channel = android.app.NotificationChannel(
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            android.app.NotificationManager.IMPORTANCE_DEFAULT
-        )
-        channel.description = CHANNEL_DESC
-        channel.setShowBadge(false)
-        // 静音通知通道，避免下载进度更新时反复响铃
-        channel.setSound(null, null)
-        val manager = getSystemService(android.app.NotificationManager::class.java)
-        manager.createNotificationChannel(channel)
-    }
-
-    /**
-     * 权限守卫的通知发送
-     *
-     * API 33+ 通知需要运行时 POST_NOTIFICATIONS 权限（启动流程会引导授权）；
-     * 未授权时静默跳过——下载进度不依赖通知展示，不能因此中断下载。
-     * N13：权限判断收敛至 [PermissionChecker] 单点（与服务通知/系统通知同源）。
-     * MissingPermission：权限检查在该 Helper 内完成，lint 无法跨方法追踪，此处显式抑制
-     */
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun postNotification(notification: android.app.Notification) {
-        if (PermissionChecker.hasNotificationPermission(this)) {
-            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
-        } else {
-            TtsLogger.d("POST_NOTIFICATIONS not granted, skip download notification", tag = TAG)
-        }
-    }
-
-    /**
-     * 构建"取消动作合规占位"前台通知
-     *
-     * 取消 PendingIntent 直达时系统要求必须 startForeground；此通知仅作合规占位，
-     * 随后取消流程会将其移除
-     */
-    private fun buildIdleForegroundNotification(): android.app.Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.app_name))
-            .setSmallIcon(R.drawable.ic_tts_notification)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-    }
-
-    /** 打开应用主界面的 content PendingIntent（经包管理器解析，避免反向依赖 UI 层 Activity 类） */
-    private fun buildContentIntent(): PendingIntent {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        return PendingIntent.getActivity(
-            this,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun buildProgressNotification(displayName: String, progress: Int): android.app.Notification {
-        val cancel = Intent(this, LocalModelDownloadService::class.java).setAction(ACTION_CANCEL)
+    /** 通知栏"取消"动作：直达本服务的 ACTION_CANCEL 前台服务入口 */
+    private fun buildCancelPendingIntent(): PendingIntent {
+        val intent = Intent(this, LocalModelDownloadService::class.java).setAction(ACTION_CANCEL)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val cancelIntent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            PendingIntent.getForegroundService(this, 0, cancel, flags)
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 0, intent, flags)
         } else {
-            PendingIntent.getService(this, 0, cancel, flags)
+            PendingIntent.getService(this, 0, intent, flags)
         }
-
-        val title = getString(R.string.model_downloading_title, displayName)
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText("$progress%")
-            .setSmallIcon(R.drawable.ic_tts_notification)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(100, progress, false)
-            .addAction(0, getString(android.R.string.cancel), cancelIntent)
-            .setContentIntent(buildContentIntent())
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-    }
-
-    private fun buildVerifyingNotification(displayName: String): android.app.Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.model_downloading_verifying_title, displayName))
-            .setContentText(getString(R.string.model_downloading_verifying_hint))
-            .setSmallIcon(R.drawable.ic_tts_notification)
-            .setOngoing(true)
-            .setProgress(0, 0, true)  // 不确定进度条（旋转菊花）
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
     }
 
     private fun updateProgressNotification(displayName: String, progress: Int) {
         lastProgress = progress
-        val notification = buildProgressNotification(displayName, progress)
-        postNotification(notification)
+        val notification = TalkifyNotifications.downloadProgressNotification(
+            this, displayName, progress, buildCancelPendingIntent()
+        )
+        TalkifyNotifications.postDownloadNotification(this, notification)
     }
 
     private fun updateVerifyingNotification(displayName: String) {
-        val notification = buildVerifyingNotification(displayName)
-        postNotification(notification)
+        val notification = TalkifyNotifications.downloadVerifyingNotification(this, displayName)
+        TalkifyNotifications.postDownloadNotification(this, notification)
     }
 
     // ==================== 结果处理 ====================
@@ -832,18 +751,10 @@ class LocalModelDownloadService : Service() {
             progress = 100
         )
 
-        // 显示完成通知
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.model_download_complete, modelInfo.displayName))
-            .setContentText(getString(R.string.model_download_complete_hint))
-            .setSmallIcon(R.drawable.ic_tts_notification)
-            .setAutoCancel(true)
-            .setOngoing(false)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentIntent(buildContentIntent())
-            .build()
-
-        postNotification(notification)
+        val resultPosted = TalkifyNotifications.postDownloadNotification(
+            this,
+            TalkifyNotifications.downloadCompletedNotification(this, modelInfo.displayName)
+        )
 
         // 发送完成广播
         sendBroadcast(Intent(ACTION_DOWNLOAD_COMPLETED).apply {
@@ -851,7 +762,8 @@ class LocalModelDownloadService : Service() {
             setPackage(packageName)
         })
 
-        stopForeground(STOP_FOREGROUND_DETACH)
+        // 无通知权限时结果通知未落地，需移除前台占位进度通知，避免残留旧进度
+        stopForeground(if (resultPosted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
         // 延迟停止 Service，确保通知已渲染到系统
         scope.launch {
             kotlinx.coroutines.delay(500)
@@ -874,15 +786,10 @@ class LocalModelDownloadService : Service() {
             failureCode = failureCode
         )
 
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.model_download_failed_title))
-            .setContentText(reason)
-            .setSmallIcon(R.drawable.ic_tts_notification)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-
-        postNotification(notification)
+        val resultPosted = TalkifyNotifications.postDownloadNotification(
+            this,
+            TalkifyNotifications.downloadFailedNotification(this, modelInfo.displayName, reason)
+        )
 
         sendBroadcast(Intent(ACTION_DOWNLOAD_FAILED).apply {
             putExtra(EXTRA_MODEL_ID, modelInfo.id)
@@ -890,7 +797,7 @@ class LocalModelDownloadService : Service() {
             setPackage(packageName)
         })
 
-        stopForeground(STOP_FOREGROUND_DETACH)
+        stopForeground(if (resultPosted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -908,7 +815,7 @@ class LocalModelDownloadService : Service() {
         )
         cleanupPartialFiles(modelDir)
 
-        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+        TalkifyNotifications.cancelDownloadNotification(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

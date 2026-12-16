@@ -1,7 +1,7 @@
 package com.github.lonepheasantwarrior.talkify
 
 import android.os.Process
-import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotificationHelper
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.notification.TalkifyNotifications
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.CrashReporter
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
@@ -44,11 +44,8 @@ object TalkifyExceptionHandler : Thread.UncaughtExceptionHandler {
 
             val context = TalkifyAppHolder.getContext()
             if (context != null) {
-                // 发送崩溃通知，提示用户应用发生错误
-                TalkifyNotificationHelper.sendSystemNotification(
-                    context,
-                    context.getString(R.string.crash_notification_message)
-                )
+                // 崩溃提醒：独立通知槽位，不覆盖运行时错误提醒，每次崩溃都会提醒
+                TalkifyNotifications.notifyCrash(context)
             }
         } finally {
             // 交还必须无条件执行：通知/遥测链路任何一环抛出都不能让崩溃线程悬挂

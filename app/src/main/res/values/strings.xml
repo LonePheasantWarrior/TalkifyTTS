@@ -345,11 +345,17 @@
     <string name="update_no_release">暂无可用更新</string>
 
     <!-- 崩溃处理 -->
-    <string name="crash_notification_message">Talkify 发生错误，请点击查看详情</string>
+    <string name="crash_notification_message">Talkify 意外停止运行，点击重新打开应用</string>
+
+    <!-- 通知通道（唯一事实源：TalkifyNotificationChannel） -->
+    <string name="channel_playback_name">朗读服务</string>
+    <string name="channel_playback_description">显示正在进行的朗读服务状态</string>
+    <string name="channel_alerts_name">错误与提醒</string>
+    <string name="channel_alerts_description">朗读出错、回退提醒与崩溃提示</string>
+    <string name="channel_downloads_name">模型下载</string>
+    <string name="channel_downloads_description">显示本地模型下载进度与结果</string>
 
     <!-- 前台服务通知 -->
-    <string name="notification_channel_name">朗读服务</string>
-    <string name="notification_channel_description">显示正在进行的朗读服务状态</string>
     <string name="notification_title">Talkify 正在朗读</string>
     <string name="notification_text">点击打开应用</string>
 
@@ -416,11 +422,8 @@
     <string name="switch_option_on">开启</string>
     <string name="switch_option_off">关闭</string>
 
-    <!-- 系统通知 -->
-    <!-- 语境键：通道名与通知标题同文案但语义不同，保留两键（N19-k） -->
-    <string name="system_notification_channel_name">系统通知</string>
-    <string name="system_notification_channel_description">系统级的重要通知</string>
-    <string name="system_notification_title">系统通知</string>
+    <!-- 错误与提醒通知 -->
+    <string name="alert_notification_title">Talkify 提醒</string>
 
     <!-- 本地模型 -->
     <string name="model_select_label">选择模型</string>
@@ -431,9 +434,18 @@
     <string name="model_downloading_verifying_hint">正在校验模型文件…</string>
     <string name="model_download_complete">%1$s 下载完成</string>
     <string name="model_download_complete_hint">模型下载完成，可以开始使用</string>
-    <string name="model_download_failed_title">下载失败</string>
+    <string name="model_download_failed_notification_title">%1$s 下载失败</string>
     <string name="model_download_failed">%1$s 下载失败，请检查网络后重试</string>
     <string name="model_download_failed_reason">%1$s 下载失败：%2$s</string>
+    <string name="model_download_error_dir_unavailable">无法创建模型目录</string>
+    <string name="model_download_error_dir_create">创建模型目录失败</string>
+    <string name="model_download_error_disk_space">磁盘空间不足，请清理后重试</string>
+    <string name="model_download_error_file">文件下载失败：%1$s</string>
+    <string name="model_download_error_archive">归档资源下载失败</string>
+    <string name="model_download_error_extract">归档资源解压失败：%1$s</string>
+    <string name="model_download_error_layout">归档解压布局异常，缺少必需文件</string>
+    <string name="model_download_error_verify">模型文件校验失败，部分文件不完整</string>
+    <string name="model_download_error_md5">MD5 校验失败，模型文件可能已损坏</string>
     <string name="about_telemetry_toggle">匿名使用统计</string>
     <string name="about_telemetry_toggle_description">关闭后立即停止新的上报</string>
     <string name="model_size_unknown">大小未知</string>

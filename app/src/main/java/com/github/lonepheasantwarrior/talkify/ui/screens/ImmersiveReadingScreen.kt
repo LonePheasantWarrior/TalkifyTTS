@@ -59,8 +59,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -109,6 +107,8 @@ import com.github.lonepheasantwarrior.talkify.domain.model.multirole.VoiceRef
 import com.github.lonepheasantwarrior.talkify.domain.multirole.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
+import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
+import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingState
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.ImmersiveReadingViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole.VoiceLoadState
@@ -167,7 +167,7 @@ fun ImmersiveReadingScreen(
             viewModel.stopVoicePreview()
         }
     }
-    val snackbarHostState = remember { SnackbarHostState() }
+    val messenger = LocalAppMessenger.current
 
     var showSwitch by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ReadingProfile?>(null) }
@@ -192,11 +192,12 @@ fun ImmersiveReadingScreen(
         state.editingProfile?.providerId?.let(viewModel::loadVoices)
     }
 
-    LaunchedEffect(state.message) {
-        val message = state.message
-        if (message != null) {
-            snackbarHostState.showSnackbar(message)
-            viewModel.consumeMessage()
+    LaunchedEffect(state.feedback) {
+        val feedback = state.feedback
+        if (feedback != null) {
+            // 先消费再展示：离开页面时不会把已展示过的消息留在状态里，返回后重复弹出
+            viewModel.consumeFeedback()
+            messenger.show(feedback)
         }
     }
 
@@ -241,7 +242,7 @@ fun ImmersiveReadingScreen(
                     viewModel::saveDraft, managing, viewModel::discardChanges)
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { AppSnackbarHost(messenger) }
     ) { innerPadding ->
         Box(
             modifier = Modifier

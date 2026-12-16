@@ -3,6 +3,8 @@ package com.github.lonepheasantwarrior.talkify.ui.viewmodel.multirole
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackMessage
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
@@ -74,8 +76,7 @@ data class ImmersiveReadingState(
     val previewPlaying: Boolean = false,
     val previewSegmentStart: Int? = null,
     val voicePreviewPlayingId: String? = null,
-    val message: String? = null,
-    val messageIsError: Boolean = false,
+    val feedback: FeedbackMessage? = null,
 ) {
     val settings: MultiRoleSettings get() = storage.settings
     val editingProfile: ReadingProfile? get() = draft ?: settings.activeProfile()
@@ -240,8 +241,8 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { it.copy(validationIssues = emptyList()) }
     }
 
-    fun consumeMessage() {
-        _uiState.update { it.copy(message = null) }
+    fun consumeFeedback() {
+        _uiState.update { it.copy(feedback = null) }
     }
 
     fun setPreviewText(text: String) {
@@ -598,8 +599,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                         it.copy(
                             previewPlaying = stateCode == MultiRolePreviewPlayer.STATE_PLAYING,
                             previewSegmentStart = it.previewSegmentStart.takeIf { stateCode == MultiRolePreviewPlayer.STATE_PLAYING },
-                            message = message ?: it.message,
-                            messageIsError = message != null || it.messageIsError,
+                            feedback = message?.let { FeedbackMessage(it, FeedbackTone.ERROR) } ?: it.feedback,
                         )
                     }
                 }
@@ -724,7 +724,9 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun showMessage(message: String, error: Boolean) {
-        _uiState.update { it.copy(message = message, messageIsError = error) }
+        _uiState.update {
+            it.copy(feedback = FeedbackMessage(message, if (error) FeedbackTone.ERROR else FeedbackTone.NEUTRAL))
+        }
     }
 
     override fun onCleared() {
