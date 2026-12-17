@@ -10,11 +10,13 @@
 
 <p>
   <a href="https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-4F6BFF?style=for-the-badge&logo=android&logoColor=white" alt="下载最新版本" /></a>
+  <a href="https://gitee.com/LonePheasantWarrior/talkify/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Gitee-C71D23?style=for-the-badge&logo=gitee&logoColor=white" alt="从 Gitee 下载" /></a>
   <a href="doc/%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97.md"><img src="https://img.shields.io/badge/%E9%98%85%E8%AF%BB-%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3-24292F?style=for-the-badge" alt="开发文档" /></a>
 </p>
 
 <p>
   <img src="https://img.shields.io/github/v/release/LonePheasantWarrior/TalkifyTTS?style=flat-square&label=release&color=4F6BFF" alt="Release" />
+  <img src="https://img.shields.io/github/downloads/LonePheasantWarrior/TalkifyTTS/total?style=flat-square&label=downloads&color=4F6BFF&logo=github&logoColor=white" alt="GitHub Downloads" />
   <img src="https://img.shields.io/badge/License-MIT-4F6BFF?style=flat-square" alt="License" />
   <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.5-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
