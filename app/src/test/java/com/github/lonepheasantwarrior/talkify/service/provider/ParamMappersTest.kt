@@ -33,20 +33,33 @@ class ParamMappersTest {
     // ---- Volcengine ----
 
     @Test
-    fun `volcengine speech rate mapping`() {
-        assertEquals(-50, VolcengineParamMapper.convertSpeechRate(50f))
-        assertEquals(0, VolcengineParamMapper.convertSpeechRate(100f))
-        assertEquals(100, VolcengineParamMapper.convertSpeechRate(200f))
-        assertEquals(50, VolcengineParamMapper.convertSpeechRate(150f))
-        assertEquals(-25, VolcengineParamMapper.convertSpeechRate(75f))
+    fun `volcengine speed mapping clamps to api range`() {
+        assertEquals(0.5, VolcengineParamMapper.convertSpeed(50f), 1e-4)
+        assertEquals(1.0, VolcengineParamMapper.convertSpeed(100f), 1e-4)
+        assertEquals(2.0, VolcengineParamMapper.convertSpeed(200f), 1e-4)
+        assertEquals(1.5, VolcengineParamMapper.convertSpeed(150f), 1e-4)
+        assertEquals(0.75, VolcengineParamMapper.convertSpeed(75f), 1e-4)
+        assertEquals(0.5, VolcengineParamMapper.convertSpeed(0f), 1e-4)
+        assertEquals(2.0, VolcengineParamMapper.convertSpeed(250f), 1e-4)
     }
 
     @Test
-    fun `volcengine loudness mapping`() {
-        assertEquals(-50, VolcengineParamMapper.convertLoudnessRate(0.25f))
-        assertEquals(100, VolcengineParamMapper.convertLoudnessRate(1.0f))
-        assertEquals(0, VolcengineParamMapper.convertLoudnessRate(0.5f))
-        assertEquals(50, VolcengineParamMapper.convertLoudnessRate(0.75f))
+    fun `volcengine volume mapping stays within api range`() {
+        assertEquals(0.5, VolcengineParamMapper.convertVolume(0f), 1e-4)
+        assertEquals(0.75, VolcengineParamMapper.convertVolume(0.5f), 1e-4)
+        assertEquals(1.0, VolcengineParamMapper.convertVolume(1.0f), 1e-4)
+        assertEquals(1.0, VolcengineParamMapper.convertVolume(2.0f), 1e-4)
+    }
+
+    @Test
+    fun `volcengine pitch mapping converts multiplier to semitones`() {
+        assertEquals(0, VolcengineParamMapper.convertPitch(100f))
+        assertEquals(12, VolcengineParamMapper.convertPitch(200f))
+        assertEquals(-12, VolcengineParamMapper.convertPitch(50f))
+        assertEquals(6, VolcengineParamMapper.convertPitch(141.42f))
+        assertEquals(-6, VolcengineParamMapper.convertPitch(70.71f))
+        assertEquals(-12, VolcengineParamMapper.convertPitch(0f))
+        assertEquals(12, VolcengineParamMapper.convertPitch(400f))
     }
 
     // ---- Tencent ----

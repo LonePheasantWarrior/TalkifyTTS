@@ -11,42 +11,62 @@ import org.json.JSONObject
 internal object VolcengineErrorParser {
 
     /**
-     * 解析火山引擎错误响应体
+     * 解析火山引擎 3.0 错误响应体 / 流内 error 事件。
      *
-     * 优先取根节点/headers 节点的 message（Doubao 2.0 与 Legacy 两种结构），
-     * 其次按错误码映射为友好提示。
+     * 顶层 `event=error`，错误字段位于同级 `error` 对象：
+     * `{"event":"error","error":{"type":"...","code":"...","message":"...","param":...,"request_id":"..."}}`。
+     * 优先透出服务端 message；无 message 时按错误码/类型映射为友好中文提示。
      */
     fun parse(errorBody: String): String {
         return try {
             val json = JSONObject(errorBody)
-            // 优先尝试直接从根节点获取 message (Doubao 2.0 structure)
-            var message = json.optString("message", "")
+            val errorObject = json.optJSONObject("error")
+                ?: return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED)
+            val message = errorObject.optString("message", "")
+            if (message.isNotBlank()) return message
 
-            // 如果根节点没有，尝试从 header 获取 (Legacy structure)
-            val header = json.optJSONObject("header")
-            val code = header?.optInt("code", 0) ?: json.optInt("code", 0)
-
-            if (message.isBlank()) {
-                message = header?.optString("message", "") ?: ""
-            }
-
-            if (message.isNotBlank()) {
-                return message
-            }
-
-            // 能走到 here 的前提是 message 为空（非空已在上面提前 return），
-            // 分支内不再插值 $message（恒为空串，曾产出"参数错误： (code: …)"残缺文案，P2-B15）
-            when (code) {
-                45000030 -> "资源未授权：请在火山引擎控制台开通对应服务服务 (code: $code)"
-                45000001 -> "认证失败：请检查 App ID 和 Access Key 是否正确 (code: $code)"
-                45000002 -> "参数错误，请检查请求配置 (code: $code)"
-                45000003 -> "请求过于频繁，请稍后重试 (code: $code)"
-                45000004 -> "服务暂时不可用，请稍后重试 (code: $code)"
-                45000005 -> "余额不足：请充值后再试 (code: $code)"
-                else -> "语音合成失败 (code: $code)"
+            val code = errorObject.optString("code", "")
+            val type = errorObject.optString("type", "")
+            val hint = hintFor(code, type)
+            when {
+                hint.isNotBlank() && code.isNotBlank() -> "$hint (code: $code)"
+                hint.isNotBlank() -> hint
+                code.isNotBlank() -> "语音合成失败 (code: $code)"
+                else -> TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED)
             }
         } catch (_: Exception) {
             TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED)
+        }
+    }
+
+    /** 3.0 错误码/错误类型 → 中文指引（无法识别时返回空串） */
+    private fun hintFor(code: String, type: String): String = when (code) {
+        "invalid_api_key", "missing_api_key", "invalid_authorization_header", "unauthorized" ->
+            "认证失败：请检查 API Key 是否正确"
+        "insufficient_credits" -> "余额不足：请充值后再试"
+        "forbidden", "insufficient_permissions", "voice_access_denied", "model_access_denied" ->
+            "无权访问：请确认账号已开通对应服务或音色权限"
+        "invalid_voice_id" -> "音色 ID 无效：请选择 3.0 版本音色"
+        "voice_not_found" -> "音色不存在：请检查所选音色"
+        "invalid_voice_settings" -> "音色参数无效：请检查语速、音量或音调设置"
+        "unsupported_model" -> "当前接口不支持该模型：请检查模型 ID"
+        "model_not_found" -> "模型不存在：请检查模型 ID"
+        "pronunciation_dictionary_not_found" -> "发音词典不存在：请检查发音词典配置"
+        "rate_limit_exceeded", "concurrent_limit_exceeded" -> "请求过于频繁，请稍后重试"
+        "internal_error" -> "服务暂时不可用，请稍后重试"
+        "text_too_long" -> "文本过长，请缩短后重试"
+        "empty_text", "invalid_text", "invalid_parameters", "missing_required_field",
+        "invalid_output_format", "bad_request", "malformed_json", "invalid_content_type",
+        "request_too_large" -> "请求参数错误，请检查配置与文本内容"
+        else -> when (type) {
+            "authentication_error" -> "认证失败：请检查 API Key 是否正确"
+            "payment_required" -> "余额不足：请充值后再试"
+            "authorization_error" -> "无权访问：请确认账号已开通对应服务或音色权限"
+            "not_found" -> "资源不存在：请检查音色与模型 ID"
+            "rate_limit_error" -> "请求过于频繁，请稍后重试"
+            "validation_error", "invalid_request" -> "请求参数错误，请检查配置与文本内容"
+            "internal_error" -> "服务暂时不可用，请稍后重试"
+            else -> ""
         }
     }
 }

@@ -65,9 +65,10 @@ class VoiceOverrideContractTest {
             provider, "你好", config, SynthesisParams(voiceOverride = "role-voice")
         )
         assertEquals(
-            "role-voice",
-            bodyJson(request).getJSONObject("req_params").getString("speaker")
+            "/api/v3/text-to-speech/role-voice/streaming",
+            request.url.encodedPath
         )
+        assertEquals("你好", bodyJson(request).getString("text"))
     }
 
     @Test

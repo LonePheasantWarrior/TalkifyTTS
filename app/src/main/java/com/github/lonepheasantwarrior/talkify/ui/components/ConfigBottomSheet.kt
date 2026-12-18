@@ -472,6 +472,21 @@ private fun buildConfigItems(
                     )
                 )
             }
+            val styleLabel = getLabel("style_instruction")
+            if (styleLabel != null) {
+                items.add(
+                    ConfigItem(
+                        key = "style_instruction",
+                        label = styleLabel,
+                        value = config.styleInstruction,
+                        placeholder = context.getString(R.string.style_instruction_placeholder),
+                        supportingText = context.getString(R.string.style_instruction_hint),
+                        isDialogEditor = true,
+                        editorTitle = context.getString(R.string.style_instruction_edit_title),
+                        guideContent = context.getString(R.string.volcengine_style_instruction_guide_content)
+                    )
+                )
+            }
         }
         is TencentCloudConfig -> {
             val appIdLabel = getLabel("app_id")
@@ -855,11 +870,13 @@ private fun buildConfigFromItems(
         }
         is VolcengineConfig -> {
             val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
             VolcengineConfig(
                 apiKey = apiKey,
                 voiceId = voiceId,
                 apiUrl = apiUrl,
-                modelId = modelId
+                modelId = modelId,
+                styleInstruction = styleInstruction
             )
         }
         is TencentCloudConfig -> {

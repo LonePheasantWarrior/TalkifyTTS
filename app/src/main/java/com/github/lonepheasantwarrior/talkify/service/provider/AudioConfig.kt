@@ -33,10 +33,10 @@ data class AudioConfig(
         )
 
         /**
-         * 豆包语音合成 2.0 默认配置
-         * 参考火山引擎文档，音频采样率为 24000Hz
+         * 豆包语音合成 3.0 默认配置
+         * 参考火山引擎文档，输出 PCM 16-bit 24 kHz 单声道
          */
-        val SEED_TTS2 = AudioConfig(
+        val SEED_TTS3 = AudioConfig(
             sampleRate = 24000,
             audioFormat = AudioFormat.ENCODING_PCM_16BIT,
             channelCount = 1

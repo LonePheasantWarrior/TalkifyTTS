@@ -8,35 +8,51 @@ class ProviderErrorParsersTest {
     // ---- Volcengine ----
 
     @Test
-    fun `volcengine parses root level message`() {
-        val body = """{"code":1001,"message":"quota exceeded"}"""
-        assertEquals("quota exceeded", VolcengineErrorParser.parse(body))
+    fun `volcengine parses error event message`() {
+        val body = """
+            {"event":"error","error":{"type":"authentication_error","code":"invalid_api_key","message":"API key is invalid","param":null,"request_id":"req-1"}}
+        """.trimIndent()
+        assertEquals("API key is invalid", VolcengineErrorParser.parse(body))
     }
 
     @Test
-    fun `volcengine parses legacy header message`() {
-        val body = """{"header":{"code":1001,"message":"legacy msg"}}"""
-        assertEquals("legacy msg", VolcengineErrorParser.parse(body))
-    }
-
-    @Test
-    fun `volcengine maps known error code with empty message`() {
-        val body = """{"header":{"code":45000001}}"""
+    fun `volcengine maps error codes without message`() {
+        val auth = """{"event":"error","error":{"type":"authentication_error","code":"invalid_api_key","message":"","param":null,"request_id":"req-1"}}"""
         assertEquals(
-            "认证失败：请检查 App ID 和 Access Key 是否正确 (code: 45000001)",
-            VolcengineErrorParser.parse(body)
+            "认证失败：请检查 API Key 是否正确 (code: invalid_api_key)",
+            VolcengineErrorParser.parse(auth)
+        )
+
+        val rateLimit = """{"event":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"","param":null,"request_id":"req-2"}}"""
+        assertEquals(
+            "请求过于频繁，请稍后重试 (code: rate_limit_exceeded)",
+            VolcengineErrorParser.parse(rateLimit)
+        )
+
+        val voiceNotFound = """{"event":"error","error":{"type":"not_found","code":"voice_not_found","message":"","param":null,"request_id":"req-3"}}"""
+        assertEquals(
+            "音色不存在：请检查所选音色 (code: voice_not_found)",
+            VolcengineErrorParser.parse(voiceNotFound)
         )
     }
 
     @Test
-    fun `volcengine falls back to generic message for invalid json`() {
-        assertEquals("语音合成失败", VolcengineErrorParser.parse("not-a-json"))
+    fun `volcengine maps error type when code absent`() {
+        val body = """{"event":"error","error":{"type":"payment_required","message":""}}"""
+        assertEquals("余额不足：请充值后再试", VolcengineErrorParser.parse(body))
     }
 
     @Test
-    fun `volcengine unknown code includes original message`() {
-        val body = """{"code":99999,"message":"boom"}"""
-        assertEquals("boom", VolcengineErrorParser.parse(body))
+    fun `volcengine unknown error code falls back with code`() {
+        val body = """{"event":"error","error":{"type":"unknown_type","code":"unknown_code","message":""}}"""
+        assertEquals("语音合成失败 (code: unknown_code)", VolcengineErrorParser.parse(body))
+    }
+
+    @Test
+    fun `volcengine falls back to generic message for invalid json or missing error object`() {
+        assertEquals("语音合成失败", VolcengineErrorParser.parse("not-a-json"))
+        assertEquals("语音合成失败", VolcengineErrorParser.parse("""{"event":"error"}"""))
+        assertEquals("语音合成失败", VolcengineErrorParser.parse("""{"error":{"type":"unknown_type","message":""}}"""))
     }
 
     // ---- Google ----

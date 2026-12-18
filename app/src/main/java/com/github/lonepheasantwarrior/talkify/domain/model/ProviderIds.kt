@@ -7,7 +7,7 @@ package com.github.lonepheasantwarrior.talkify.domain.model
  *
  * 字段语义：
  * - [providerId]：供应商唯一标识符，如 "aliyunBailian"、"volcengine"，用于内部路由与持久化
- * - [defaultModelId]：该供应商的默认模型标识符，如 "qwen3-tts"、"seed-tts-2.0"
+ * - [defaultModelId]：该供应商的默认模型标识符，如 "qwen3-tts"、"doubao-seed-tts-3.0"
  * - [provider]：供应商展示名称，如 "阿里云百炼"、"火山引擎"
  */
 sealed class ProviderIds {
@@ -16,7 +16,7 @@ sealed class ProviderIds {
      */
     data object Volcengine : ProviderIds() {
         override val providerId: String = "volcengine"
-        override val defaultModelId: String = "seed-tts-2.0"
+        override val defaultModelId: String = "doubao-seed-tts-3.0"
         override val provider: String = "火山引擎"
     }
 
@@ -101,7 +101,7 @@ sealed class ProviderIds {
     abstract val providerId: String
 
     /**
-     * 该供应商的默认模型标识符（如 "qwen3-tts"、"seed-tts-2.0"）。
+     * 该供应商的默认模型标识符（如 "qwen3-tts"、"doubao-seed-tts-3.0"）。
      */
     abstract val defaultModelId: String
 

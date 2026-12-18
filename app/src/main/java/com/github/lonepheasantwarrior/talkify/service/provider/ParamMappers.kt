@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /**
@@ -34,22 +35,35 @@ internal object AzureParamMapper {
 
 internal object VolcengineParamMapper {
 
-    /** Android 语速 [0,200] → 火山 [-50, 100]，0 为默认 */
-    fun convertSpeechRate(androidRate: Float): Int {
-        return when {
-            androidRate <= 50f -> -50
-            androidRate >= 200f -> 100
-            else -> ((androidRate - 100f) / 100f * 100f).roundToInt()
-        }
+    private const val MIN_SPEED = 0.5
+    private const val MAX_SPEED = 2.0
+    private const val MIN_VOLUME = 0.5
+    private const val ANDROID_MAX_VOLUME = 1.0
+    private const val MIN_PITCH = -12
+    private const val MAX_PITCH = 12
+
+    /** Android 语速 [0,200] → 3.0 voice_settings.speed [0.5,2.0]，100 映射为 1.0 */
+    fun convertSpeed(androidRate: Float): Double {
+        return (androidRate / 100.0).coerceIn(MIN_SPEED, MAX_SPEED)
     }
 
-    /** Android 音量 [0,1] → 火山响度 [-50, 100]，0 为默认 */
-    fun convertLoudnessRate(androidVolume: Float): Int {
-        return when {
-            androidVolume <= 0.25f -> -50
-            androidVolume >= 1.0f -> 100
-            else -> ((androidVolume - 0.5f) / 0.5f * 100f).roundToInt()
-        }
+    /**
+     * Android 音量 [0,1] → 3.0 voice_settings.volume [0.5,1.0]，1.0 映射为默认 1.0。
+     * API 允许最高 2.0，应用侧保守映射到默认音量，保留衰减能力且不主动放大。
+     */
+    fun convertVolume(androidVolume: Float): Double {
+        val clamped = androidVolume.coerceIn(0f, ANDROID_MAX_VOLUME.toFloat()).toDouble()
+        return MIN_VOLUME + clamped * (ANDROID_MAX_VOLUME - MIN_VOLUME)
+    }
+
+    /**
+     * Android 音调 [0,200]（倍率，100=原调）→ 3.0 voice_settings.pitch 半音 [-12,12]。
+     * 采用对数映射：2 倍频（200）对应升八度 +12 半音，0.5 倍频（50）对应降八度 -12 半音。
+     */
+    fun convertPitch(androidPitch: Float): Int {
+        val ratio = (androidPitch / 100f).coerceAtLeast(0.01f).toDouble()
+        val semitones = 12.0 * ln(ratio) / ln(2.0)
+        return semitones.roundToInt().coerceIn(MIN_PITCH, MAX_PITCH)
     }
 }
 

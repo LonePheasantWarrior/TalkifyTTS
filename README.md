@@ -51,7 +51,7 @@
 | 供应商 | 默认模型 | 音色与特点 | 语言 |
 |:---|:---|:---|:---|
 | 微软 Azure | `microsoft-tts` | 45 种音色，无需 API Key | 中、英、日、韩、法、德、西等 |
-| [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `seed-tts-2.0` | 多场景音色，人声自然 | 中、英 |
+| [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `doubao-seed-tts-3.0` | 69 种 3.0 音色，支持风格指令 | 中、英 |
 | [腾讯云](https://console.cloud.tencent.com/cam/capi) | `tencent-tts` | 48 种音色（超自然 / 大模型 / 精品） | 中、英 |
 | [阿里云百炼](https://bailian.console.aliyun.com/) | `qwen3-tts-flash` | 48 种音色，多语种 | 中、英、日、韩、德、法、西等 |
 | [MiniMax](https://platform.minimaxi.com/) | `speech-2.8-turbo` | 32 kHz 高采样率，WebSocket 流式 | 中、英 |

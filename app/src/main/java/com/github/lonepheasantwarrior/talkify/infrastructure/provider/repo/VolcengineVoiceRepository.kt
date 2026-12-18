@@ -8,6 +8,6 @@ class VolcengineVoiceRepository(
     context: Context
 ) : BaseXmlVoiceRepository(
     context = context,
-    xmlResId = R.xml.volcengine_seed_tts2_voices,
+    xmlResId = R.xml.volcengine_seed_tts3_voices,
     expectedProviderId = ProviderIds.Volcengine.providerId
 )

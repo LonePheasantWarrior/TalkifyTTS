@@ -10,10 +10,9 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
-import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
-import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineErrorParser
 import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineParamMapper
+import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,37 +21,54 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.UUID
 
 /**
- * 火山引擎 - 豆包语音合成 2.0 供应商实现
+ * 火山引擎 - 豆包语音合成 3.0 供应商实现
  *
- * 继承 [HttpStreamingTtsProvider]，基于 OkHttp 实现 HTTP 流式音频合成（NDJSON 流）。
- * 分块调度、取消、错误分类等通用逻辑由基类提供。
+ * 继承 [HttpStreamingTtsProvider]，基于 OkHttp 调用豆包语音 3.0 HTTP 单向流式接口：
+ * `POST /api/v3/text-to-speech/{voice_id}/streaming`。
+ * 响应为 JSONL 事件流（`ready` / `audio` / `alignment` / `final` / `error`），
+ * 音频事件携带 Base64 编码的 PCM 分片；分块调度、取消、错误分类等通用逻辑由基类提供。
+ *
+ * 请求要点：
+ * - 认证：`X-Api-Key` 请求头；`X-Request-Id` 随机 UUID 便于排查
+ * - 模型：请求体 `model_id`，默认 [DEFAULT_MODEL_ID]
+ * - 输出：PCM 16-bit 24 kHz 单声道（[AudioConfig.SEED_TTS3]），与系统 TTS 管道零转换对接
+ * - 表达：`voice_settings` 的 speed / volume / pitch / instructions（风格指令）
+ * - 阅读场景关闭 Markdown 解析与行内语音标签，按原文逐字朗读
  *
  * 供应商 ID：volcengine
  * 供应商：火山引擎
- * API 文档：https://www.volcengine.com/docs/6561/1598757
+ * API 模型：doubao-seed-tts-3.0
+ * API 文档：https://docs.volcengine.com/docs/zh/doubao-voice/seed-tts-3-0-http-streaming
  */
 class VolcengineProvider : HttpStreamingTtsProvider() {
 
     companion object {
-        const val DEFAULT_API_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+        const val DEFAULT_API_URL = VolcengineRequestBuilder.DEFAULT_API_URL
+        const val DEFAULT_MODEL_ID = VolcengineRequestBuilder.DEFAULT_MODEL_ID
+        const val FALLBACK_VOICE_ID = "multi_female_tuanzi_v3_uranus_bigtts"
     }
 
     override val chunkMaxLength: Int = 300
 
     override val configLabels: Map<String, Int> = mapOf(
-        "api_key" to R.string.api_key_label
+        "api_key" to R.string.api_key_label,
+        "style_instruction" to R.string.label_style_instruction
     )
 
     override val supportedLanguages: Array<String> = arrayOf("zho", "eng")
 
-    override val fallbackVoiceId: String = "zh_female_vv_uranus_bigtts"
+    override val fallbackVoiceId: String = FALLBACK_VOICE_ID
 
     override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.volcengine_seed_tts2_voices)
+        loadVoiceIdsFromXml(R.xml.volcengine_seed_tts3_voices)
     }
 
     override fun getProviderId(): String = ProviderIds.Volcengine.providerId
@@ -63,18 +79,23 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
 
     override fun getDefaultModelId(): String = ProviderIds.Volcengine.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.SEED_TTS2
+    override fun getAudioConfig(): AudioConfig = AudioConfig.SEED_TTS3
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.SEED_TTS2)
+    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.SEED_TTS3)
+
+    override fun getEffectiveModelId(config: BaseProviderConfig): String {
+        val configured = (config as? VolcengineConfig)?.modelId.orEmpty()
+        return resolveModelId(configured)
+    }
 
     override fun validateConfig(config: BaseProviderConfig): String? {
         if (config !is VolcengineConfig) {
             return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
         }
-        if (config.apiKey.isEmpty()) {
+        if (config.apiKey.isBlank()) {
             return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
         }
         // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
@@ -88,60 +109,27 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
         params: SynthesisParams
     ): Request {
         val volcConfig = config as VolcengineConfig
-        val configuredVoice = if (volcConfig.voiceId.isNotEmpty()) {
-            extractRealVoiceName(volcConfig.voiceId) ?: volcConfig.voiceId
-        } else {
-            voiceIds.firstOrNull() ?: fallbackVoiceId
-        }
-        val voiceId = resolveRequestVoiceId(configuredVoice, params)
-
-        val speechRate = VolcengineParamMapper.convertSpeechRate(params.speechRate)
-        logDebug("ttsSpeechRate: ${params.speechRate}, seedSpeechRate: $speechRate")
-
-        val loudnessRate = VolcengineParamMapper.convertLoudnessRate(params.volume)
-        logDebug("ttsLoudnessRate: ${params.volume}, seedLoudnessRate: $loudnessRate")
-
-        // 构建 additions 参数
-        val additions = JSONObject().apply {
-            // 按 SynthesisRequest 报告的语言显式设置语种；未知语言不传该参数，
-            // 由服务端自动检测（此前硬编码 "zh" 使英文朗读被强制按中文处理，P1-3）
-            explicitLanguage(params.language)?.let { put("explicit_language", it) }
-            // 禁用 markdown 过滤
-            put("disable_markdown_filter", true)
-        }
-
-        // 构建请求体
-        val requestBody = JSONObject().apply {
-            put("user", JSONObject().apply {
-                // 安装级稳定 uid（此前每请求随机时间戳，服务端画像/限流维度失效，P2-B15）
-                put("uid", "talkify_user")
-            })
-            put("req_params", JSONObject().apply {
-                put("text", text)
-                put("speaker", voiceId)
-                put("audio_params", JSONObject().apply {
-                    put("format", "pcm")
-                    put("sample_rate", getAudioConfig().sampleRate)
-                    put("speech_rate", speechRate)
-                    put("loudness_rate", loudnessRate)
-                })
-                put("additions", additions.toString())
-            })
-        }
+        val voiceId = resolveVoiceId(volcConfig, params)
+        val effectiveModel = resolveModelId(volcConfig.modelId)
+        val endpoint = VolcengineRequestBuilder.buildEndpoint(volcConfig.apiUrl, voiceId)
+        val requestBody = VolcengineRequestBuilder.buildBody(
+            text = text,
+            modelId = effectiveModel,
+            languageCode = VolcengineRequestBuilder.languageCode(params.language),
+            audioConfig = getAudioConfig(),
+            params = params,
+            styleInstruction = volcConfig.styleInstruction
+        )
 
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val body = requestBody.toString().toRequestBody(mediaType)
 
-        val effectiveApiUrl = volcConfig.apiUrl.ifBlank { DEFAULT_API_URL }
-        val effectiveResourceId = volcConfig.modelId.ifBlank { getDefaultModelId() }
-
         val request = Request.Builder()
-            .url(effectiveApiUrl)
+            .url(endpoint)
             .post(body)
-            .header("x-api-key", volcConfig.apiKey)
-            .header("X-Api-Resource-Id", effectiveResourceId)
+            .header("X-Api-Key", volcConfig.apiKey)
             .header("Content-Type", "application/json")
-            .header("Connection", "keep-alive")
+            .header("X-Request-Id", UUID.randomUUID().toString())
             .build()
 
         logDebug("HTTP Request URL: ${request.url}")
@@ -151,7 +139,7 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
     }
 
     /**
-     * 处理流式响应（NDJSON 格式：每行一个 JSON 对象）
+     * 处理流式响应（JSONL：每行一个带顶层 `event` 字段的 JSON 对象）
      */
     override suspend fun processStreamResponse(
         response: Response,
@@ -167,6 +155,7 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
         }
 
         var hasError = false
+        var sawFinal = false
 
         try {
             body.source().use { source ->
@@ -174,51 +163,48 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank()) continue
 
-                    try {
-                        val json = JSONObject(line)
-                        val code = json.optInt("code", 0)
+                    when (val event = VolcengineStreamParser.parse(line)) {
+                        null -> logError("Failed to parse JSON: $line")
 
-                        when {
-                            // 音频数据
-                            code == 0 && json.has("data") -> {
-                                val data = json.getString("data")
-                                if (data.isNotBlank()) {
-                                    val audioData = Base64.decode(data, Base64.DEFAULT)
-                                    if (audioData.isNotEmpty()) {
-                                        emitAudio(audioData, listener)
-                                        logDebug("Received audio data: ${audioData.size} bytes")
-                                    }
+                        is VolcengineStreamParser.Event.Ready -> {
+                            logDebug("Stream ready: session_id=${event.sessionId}")
+                        }
+
+                        is VolcengineStreamParser.Event.Audio -> {
+                            if (event.base64.isBlank()) continue
+                            try {
+                                val audioData = Base64.decode(event.base64, Base64.DEFAULT)
+                                if (audioData.isNotEmpty()) {
+                                    emitAudio(audioData, listener)
+                                    logDebug("Received audio data: ${audioData.size} bytes")
                                 }
-                            }
-
-                            // 句子信息（可选）
-                            code == 0 && json.has("sentence") -> {
-                                logDebug("Sentence data: ${json.optString("sentence")}")
-                            }
-
-                            // 合成完成
-                            code == 20000000 -> {
-                                if (json.has("usage")) {
-                                    logDebug("Usage info: ${json.optJSONObject("usage")}")
-                                }
-                                logDebug("Chunk $chunkIndex synthesis finished")
-                                break
-                            }
-
-                            // 错误
-                            code > 0 -> {
-                                val errMsg = json.optString("message")
-                                logError("API error: code=$code, message=$errMsg")
-                                hasError = true
-                                withContext(Dispatchers.Main) {
-                                    listener.onError(errMsg)
-                                }
-                                break
+                            } catch (e: IllegalArgumentException) {
+                                logError("Failed to decode audio base64", e)
                             }
                         }
-                    } catch (e: Exception) {
-                        logError("Failed to parse JSON: $line", e)
-                        // 继续处理下一行，不中断
+
+                        VolcengineStreamParser.Event.Alignment -> {
+                            logDebug("Alignment event ignored (subtitle disabled)")
+                        }
+
+                        is VolcengineStreamParser.Event.Final -> {
+                            logDebug("Chunk $chunkIndex synthesis finished: reason=${event.reason}")
+                            sawFinal = true
+                            break
+                        }
+
+                        is VolcengineStreamParser.Event.Error -> {
+                            logError("API error: code=${event.code}, type=${event.type}, message=${event.message}")
+                            hasError = true
+                            withContext(Dispatchers.Main) {
+                                listener.onError(event.message)
+                            }
+                            break
+                        }
+
+                        is VolcengineStreamParser.Event.Ignored -> {
+                            logDebug("Ignored stream event: ${event.event}")
+                        }
                     }
                 }
             }
@@ -232,14 +218,13 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
             throw e
         }
 
-        return !hasError
-    }
+        if (!hasError && !sawFinal) {
+            // 规范要求以 final 事件收尾；流提前断开视为失败，避免交付残缺音频却静默成功
+            logError("Chunk $chunkIndex stream ended without final event")
+            hasError = true
+        }
 
-    /** 映射为豆包 `explicit_language` 取值；不支持的语言返回 null（服务端自动检测） */
-    private fun explicitLanguage(language: String?): String? = when (language?.lowercase(Locale.US)) {
-        "zh", "zho", "chi" -> "zh"
-        "en", "eng" -> "en"
-        else -> null
+        return !hasError
     }
 
     override fun mapHttpError(errorBody: String): String {
@@ -252,5 +237,134 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
 
     override fun createDefaultConfig(): BaseProviderConfig {
         return VolcengineConfig()
+    }
+
+    /** 解析生效音色：请求级覆盖优先；配置为空时回落 3.0 预置首个音色 */
+    private fun resolveVoiceId(config: VolcengineConfig, params: SynthesisParams): String {
+        val configured = config.voiceId.trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { extractRealVoiceName(it) ?: it }
+            ?: voiceIds.firstOrNull()
+            ?: fallbackVoiceId
+        return resolveRequestVoiceId(configured, params)
+    }
+
+    /** 解析生效模型：配置为空时回落 3.0 默认模型 */
+    private fun resolveModelId(configured: String): String {
+        return configured.trim().ifEmpty { getDefaultModelId() }
+    }
+}
+
+/**
+ * 火山引擎 3.0 HTTP 流式请求构建（纯函数，便于单元测试）
+ */
+internal object VolcengineRequestBuilder {
+
+    const val DEFAULT_API_URL = "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming"
+
+    const val DEFAULT_MODEL_ID = "doubao-seed-tts-3.0"
+
+    private const val VOICE_ID_PLACEHOLDER = "{voice_id}"
+
+    /**
+     * 构建请求端点。
+     *
+     * 自定义地址支持三种写法：
+     * - 含 `{voice_id}` 占位符：按路径段编码替换（默认模板即此形式）
+     * - 已以 `/streaming` 结尾：视为完整端点直接使用
+     * - 其他基础地址：追加 `/{voice_id}/streaming`
+     */
+    fun buildEndpoint(apiUrl: String, voiceId: String): String {
+        val template = apiUrl.trim().ifEmpty { DEFAULT_API_URL }
+        val encodedVoiceId = URLEncoder.encode(voiceId, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        return when {
+            template.contains(VOICE_ID_PLACEHOLDER) -> template.replace(VOICE_ID_PLACEHOLDER, encodedVoiceId)
+            template.endsWith("/streaming") -> template
+            else -> "${template.trimEnd('/')}/$encodedVoiceId/streaming"
+        }
+    }
+
+    /** 映射 Android/系统语言标记到 3.0 `language_code`；不支持的语言返回 null（由服务端自动识别） */
+    fun languageCode(language: String?): String? {
+        val base = language?.trim()?.lowercase(Locale.US)
+            ?.substringBefore('-')
+            ?.substringBefore('_')
+            ?: return null
+        return when (base) {
+            "zh", "zho", "chi", "cmn" -> "zh"
+            "yue" -> "yue"
+            "en", "eng" -> "en"
+            else -> null
+        }
+    }
+
+    fun buildBody(
+        text: String,
+        modelId: String,
+        languageCode: String?,
+        audioConfig: AudioConfig,
+        params: SynthesisParams,
+        styleInstruction: String,
+    ): JSONObject = JSONObject().apply {
+        put("text", text)
+        put("model_id", modelId)
+        if (languageCode != null) {
+            put("language_code", languageCode)
+        }
+        put("output_format", JSONObject().apply {
+            put("format", "pcm")
+            put("sample_rate", audioConfig.sampleRate)
+        })
+        put("voice_settings", JSONObject().apply {
+            put("speed", VolcengineParamMapper.convertSpeed(params.speechRate))
+            put("volume", VolcengineParamMapper.convertVolume(params.volume))
+            put("pitch", VolcengineParamMapper.convertPitch(params.pitch))
+            val instruction = styleInstruction.trim()
+            if (instruction.isNotEmpty()) {
+                put("instructions", JSONArray().put(instruction))
+            }
+        })
+        // 阅读场景按原文朗读：关闭 Markdown 解析与行内语音标签，避免正文被当作标记处理
+        put("enable_markdown_filter", false)
+        put("enable_inline_tag", false)
+    }
+}
+
+/**
+ * 火山引擎 3.0 JSONL 响应事件解析（纯函数）
+ */
+internal object VolcengineStreamParser {
+
+    sealed interface Event {
+        data class Ready(val sessionId: String) : Event
+        data class Audio(val base64: String) : Event
+        data object Alignment : Event
+        data class Final(val reason: String) : Event
+        data class Error(val code: String, val type: String, val message: String) : Event
+        data class Ignored(val event: String) : Event
+    }
+
+    /** 解析单行 JSONL；非法 JSON 返回 null */
+    fun parse(line: String): Event? {
+        val json = try {
+            JSONObject(line)
+        } catch (_: Exception) {
+            return null
+        }
+        return when (json.optString("event")) {
+            "ready" -> Event.Ready(json.optString("session_id"))
+            "audio" -> Event.Audio(json.optString("audio"))
+            "alignment" -> Event.Alignment
+            "final" -> Event.Final(json.optString("reason"))
+            "error" -> {
+                val errorObject = json.optJSONObject("error")
+                Event.Error(
+                    code = errorObject?.optString("code").orEmpty(),
+                    type = errorObject?.optString("type").orEmpty(),
+                    message = VolcengineErrorParser.parse(line)
+                )
+            }
+            else -> Event.Ignored(json.optString("event"))
+        }
     }
 }
