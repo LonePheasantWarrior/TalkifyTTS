@@ -21,9 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
@@ -78,10 +78,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
-import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
@@ -90,8 +89,11 @@ import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.permission.PermissionChecker
@@ -100,7 +102,6 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPref
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
-import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.AliyunBailianConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.AliyunBailianVoiceRepository
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
@@ -114,16 +115,16 @@ import com.github.lonepheasantwarrior.talkify.ui.components.ProviderSelector
 import com.github.lonepheasantwarrior.talkify.ui.components.TelemetryScrollObserver
 import com.github.lonepheasantwarrior.talkify.ui.components.UpdateDialog
 import com.github.lonepheasantwarrior.talkify.ui.components.VoicePreview
+import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
+import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
-import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandMark
 import com.github.lonepheasantwarrior.talkify.ui.theme.SharedKeyBrandTitle
 import com.github.lonepheasantwarrior.talkify.ui.theme.TalkifyMotion
 import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
+import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
-import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
-import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
-import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.startup.StartupState
 
@@ -263,8 +264,37 @@ fun MainScreen(
         }
     }
 
-    var availableVoices by remember { mutableStateOf<List<VoiceInfo>>(emptyList()) }
-    var selectedVoice by remember { mutableStateOf<VoiceInfo?>(null) }
+    val providerApi = remember(currentProvider.id) {
+        TtsProviderFactory.createProvider(currentProvider.id)
+    }
+
+    // 该实例用于配置元数据和试听前置校验：切换供应商或离开组合时归还资源
+    DisposableEffect(providerApi) {
+        onDispose {
+            try {
+                providerApi?.release()
+            } catch (e: Exception) {
+                TtsLogger.w("MainScreen: provider release failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    // 试听与配置面板共享仓储，按 providerId 记忆：MainScreen body 订阅了预览波形等高频状态
+    // （预览播放期约 30 次重组/秒），实参表达式直接内联会让每次重组都构造全新仓储
+    // 并重跑一遍构造期迁移扫描
+    val configRepository = remember(currentProvider.id) {
+        getConfigRepository(currentProvider.id)
+    }
+    val voiceRepository = remember(currentProvider.id) {
+        getVoiceRepository(currentProvider.id)
+    }
+
+    var savedConfig by remember(currentProvider.id) {
+        mutableStateOf(configRepository.getConfig(currentProvider.id))
+    }
+
+    var availableVoices by remember(currentProvider.id) { mutableStateOf<List<VoiceInfo>>(emptyList()) }
+    var selectedVoice by remember(currentProvider.id) { mutableStateOf<VoiceInfo?>(null) }
 
     val sampleTexts = stringArrayResource(R.array.demo_texts)
     val defaultInputText = remember(sampleTexts) {
@@ -273,29 +303,29 @@ fun MainScreen(
     var inputText by rememberSaveable { mutableStateOf(defaultInputText) }
     val isConfigSheetOpen by viewModel.isConfigSheetOpen.collectAsStateWithLifecycle()
 
+    fun classifyVoice(id: String, privateIds: Boolean = savedConfig.hasPrivateVoiceIds) =
+        TelemetryIds.voice(id, isKnown = { candidate -> availableVoices.any { it.voiceId == candidate } },
+            forcedCustom = privateIds)
+
     // 预览"播放"按钮点击埋点（含被拦截的分支，构成完整漏斗）；
     // 音色先经白名单分类，避免自定义声音 ID 原样外传
     val trackPlayClick: (String) -> Unit = { outcome ->
         val selectedVoiceId = selectedVoice?.voiceId.orEmpty()
         AppActionTracker.previewPlayClick(
             currentProvider.id,
-            TelemetryIds.voice(selectedVoiceId, isKnown = { id -> availableVoices.any { it.voiceId == id } }),
+            classifyVoice(selectedVoiceId),
             inputText.length,
             outcome
         )
-    }
-
-    var savedConfig by remember(currentProvider.id) {
-        mutableStateOf(getConfigRepository(currentProvider.id).getConfig(currentProvider.id))
     }
 
     // 本地模型下载确认对话框状态
     var pendingLocalModelConfig by remember { mutableStateOf<LocalModelConfig?>(null) }
 
     LaunchedEffect(currentProvider, configVersion) {
-        val freshConfig = getConfigRepository(currentProvider.id).getConfig(currentProvider.id)
+        val freshConfig = configRepository.getConfig(currentProvider.id)
         savedConfig = freshConfig
-        val voices = getVoiceRepository(currentProvider.id)
+        val voices = voiceRepository
             .voicesFor(currentProvider, freshConfig.modelId)
         availableVoices = voices
         selectedVoice = voices.find { it.voiceId == freshConfig.voiceId } ?: voices.firstOrNull()
@@ -610,12 +640,13 @@ fun MainScreen(
                                 onInputTextChange = { inputText = it },
                                 availableVoices = availableVoices,
                                 selectedVoice = selectedVoice,
+                                onBrowseVoices = if (voiceRepository is SearchableVoiceRepository) {
+                                    viewModel::openConfigSheet
+                                } else null,
                                 onVoiceSelected = { voice ->
                                     AppActionTracker.previewVoiceSelected(
                                         currentProvider.id,
-                                        TelemetryIds.voice(voice.voiceId, isKnown = { id ->
-                                            availableVoices.any { it.voiceId == id }
-                                        })
+                                        classifyVoice(voice.voiceId)
                                     )
                                     selectedVoice = voice
                                 },
@@ -628,61 +659,21 @@ fun MainScreen(
                                         return@VoicePreview
                                     }
 
-                                    val config = when (savedConfig) {
-                                        is AliyunBailianConfig -> {
-                                            val qwenConfig = savedConfig as? AliyunBailianConfig ?: AliyunBailianConfig()
-                                            qwenConfig.copy(voiceId = selectedVoice?.voiceId ?: qwenConfig.voiceId)
-                                        }
-                                        is VolcengineConfig -> {
-                                            val seedConfig = savedConfig as? VolcengineConfig ?: VolcengineConfig()
-                                            seedConfig.copy(voiceId = selectedVoice?.voiceId ?: seedConfig.voiceId)
-                                        }
-                                        is TencentCloudConfig -> {
-                                            val tencentConfig = savedConfig as? TencentCloudConfig ?: TencentCloudConfig()
-                                            tencentConfig.copy(voiceId = selectedVoice?.voiceId ?: tencentConfig.voiceId)
-                                        }
-                                        is AzureConfig -> {
-                                            val msConfig = savedConfig as? AzureConfig ?: AzureConfig()
-                                            msConfig.copy(voiceId = selectedVoice?.voiceId ?: msConfig.voiceId)
-                                        }
-                                        is XiaomiConfig -> {
-                                            val xmConfig = savedConfig as? XiaomiConfig ?: XiaomiConfig()
-                                            xmConfig.copy(voiceId = selectedVoice?.voiceId ?: xmConfig.voiceId)
-                                        }
-                                        is MiniMaxConfig -> {
-                                            val mmConfig = savedConfig as? MiniMaxConfig ?: MiniMaxConfig()
-                                            mmConfig.copy(voiceId = selectedVoice?.voiceId ?: mmConfig.voiceId)
-                                        }
-                                        is GoogleConfig -> {
-                                            val googleConfig = savedConfig as? GoogleConfig ?: GoogleConfig()
-                                            googleConfig.copy(voiceId = selectedVoice?.voiceId ?: googleConfig.voiceId)
-                                        }
-                                        is OpenAIConfig -> {
-                                            val openaiConfig = savedConfig as? OpenAIConfig ?: OpenAIConfig()
-                                            openaiConfig.copy(voiceId = selectedVoice?.voiceId ?: openaiConfig.voiceId)
-                                        }
-                                        is LocalModelConfig -> {
-                                            val lmConfig = savedConfig as? LocalModelConfig ?: LocalModelConfig()
-                                            lmConfig.copy(voiceId = selectedVoice?.voiceId ?: lmConfig.voiceId)
-                                        }
-                                        else -> savedConfig
+                                    val voiceId = selectedVoice?.voiceId ?: savedConfig.voiceId
+                                    val config = when (val saved = savedConfig) {
+                                        is AliyunBailianConfig -> saved.copy(voiceId = voiceId)
+                                        is VolcengineConfig -> saved.copy(voiceId = voiceId)
+                                        is TencentCloudConfig -> saved.copy(voiceId = voiceId)
+                                        is AzureConfig -> saved.copy(voiceId = voiceId)
+                                        is XiaomiConfig -> saved.copy(voiceId = voiceId)
+                                        is MiniMaxConfig -> saved.copy(voiceId = voiceId)
+                                        is GoogleConfig -> saved.copy(voiceId = voiceId)
+                                        is FishAudioConfig -> saved.copy(voiceId = voiceId)
+                                        is OpenAIConfig -> saved.copy(voiceId = voiceId)
+                                        is LocalModelConfig -> saved.copy(voiceId = voiceId)
+                                        else -> saved
                                     }
-
-                                    val isConfigured = when (config) {
-                                        is AliyunBailianConfig -> config.apiKey.isNotBlank()
-                                        is VolcengineConfig -> config.apiKey.isNotBlank()
-                                        is TencentCloudConfig -> config.appId.isNotBlank() &&
-                                                config.secretId.isNotBlank() &&
-                                                config.secretKey.isNotBlank()
-                                        is AzureConfig -> true
-                                        is XiaomiConfig -> config.apiKey.isNotBlank()
-                                        is MiniMaxConfig -> config.apiKey.isNotBlank()
-                                        is GoogleConfig -> config.apiKey.isNotBlank()
-                                        is OpenAIConfig -> config.apiKey.isNotBlank()
-                                        is LocalModelConfig -> config.modelId.isNotBlank() && LocalModelManager.isModelDownloaded(config.modelId)
-                                        else -> false
-                                    }
-
+                                    val isConfigured = providerApi?.isConfigured(config) == true
                                     if (!isConfigured) {
                                         // 本地模型：已选择模型但未下载 → 弹出下载确认对话框
                                         if (config is LocalModelConfig && config.modelId.isNotBlank()) {
@@ -727,27 +718,16 @@ fun MainScreen(
         }
     }
 
-    // 抽屉依赖的仓储按 providerId 记忆：MainScreen body 订阅了预览波形等高频状态
-    // （预览播放期约 30 次重组/秒），实参表达式直接内联会让每次重组都构造全新仓储
-    // 并重跑一遍构造期迁移扫描
-    val sheetConfigRepository = remember(currentProvider.id) {
-        getConfigRepository(currentProvider.id)
-    }
-    val sheetVoiceRepository = remember(currentProvider.id) {
-        getVoiceRepository(currentProvider.id)
-    }
-
     ConfigBottomSheet(
+        provider = providerApi,
         onConfigSaved = {
-            val freshConfig = getConfigRepository(currentProvider.id).getConfig(currentProvider.id)
+            val freshConfig = configRepository.getConfig(currentProvider.id)
             AppActionTracker.configSaved(
                 currentProvider.id,
                 isLocalModel = freshConfig is LocalModelConfig,
                 hasCustomApiUrl = freshConfig.apiUrl.isNotBlank() && freshConfig !is LocalModelConfig,
                 hasCustomModelId = freshConfig.modelId.isNotBlank() && freshConfig !is LocalModelConfig,
-                voiceId = TelemetryIds.voice(freshConfig.voiceId, isKnown = { id ->
-                    availableVoices.any { it.voiceId == id }
-                })
+                voiceId = classifyVoice(freshConfig.voiceId, freshConfig.hasPrivateVoiceIds)
             )
             savedConfig = freshConfig
             configVersion++
@@ -756,8 +736,8 @@ fun MainScreen(
         onDismiss = { viewModel.closeConfigSheet() },
         downloadProgress = downloadProgress,
         currentProvider = currentProvider,
-        configRepository = sheetConfigRepository,
-        voiceRepository = sheetVoiceRepository,
+        configRepository = configRepository,
+        voiceRepository = voiceRepository,
         onDownloadRequested = { modelId ->
             val conflict = viewModel.startModelDownload(modelId)
             if (conflict != null) {

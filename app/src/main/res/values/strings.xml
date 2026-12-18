@@ -437,4 +437,19 @@
     <string name="model_status_downloading">[下载中…]</string>
     <string name="model_status_error">[错误]</string>
     <string name="model_not_downloaded">[未下载]</string>
+    <string name="online_voice_settings">在线音色设置</string>
+    <string name="online_voice_hint">在「在线音色设置」中填写密钥并保存音色，即可在这里试听。</string>
+    <string name="fish_key_first">请先输入 API Key 再选择音色</string>
+    <string name="fish_browse">浏览 Fish Audio 音色</string>
+    <string name="fish_search">搜索音色或粘贴音色 ID</string>
+    <string name="fish_mine">工作区</string>
+    <string name="fish_online">在线</string>
+    <string name="fish_saved">已保存</string>
+    <string name="fish_load_error">无法加载音色，请检查网络后重试</string>
+    <string name="fish_auth_error">请检查 API Key 和工作区权限</string>
+    <string name="fish_missing">音色不存在或无访问权限</string>
+    <string name="fish_rate_limit">请求过于频繁，请稍后重试</string>
+    <string name="fish_retry">重试</string>
+    <string name="fish_prev">上一页</string>
+    <string name="fish_next">下一页</string>
 </resources>

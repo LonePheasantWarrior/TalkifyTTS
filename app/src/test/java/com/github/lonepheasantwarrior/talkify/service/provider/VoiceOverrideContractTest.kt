@@ -1,11 +1,13 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.MiniMaxProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.OpenAIProvider
@@ -44,6 +46,31 @@ class VoiceOverrideContractTest {
         val buffer = Buffer()
         request.body?.writeTo(buffer)
         return JSONObject(buffer.readUtf8())
+    }
+
+    @Test
+    fun `fish uses engine header and per-segment reference without modifying config`() {
+        val provider = FishAudioProvider()
+        val config = FishAudioConfig(apiKey = "token", voiceId = "narrator", modelId = "s3-pro-free")
+        val request = buildRequest(provider, "测试", config, SynthesisParams(
+            speechRate = 230f, volume = 0.5f, voiceOverride = "role::zho"
+        ))
+        assertEquals("https://api.fish.audio/v1/tts/stream/with-timestamp", request.url.toString())
+        assertEquals("Bearer token", request.header("Authorization"))
+        assertEquals("s3-pro-free", request.header("model"))
+        val body = bodyJson(request)
+        assertEquals("role", body.getString("reference_id"))
+        assertEquals("pcm", body.getString("format"))
+        assertEquals(24000, body.getInt("sample_rate"))
+        assertEquals(2.0, body.getJSONObject("prosody").getDouble("speed"), 0.0)
+        assertEquals(-6.02, body.getJSONObject("prosody").getDouble("volume"), 0.01)
+        val normal = buildRequest(provider, "测试", config.copy(modelId = ""), SynthesisParams())
+        assertEquals("s3-pro", normal.header("model"))
+        assertEquals("narrator", bodyJson(normal).getString("reference_id"))
+        val discovery = provider.discoveryFor(config)
+        assertTrue(discovery.isVoiceIdCorrect(discovery.getDefaultVoiceId("zho", null, null, config.voiceId)))
+        assertTrue(!discovery.isVoiceIdCorrect("narrator::zho"))
+        assertTrue(config.hasPrivateVoiceIds)
     }
 
     @Test

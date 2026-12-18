@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -70,6 +71,7 @@ fun VoicePreview(
     waveform: FloatArray = FloatArray(0),
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
+    onBrowseVoices: (() -> Unit)? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -103,17 +105,25 @@ fun VoicePreview(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Text(
-                text = stringResource(R.string.select_voice),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.select_voice),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onBrowseVoices != null) {
+                    TextButton(onClick = onBrowseVoices) { Text(stringResource(R.string.online_voice_settings)) }
+                }
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             if (availableVoices.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.no_voices_available),
+                    text = stringResource(
+                        if (onBrowseVoices == null) R.string.no_voices_available else R.string.online_voice_hint
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp)

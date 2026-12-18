@@ -562,6 +562,7 @@ class TalkifyTtsService : TextToSpeechService() {
                 TelemetryIds.voice(
                     providerInstance.getEffectiveVoiceId(config),
                     discovery::isVoiceIdCorrect,
+                    forcedCustom = config.hasPrivateVoiceIds,
                 )
             }
             attempt.updateMetadata(model, voice)

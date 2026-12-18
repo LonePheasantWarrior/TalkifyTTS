@@ -44,3 +44,12 @@ interface VoiceRepository {
     suspend fun voicesFor(provider: TtsProvider, modelId: String): List<VoiceInfo> =
         catalogFor(provider).voicesFor(modelId)
 }
+
+/** 目录浏览是显式的联网操作，与普通读取已保存音色的路径分离。 */
+interface SearchableVoiceRepository : VoiceRepository {
+    suspend fun search(key: String, query: String, mine: Boolean, page: Int): VoicePage
+}
+
+data class VoicePage(val voices: List<VoiceInfo>, val hasNext: Boolean)
+
+class VoiceLookupException(val status: Int) : Exception()

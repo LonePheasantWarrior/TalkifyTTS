@@ -175,6 +175,7 @@ class TtsPreviewPlayer(
             TelemetryIds.voice(
                 provider.getEffectiveVoiceId(config, params.voiceOverride),
                 discovery::isVoiceIdCorrect,
+                forcedCustom = config.hasPrivateVoiceIds,
             ),
             text.length
         )

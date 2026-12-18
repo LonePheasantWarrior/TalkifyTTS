@@ -6,7 +6,7 @@
 
 <p><strong>把大模型声音装进你的阅读软件</strong></p>
 
-<p>一款 Android 系统级 TTS 引擎。安装一次，即可在 Legado（开源阅读）、Google Play 图书等任意支持 TTS 的应用中，使用 8 家云端大模型与本地离线音色朗读。</p>
+<p>一款 Android 系统级 TTS 引擎。安装一次，即可在 Legado（开源阅读）、Google Play 图书等任意支持 TTS 的应用中，使用 9 家云端语音服务与本地离线音色朗读。</p>
 
 <p>
   <a href="https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-4F6BFF?style=for-the-badge&logo=android&logoColor=white" alt="下载最新版本" /></a>
@@ -40,7 +40,7 @@
 | 能力 | 说明 |
 |:---|:---|
 | **开箱即用** | Azure 43 种音色无需 API Key；本地模型下载后断网可用。 |
-| **8 家云端大模型** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI，随时切换。 |
+| **9 家云端语音服务** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI、Fish Audio，随时切换。 |
 | **本地离线合成** | ZipVoice-Distill（sherpa-onnx）内置 12 个中文音色，约 200 MB 按需下载，合成不上传、无调用费用。 |
 | **沉浸式朗读** | 自动区分旁白、对白、应答，按角色分配音色，支持小说与对话稿。 |
 | **流式低延迟** | 边合成边播放，长文分块预取；前台服务与权限引导保障后台连续朗读。 |
@@ -58,8 +58,11 @@
 | [小米 MiMo](https://api.xiaomimimo.com/) | `mimo-v2.5-tts` | OpenAI API 兼容 | 中、英 |
 | [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |
 | [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
+| [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 
 点击供应商名称可前往控制台获取凭据。Google Gemini 在中国大陆无法直连，可在应用内配置 HTTP / SOCKS 代理或自定义 API 地址。
+
+**Fish Audio**：在供应商配置中填写 API Key，点击「浏览 Fish Audio 音色」，按名称搜索、切换到「工作区」或粘贴 32 位音色 ID，选中后保存。默认模型 `s3-pro` 使用 API 余额；免费额度请选 `s3-pro-free`。试听和沉浸式配音使用最近选中的音色及其同页音色。要添加更多音色，重新打开配置选声并保存；切换到「已保存」可直接改选，无需重新请求目录。更换或清空密钥会清除旧目录。
 
 **关于本地引擎**：ZipVoice-Distill（sherpa-onnx，int8，24 kHz）按句流式合成，模型约 200 MB，首次使用时由应用引导下载，不增加 APK 体积；下载源自动使用加速链路（GitHub：`ghfast.top` → `gh-proxy.com` → 源站；Hugging Face：`hf-mirror.com` → `huggingface.co`）。模型权重基于 Emilia 数据集训练（CC-BY-NC-4.0），仅供个人学习等非商业用途。
 

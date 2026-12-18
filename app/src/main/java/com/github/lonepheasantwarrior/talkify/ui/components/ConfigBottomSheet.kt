@@ -11,12 +11,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,9 +30,8 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
-import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.ConfigItem
+import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LanguageBoost
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
@@ -46,7 +44,10 @@ import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
@@ -54,7 +55,6 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPa
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
-import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
 
@@ -85,6 +85,7 @@ fun ConfigBottomSheet(
     isOpen: Boolean,
     onDismiss: () -> Unit,
     currentProvider: TtsProvider,
+    provider: TtsProviderApi?,
     configRepository: ProviderConfigRepository,
     voiceRepository: VoiceRepository,
     onConfigSaved: (() -> Unit)? = null,
@@ -111,21 +112,6 @@ fun ConfigBottomSheet(
         configRepository.getConfig(currentProvider.id)
     }
 
-    val provider = remember(currentProvider.id) {
-        TtsProviderFactory.createProvider(currentProvider.id)
-    }
-
-    // 该实例仅用于配置项标签/默认配置元数据：切换供应商或离开组合时归还资源
-    DisposableEffect(provider) {
-        onDispose {
-            try {
-                provider?.release()
-            } catch (e: Exception) {
-                TtsLogger.w("ConfigBottomSheet: provider release failed: ${e.javaClass.simpleName}")
-            }
-        }
-    }
-
     val defaultConfig = remember(currentProvider.id) {
         // 工厂返回 null 属异常数据（注册表与展示列表失同步），
         // 组合期抛异常会直接崩溃整个界面，降级为可恢复的空配置
@@ -137,45 +123,7 @@ fun ConfigBottomSheet(
     }
 
     val configForEdit: BaseProviderConfig = remember(savedConfig, defaultConfig) {
-        when (defaultConfig) {
-            is AliyunBailianConfig -> {
-                val qwenSaved = savedConfig as? AliyunBailianConfig
-                qwenSaved ?: defaultConfig
-            }
-            is VolcengineConfig -> {
-                val seedSaved = savedConfig as? VolcengineConfig
-                seedSaved ?: defaultConfig
-            }
-            is TencentCloudConfig -> {
-                val tencentSaved = savedConfig as? TencentCloudConfig
-                tencentSaved ?: defaultConfig
-            }
-            is AzureConfig -> {
-                val msSaved = savedConfig as? AzureConfig
-                msSaved ?: defaultConfig
-            }
-            is XiaomiConfig -> {
-                val mmSaved = savedConfig as? XiaomiConfig
-                mmSaved ?: defaultConfig
-            }
-            is MiniMaxConfig -> {
-                val mmSaved = savedConfig as? MiniMaxConfig
-                mmSaved ?: defaultConfig
-            }
-            is GoogleConfig -> {
-                val googleSaved = savedConfig as? GoogleConfig
-                googleSaved ?: defaultConfig
-            }
-            is OpenAIConfig -> {
-                val openaiSaved = savedConfig as? OpenAIConfig
-                openaiSaved ?: defaultConfig
-            }
-            is LocalModelConfig -> {
-                val localSaved = savedConfig as? LocalModelConfig
-                localSaved ?: defaultConfig
-            }
-            else -> defaultConfig
-        }
+        savedConfig.takeIf { defaultConfig.javaClass.isInstance(it) } ?: defaultConfig
     }
 
     val getLabel: (String) -> String? = remember(provider) {
@@ -194,6 +142,7 @@ fun ConfigBottomSheet(
     val isLocalModel = configForEdit is LocalModelConfig
     val advancedItemKeys = remember(isLocalModel, configForEdit) {
         when {
+            configForEdit is FishAudioConfig -> emptySet()
             isLocalModel -> setOf("api_url")
             configForEdit is GoogleConfig -> GoogleConfig.ADVANCED_ITEM_KEYS
             configForEdit is OpenAIConfig -> OpenAIConfig.ADVANCED_ITEM_KEYS
@@ -228,6 +177,9 @@ fun ConfigBottomSheet(
         }
     }
 
+    val fishKey = if (configForEdit is FishAudioConfig && isOpen) {
+        configItems.first { it.key == "api_key" }.value.trim()
+    } else null
     val modelIdForVoices = configItems.firstOrNull { it.key == "model_id" }?.value.orEmpty()
     val compatibleVoices = catalog.voicesFor(modelIdForVoices)
     // 派生选择不覆盖原值，切回原模型可恢复原选择。
@@ -274,9 +226,28 @@ fun ConfigBottomSheet(
                     providerName = currentProvider.name,
                     configItems = editorItems,
                     availableVoices = compatibleVoices,
+                    canSave = fishKey.isNullOrBlank() ||
+                        editorItems.any { it.key == "voice_id" && it.value.isNotBlank() },
+                    voiceEditor = if (fishKey != null && voiceRepository is SearchableVoiceRepository) {
+                        { item, change ->
+                            FishVoiceSelector(
+                                repository = voiceRepository,
+                                apiKey = fishKey,
+                                selected = catalog[item.value],
+                                savedVoices = catalog.voices,
+                                onSelect = { voice, page ->
+                                    catalog = FishAudioConfig.mergeSelection(voice, page, catalog)
+                                    change(voice.voiceId)
+                                },
+                            )
+                        }
+                    } else null,
                     onItemValueChange = { changedItem, newValue ->
+                        val resetVoices = fishKey != null && changedItem.key == "api_key" && newValue.trim() != fishKey
+                        if (resetVoices) catalog = VoiceCatalog(emptyList())
                         configItems = configItems.map { item ->
                             when {
+                                resetVoices && item.key == "voice_id" -> item.copy(value = "")
                                 item.key == changedItem.key -> item.copy(value = newValue)
                                 // 自定义声音 ID 输入联动：声音选择即时切换为"自定义"展示
                                 changedItem.key == "custom_voice_id" && item.key == "voice_id" ->
@@ -289,7 +260,7 @@ fun ConfigBottomSheet(
                         }
                     },
                     onSaveClick = {
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
                         if (newConfig is LocalModelConfig) {
                             val modelId = newConfig.modelId
                             val modelInfo = LocalModelRegistry.getModel(modelId)
@@ -371,7 +342,7 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 先保存配置（与主保存共用已应用模型兼容回退的编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         // 触发下载
@@ -396,7 +367,7 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 仅保存配置，不下载（与主保存共用同一编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         onDismiss()
@@ -456,7 +427,14 @@ private fun buildConfigItems(
 
     // 模型 ID（仅当供应商支持自定义且非 LocalModel 时展示，placeholder 显示默认值）
     // LocalModel 的模型选择在 when 分支中以 dropdown 形式处理
-    if (config !is LocalModelConfig && defaultModelId.isNotEmpty()) {
+    if (config is FishAudioConfig) {
+        items.add(ConfigItem(
+            key = "model_id",
+            label = context.getString(R.string.model_select_label),
+            value = config.modelId.ifBlank { defaultModelId },
+            dropdownOptions = FishAudioConfig.models.map { it to it },
+        ))
+    } else if (config !is LocalModelConfig && defaultModelId.isNotEmpty()) {
         val modelIdLabel = getLabel("model_id")
         if (modelIdLabel != null) {
             items.add(
@@ -471,6 +449,9 @@ private fun buildConfigItems(
     }
 
     when (config) {
+        is FishAudioConfig -> items.add(
+            ConfigItem("api_key", context.getString(R.string.api_key_label), config.apiKey, isPassword = true)
+        )
         is AliyunBailianConfig -> {
             val label = getLabel("api_key")
             if (label != null) {
@@ -876,13 +857,20 @@ private fun buildConfigItems(
 
 private fun buildConfigFromItems(
     items: List<ConfigItem>,
-    defaultConfig: BaseProviderConfig
+    defaultConfig: BaseProviderConfig,
+    catalog: VoiceCatalog,
 ): BaseProviderConfig {
     val voiceId = items.find { it.key == "voice_id" }?.value ?: defaultConfig.voiceId
     val apiUrl = items.find { it.key == "api_url" }?.value ?: ""
     val modelId = items.find { it.key == "model_id" }?.value ?: ""
 
     return when (defaultConfig) {
+        is FishAudioConfig -> FishAudioConfig(
+            apiKey = items.first { it.key == "api_key" }.value.trim(),
+            voiceId = voiceId,
+            modelId = modelId.takeUnless { it == ProviderIds.FishAudio.defaultModelId }.orEmpty(),
+            voiceSnapshot = lazyOf(catalog.voices),
+        )
         is AliyunBailianConfig -> {
             val apiKey = items.find { it.key == "api_key" }?.value ?: ""
             AliyunBailianConfig(

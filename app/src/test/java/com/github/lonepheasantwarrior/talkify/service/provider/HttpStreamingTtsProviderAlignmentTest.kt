@@ -150,7 +150,7 @@ class HttpStreamingTtsProviderAlignmentTest {
         private val failExplicitly: Boolean = false,
     ) : HttpStreamingTtsProvider(callbackDispatcher = Dispatchers.Unconfined) {
 
-        val baseClient get() = sharedOkHttpClient
+        val baseClient get() = super.httpClientFor(TestConfig())
 
         val errorsSent = CountDownLatch(1)
         override val chunkMaxLength: Int = 3

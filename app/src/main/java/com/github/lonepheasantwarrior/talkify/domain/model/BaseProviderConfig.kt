@@ -15,7 +15,10 @@ package com.github.lonepheasantwarrior.talkify.domain.model
  */
 abstract class BaseProviderConfig(
     open val voiceId: String = "",
-)
+) {
+    /** 动态目录可能包含账户私有 ID；可发现不等于可原样上报。 */
+    open val hasPrivateVoiceIds: Boolean get() = false
+}
 
 /** 支持自定义 API 地址的供应商配置 */
 interface ApiUrlConfigurable {

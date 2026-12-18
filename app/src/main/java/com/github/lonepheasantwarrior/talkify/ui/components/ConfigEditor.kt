@@ -96,7 +96,9 @@ fun ConfigEditor(
     onVoiceSelected: (VoiceInfo) -> Unit,
     modifier: Modifier = Modifier,
     advancedItemKeys: Set<String> = setOf("api_url", "model_id"),
-    downloadingModelProgress: DownloadProgress? = null
+    downloadingModelProgress: DownloadProgress? = null,
+    canSave: Boolean = true,
+    voiceEditor: (@Composable (ConfigItem, (String) -> Unit) -> Unit)? = null,
 ) {
     var localConfigItems by remember(configItems) { mutableStateOf(configItems) }
     var isModified by remember { mutableStateOf(false) }
@@ -129,18 +131,23 @@ fun ConfigEditor(
             // 基础配置项
             regularItems.forEach { item ->
                 AnimatedConfigItem(item = item, allItems = localConfigItems) {
-                    ConfigItemEditor(
-                        item = item,
-                        availableVoices = availableVoices,
-                        onValueChange = { newValue ->
-                            localConfigItems = localConfigItems.map {
-                                if (it.key == item.key) it.copy(value = newValue) else it
-                            }
-                            isModified = true
-                            onItemValueChange(item, newValue)
-                        },
-                        onVoiceSelected = onVoiceSelected
-                    )
+                    val change: (String) -> Unit = { newValue ->
+                        localConfigItems = localConfigItems.map {
+                            if (it.key == item.key) it.copy(value = newValue) else it
+                        }
+                        isModified = true
+                        onItemValueChange(item, newValue)
+                    }
+                    if (item.isVoiceSelector && voiceEditor != null) {
+                        voiceEditor(item, change)
+                    } else {
+                        ConfigItemEditor(
+                            item = item,
+                            availableVoices = availableVoices,
+                            onValueChange = change,
+                            onVoiceSelected = onVoiceSelected
+                        )
+                    }
                     val downloadState = downloadingModelProgress
                     if (item.key == "model_id" && downloadState != null && !downloadState.isCompleted) {
                         val animatedProgress by animateFloatAsState(
@@ -191,7 +198,7 @@ fun ConfigEditor(
 
             Button(
                 onClick = onSaveClick,
-                enabled = isModified,
+                enabled = isModified && canSave,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.save_config))
