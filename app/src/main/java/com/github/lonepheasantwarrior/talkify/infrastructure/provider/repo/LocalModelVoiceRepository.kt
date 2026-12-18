@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
@@ -39,7 +40,10 @@ class LocalModelVoiceRepository(
                 voiceId = voice.voiceId,
                 displayName = "${voice.displayName} (${voice.language.uppercase()})",
                 sampleRate = modelInfo.sampleRate,
-                language = voice.language,
+                languages = VoiceLanguages.fromCatalog(
+                    label = voice.language,
+                    tags = listOf(voice.language),
+                ),
             )
         })
     }

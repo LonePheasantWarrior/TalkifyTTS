@@ -15,7 +15,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.BufferedSource
 import org.json.JSONObject
 import kotlin.math.log10
 
@@ -56,6 +55,10 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
 
     override fun buildHttpRequest(text: String, config: BaseProviderConfig, params: SynthesisParams): Request {
         config as FishAudioConfig
+        // 官方 prosody.volume 单位为 dB，SDK 约束范围 -20..20；Android 音量 1.0 为 0 dB，
+        // 只做衰减不主动放大，并夹在文档下限 -20 dB（更低值可能被服务端以 400 拒绝）。
+        val volumeDb = (20 * log10(params.volume.toDouble().coerceIn(MIN_VOLUME_DB_RATIO, 1.0)))
+            .coerceIn(MIN_VOLUME_DB, 0.0)
         val body = JSONObject()
             .put("text", text)
             .put("reference_id", resolveRequestVoiceId(config.voiceId, params))
@@ -64,12 +67,12 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
             .put("latency", "balanced")
             .put("prosody", JSONObject()
                 .put("speed", (params.speechRate / 100.0).coerceIn(0.5, 2.0))
-                .put("volume", 20 * log10(params.volume.toDouble().coerceIn(0.0001, 1.0))))
+                .put("volume", volumeDb)
+            )
         return Request.Builder()
-            .url("https://api.fish.audio/v1/tts/stream/with-timestamp")
+            .url("https://api.fish.audio/v1/tts")
             .header("Authorization", "Bearer ${config.apiKey.trim()}")
             .header("model", getEffectiveModelId(config))
-            .header("Accept", "text/event-stream")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
     }
@@ -78,8 +81,9 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
         val error = runCatching { JSONObject(errorBody) }.getOrNull()
         return when (error?.optInt("status")) {
             401, 403 -> "Fish Audio 认证失败，请检查 API Key 和模型权限"
-            402 -> "Fish Audio 余额不足，请充值或切换至 s3-pro-free"
+            402 -> "Fish Audio 余额不足或当前模型额度已用尽，请改用免费模型或检查账户余额"
             429 -> "Fish Audio 请求过于频繁，请稍后重试"
+            503 -> "Fish Audio 服务繁忙，请稍后重试"
             else -> if (error?.optString("message") == "Reference not found") {
                 "Fish Audio 音色不可用，请重新选择"
             } else "Fish Audio 合成失败，请检查音色与模型配置"
@@ -94,44 +98,17 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
         listener: TtsSynthesisListener,
     ): Boolean {
         val source = response.body?.source() ?: return false
-        return readFishAudioStream(source, { listener.isStreamSessionActive() }) {
-            emitAudio(it, listener)
-        }
+        return readPcmStream(
+            source = source,
+            frameSizeBytes = defaultAudioConfig.frameSizeBytes,
+            active = { listener.isStreamSessionActive() },
+            emit = { emitAudio(it, listener) },
+        )
+    }
+
+    private companion object {
+        const val MIN_VOLUME_DB = -20.0
+        const val MIN_VOLUME_DB_RATIO = 0.1
     }
 }
 
-internal suspend fun readFishAudioStream(
-    source: BufferedSource,
-    active: () -> Boolean,
-    emit: suspend (ByteArray) -> Unit,
-): Boolean {
-    var event = "message"
-    val data = StringBuilder()
-    var bytes = 0L
-    while (active()) {
-        val line = source.readUtf8Line()
-        when {
-            line.isNullOrEmpty() -> {
-                if (event == "error") return false
-                if (event == "message" && data.isNotEmpty()) {
-                    val payload = data.toString().trim()
-                    if (payload == "[DONE]") break
-                    val pcm = runCatching { readAudioPayload(payload) }.getOrNull() ?: return false
-                    if (pcm.isNotEmpty()) {
-                        bytes += pcm.size
-                        emit(pcm)
-                    }
-                }
-                if (line == null) break
-                event = "message"
-                data.clear()
-            }
-            line.startsWith("event:") -> event = line.substring(6).trim()
-            line.startsWith("data:") -> {
-                if (data.isNotEmpty()) data.append('\n')
-                data.append(line, if (line.startsWith("data: ")) 6 else 5, line.length)
-            }
-        }
-    }
-    return active() && bytes > 0 && bytes % 2 == 0L
-}

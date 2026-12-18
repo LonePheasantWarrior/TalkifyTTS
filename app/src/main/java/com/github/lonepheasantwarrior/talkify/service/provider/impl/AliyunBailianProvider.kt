@@ -92,7 +92,7 @@ class AliyunBailianProvider internal constructor(
         catalogSource?.invoke() ?: loadVoiceCatalog(R.xml.bailian_qwen_audio_tts_voices)
     }
     override val voiceIds get() = catalog.ids
-    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.discoveryLanguages.orEmpty()
+    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.languages?.discoveryCodes.orEmpty()
 
     // 只缓存目录内模型，完整视图复用基类索引。
     private val discoveryByModel by lazy {

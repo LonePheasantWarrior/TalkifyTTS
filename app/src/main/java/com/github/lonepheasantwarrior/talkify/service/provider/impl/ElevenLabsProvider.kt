@@ -15,7 +15,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.BufferedSource
 import org.json.JSONObject
 
 class ElevenLabsProvider : HttpStreamingTtsProvider() {
@@ -55,7 +54,7 @@ class ElevenLabsProvider : HttpStreamingTtsProvider() {
         val voiceId = resolveRequestVoiceId(config.voiceId, params)
         val url = "https://api.elevenlabs.io/v1/text-to-speech".toHttpUrl().newBuilder()
             .addPathSegment(voiceId)
-            .addPathSegments("stream/with-timestamps")
+            .addPathSegment("stream")
             .addQueryParameter("output_format", "pcm_24000")
             .build()
         val body = JSONObject()
@@ -88,27 +87,11 @@ class ElevenLabsProvider : HttpStreamingTtsProvider() {
         listener: TtsSynthesisListener,
     ): Boolean {
         val source = response.body?.source() ?: return false
-        return readElevenLabsStream(source, { listener.isStreamSessionActive() }) {
-            emitAudio(it, listener)
-        }
+        return readPcmStream(
+            source = source,
+            frameSizeBytes = defaultAudioConfig.frameSizeBytes,
+            active = { listener.isStreamSessionActive() },
+            emit = { emitAudio(it, listener) },
+        )
     }
-}
-
-/** 每行一个 JSON 对象；网络分包与 JSON 行、PCM 样本边界均无关。 */
-internal suspend fun readElevenLabsStream(
-    source: BufferedSource,
-    active: () -> Boolean,
-    emit: suspend (ByteArray) -> Unit,
-): Boolean {
-    var bytes = 0L
-    while (active()) {
-        val line = source.readUtf8Line() ?: break
-        if (line.isBlank()) continue
-        val pcm = runCatching { readAudioPayload(line) }.getOrNull() ?: return false
-        if (pcm.isNotEmpty()) {
-            bytes += pcm.size
-            emit(pcm)
-        }
-    }
-    return active() && bytes > 0 && bytes % 2 == 0L
 }

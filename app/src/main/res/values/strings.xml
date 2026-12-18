@@ -22,7 +22,6 @@
     <string name="play">播放</string>
     <string name="stop">停止</string>
     <string name="no_voices_available">暂无可用声音</string>
-    <string name="voice_loading">正在加载声音列表…</string>
     <string name="input_empty_hint">请输入要合成的文本</string>
     <string name="provider_not_configured_hint">请先完成供应商配置</string>
 

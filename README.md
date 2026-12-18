@@ -58,7 +58,7 @@
 | [小米 MiMo](https://api.xiaomimimo.com/) | `mimo-v2.5-tts` | OpenAI API 兼容 | 中、英 |
 | [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |
 | [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
-| [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
+| [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro-free` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 | [ElevenLabs](https://elevenlabs.io/app/developers/api-keys) | `eleven_multilingual_v2` | 搜索账户可用音色，支持语言筛选与音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 
 点击供应商名称可前往控制台获取凭据。若无法直连 Google Gemini、OpenAI 或 Fish Audio，可在对应供应商的「高级设置」中选择 HTTP 或 SOCKS，填写代理主机和端口。各供应商独立设置。
@@ -67,7 +67,7 @@
 
 - 「公共」和「工作区」支持按名称、语言筛选，也可以直接粘贴 32 位音色 ID。「中文」包含简体和繁体音色。
 - 选好音色并保存配置后，再次选声会先打开「近期」，不必联网加载列表。首页试听沿用所选语言；切换到「全部语言」并选声保存即可取消筛选。首页临时试听其他音色不会改变默认朗读音色。
-- 合成仍需联网。名称含 `free` 的模型排在最前；默认模型 `s3-pro` 使用 API 余额，使用免费额度可选 `s3-pro-free`。更换或清空密钥并保存后，原密钥下的近期音色会被清除。
+- 合成仍需联网。名称含 `free` 的模型排在最前，默认模型 `s3-pro-free` 使用免费额度；如需更高品质可切换 `s3-pro` 等使用 API 余额的模型。更换或清空密钥并保存后，原密钥下的近期音色会被清除。
 
 **ElevenLabs**：填写具有音色读取和语音合成权限的 API Key，点击「浏览 ElevenLabs 音色」。从「全部」「个人」或「工作区」中搜索，也可直接粘贴区分大小写的音色 ID。选择音色并保存后，首页试听沿用语言筛选；再次选声可从「近期」快速切换。语言筛选只用于找音色，不会强制指定朗读语言。
 

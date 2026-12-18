@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -21,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -32,7 +30,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ConfigItem
 import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LanguageBoost
@@ -52,6 +50,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
 import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
@@ -148,7 +147,7 @@ fun ConfigBottomSheet(
     val isLocalModel = configForEdit is LocalModelConfig
     val advancedItemKeys = remember(isLocalModel, configForEdit) {
         when {
-            configForEdit is OnlineVoiceConfig -> if (configForEdit is ProxyConfigurable) ProxyConfig.ITEM_KEYS else emptySet()
+            configForEdit is SearchableVoiceConfig -> if (configForEdit is ProxyConfigurable) ProxyConfig.ITEM_KEYS else emptySet()
             isLocalModel -> setOf("api_url")
             configForEdit is GoogleConfig -> GoogleConfig.ADVANCED_ITEM_KEYS
             configForEdit is OpenAIConfig -> OpenAIConfig.ADVANCED_ITEM_KEYS
@@ -166,7 +165,7 @@ fun ConfigBottomSheet(
         mutableStateOf(VoiceCatalog(emptyList()))
     }
     var voiceLanguage by remember(currentProvider, isOpen) {
-        mutableStateOf((configForEdit as? OnlineVoiceConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
+        mutableStateOf((configForEdit as? SearchableVoiceConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
     }
     var originalCatalog by remember(currentProvider, isOpen) { mutableStateOf(catalog) }
     var isVoicesLoading by remember(currentProvider, isOpen) { mutableStateOf(isOpen) }
@@ -181,14 +180,26 @@ fun ConfigBottomSheet(
         if (!isOpen) return@LaunchedEffect
         isVoicesLoading = true
         try {
-            catalog = voiceRepository.catalogFor(currentProvider)
-            originalCatalog = catalog
+            val loaded = voiceRepository.catalogFor(currentProvider)
+            originalCatalog = loaded
+            // 加载期间用户可能已改写草稿密钥：新密钥必须从空目录开始，不能用打开时读到的旧目录覆盖。
+            val currentKey = configItems.firstOrNull { it.key == "api_key" }?.value?.trim()
+            val savedKey = (configForEdit as? SearchableVoiceConfig)?.apiKey?.trim()
+            if (savedKey == null || currentKey == savedKey) catalog = loaded
         } finally {
             isVoicesLoading = false
         }
     }
 
-    val catalogKey = if (configForEdit is OnlineVoiceConfig && isOpen) {
+    val persistConfig: (BaseProviderConfig) -> Unit = { newConfig ->
+        configRepository.saveConfig(currentProvider.id, newConfig)
+        if (configForEdit is SearchableVoiceConfig && !isVoicesLoading) {
+            (voiceRepository as? SearchableVoiceRepository)?.saveRecentCatalog(currentProvider, catalog.voices)
+        }
+        onConfigSaved?.invoke()
+    }
+
+    val catalogKey = if (configForEdit is SearchableVoiceConfig && isOpen) {
         configItems.first { it.key == "api_key" }.value.trim()
     } else null
     val proxy = remember(configItems) { configItems.proxyConfig() }
@@ -219,30 +230,14 @@ fun ConfigBottomSheet(
             ) {
                 Spacer(modifier = Modifier.height(16.dp))
 
-                if (isVoicesLoading) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.voice_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    ConfigEditor(
+                ConfigEditor(
                     providerName = currentProvider.name,
                     configItems = editorItems,
                     availableVoices = compatibleVoices,
                     validationError = proxyError,
                     voiceEditor = if (catalogKey != null && voiceRepository is SearchableVoiceRepository) {
                         { item, change ->
-                            OnlineVoiceSelector(
+                            VoiceSearchDialog(
                                 providerName = currentProvider.name,
                                 supportsProxy = configForEdit is ProxyConfigurable,
                                 repository = voiceRepository,
@@ -254,7 +249,7 @@ fun ConfigBottomSheet(
                                 initialLanguage = voiceLanguage,
                                 onSelect = { voice, page, language ->
                                     voiceLanguage = language
-                                    catalog = OnlineVoiceConfig.mergeSelection(voice, page, catalog)
+                                    catalog = VoiceCatalog(RecentVoiceCatalog.merge(voice, page, catalog.voices))
                                     change(voice.voiceId)
                                 },
                             )
@@ -263,7 +258,7 @@ fun ConfigBottomSheet(
                     onItemValueChange = { changedItem, newValue ->
                         val resetVoices = catalogKey != null && changedItem.key == "api_key" && newValue.trim() != catalogKey
                         // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
-                        val restored = (configForEdit as? OnlineVoiceConfig)?.takeIf {
+                        val restored = (configForEdit as? SearchableVoiceConfig)?.takeIf {
                             resetVoices && newValue.trim() == it.apiKey.trim()
                         }
                         if (resetVoices) {
@@ -285,7 +280,7 @@ fun ConfigBottomSheet(
                         }
                     },
                     onSaveClick = {
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, voiceLanguage)
                         if (newConfig is LocalModelConfig) {
                             val modelId = newConfig.modelId
                             val modelInfo = LocalModelRegistry.getModel(modelId)
@@ -303,8 +298,7 @@ fun ConfigBottomSheet(
                             }
                         }
                         // 已下载或其他供应商，直接保存
-                        configRepository.saveConfig(currentProvider.id, newConfig)
-                        onConfigSaved?.invoke()
+                        persistConfig(newConfig)
                         onDismiss()
                     },
                     advancedItemKeys = advancedItemKeys,
@@ -319,9 +313,9 @@ fun ConfigBottomSheet(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    voicesLoading = isVoicesLoading,
                 )
-                }
             }
         }
     }
@@ -367,9 +361,8 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 先保存配置（与主保存共用已应用模型兼容回退的编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
-                        configRepository.saveConfig(currentProvider.id, newConfig)
-                        onConfigSaved?.invoke()
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, voiceLanguage)
+                        persistConfig(newConfig)
                         // 触发下载
                         onDownloadRequested?.invoke(pendingModelId)
                         onDismiss()
@@ -392,9 +385,8 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 仅保存配置，不下载（与主保存共用同一编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
-                        configRepository.saveConfig(currentProvider.id, newConfig)
-                        onConfigSaved?.invoke()
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, voiceLanguage)
+                        persistConfig(newConfig)
                         onDismiss()
                     }
                 ) {
@@ -452,7 +444,7 @@ private fun buildConfigItems(
 
     // 模型 ID（仅当供应商支持自定义且非 LocalModel 时展示，placeholder 显示默认值）
     // LocalModel 的模型选择在 when 分支中以 dropdown 形式处理
-    if (config is OnlineVoiceConfig) {
+    if (config is SearchableVoiceConfig) {
         items.add(ConfigItem(
             key = "model_id",
             label = context.getString(R.string.model_select_label),
@@ -474,7 +466,7 @@ private fun buildConfigItems(
     }
 
     when (config) {
-        is OnlineVoiceConfig -> items.add(
+        is SearchableVoiceConfig -> items.add(
             ConfigItem("api_key", context.getString(R.string.api_key_label), config.apiKey, isPassword = true)
         )
         is AliyunBailianConfig -> {
@@ -714,7 +706,7 @@ private fun buildConfigItems(
 
     if (config is ProxyConfigurable) {
         val addressVisible: (List<ConfigItem>) -> Boolean = { current ->
-            current.any { it.key == "proxy_protocol" && it.value != ProxyConfig.NONE }
+            current.any { it.key == "proxy_protocol" && ProxySettings.isEnabled(it.value) }
         }
         items.add(ConfigItem(
             key = "proxy_protocol",
@@ -828,7 +820,6 @@ private fun List<ConfigItem>.proxyConfig() = ProxyConfig(
 private fun buildConfigFromItems(
     items: List<ConfigItem>,
     defaultConfig: BaseProviderConfig,
-    catalog: VoiceCatalog,
     voiceLanguage: VoiceLanguage,
 ): BaseProviderConfig {
     val proxy = items.proxyConfig()
@@ -841,14 +832,12 @@ private fun buildConfigFromItems(
             apiKey = items.first { it.key == "api_key" }.value.trim(),
             voiceId = voiceId,
             modelId = modelId.takeUnless { it == ProviderIds.ElevenLabs.defaultModelId }.orEmpty(),
-            voiceSnapshot = lazyOf(catalog.voices),
             voiceLanguage = voiceLanguage,
         )
         is FishAudioConfig -> FishAudioConfig(
             apiKey = items.first { it.key == "api_key" }.value.trim(),
             voiceId = voiceId,
             modelId = modelId.takeUnless { it == ProviderIds.FishAudio.defaultModelId }.orEmpty(),
-            voiceSnapshot = lazyOf(catalog.voices),
             voiceLanguage = voiceLanguage,
             proxyProtocol = proxy.proxyProtocol,
             proxyHost = proxy.proxyHost,

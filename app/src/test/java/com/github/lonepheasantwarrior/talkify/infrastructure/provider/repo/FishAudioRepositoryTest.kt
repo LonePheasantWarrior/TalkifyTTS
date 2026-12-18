@@ -1,15 +1,15 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
-import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
-import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.model.toTtsProvider
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceLookupException
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
 import java.io.IOException
 import java.net.InetAddress
@@ -39,6 +39,7 @@ class FishAudioRepositoryTest {
         override fun remove(key: String) { all.remove(key) }
     }
     private val configs = FishAudioConfigRepository(store)
+    private val recent = SharedPrefsRecentVoiceRepository(store)
 
     @Test
     fun keyAndProxyCanBeSavedBeforeVoiceSelection() {
@@ -56,6 +57,7 @@ class FishAudioRepositoryTest {
         assertEquals("socks", saved.proxyProtocol)
         assertEquals("127.0.0.1", saved.proxyHost)
         assertEquals("1080", saved.proxyPort)
+        assertEquals("s3-pro-free", ProviderIds.FishAudio.defaultModelId)
     }
 
     @Test
@@ -66,7 +68,7 @@ class FishAudioRepositoryTest {
             override fun lookup(hostname: String) = listOf(loopback)
         })
             .retryOnConnectionFailure(false).callTimeout(5, TimeUnit.SECONDS).build()
-        val repo = FishAudioVoiceRepository(configs, client)
+        val repo = FishAudioVoiceRepository(configs, recent, client)
         ServerSocket(0, 2, loopback).use { server ->
             server.soTimeout = 5000
             for ((protocol, query) in listOf("http" to "hello", "socks" to "a".repeat(32))) {
@@ -94,7 +96,7 @@ class FishAudioRepositoryTest {
     @Test
     fun invalidProxyNeverFallsBackToDirectSearch() = runBlocking {
         val client = OkHttpClient.Builder().addInterceptor { throw IOException("unexpected request") }.build()
-        val repo = FishAudioVoiceRepository(configs, client)
+        val repo = FishAudioVoiceRepository(configs, recent, client)
         val failure = runCatching {
             repo.search("test", "", VoiceSource.PUBLIC, proxy = ProxyConfig("http", "localhost", "65536"))
         }.exceptionOrNull()
@@ -102,41 +104,67 @@ class FishAudioRepositoryTest {
     }
 
     @Test
-    fun selectionIsBoundedAndReadableWithoutNetwork() = runBlocking {
-        val old = VoiceCatalog((1..200).map { VoiceInfo("id$it", "old") })
+    fun recentCatalogIsBoundedClampedAndStoredOutsideConfig() = runBlocking {
+        val old = (1..200).map { VoiceInfo("id$it", "old") }
         val selected = VoiceInfo("id200", "新名字")
-        val merged = OnlineVoiceConfig.mergeSelection(selected, listOf(selected, VoiceInfo("b", "B")), old)
-        configs.saveConfig(provider.id, FishAudioConfig("key", selected.voiceId, "s2-pro", lazyOf(merged.voices)))
+        val merged = RecentVoiceCatalog.merge(selected, listOf(selected, VoiceInfo("b", "B")), old)
+        recent.replace(provider, merged)
+        configs.saveConfig(provider.id, FishAudioConfig("key", selected.voiceId, "s2-pro"))
         val config = configs.getConfig(provider.id) as FishAudioConfig
-        assertFalse(config.voiceSnapshot.isInitialized())
         assertEquals("s2-pro", config.modelId)
         assertEquals(selected.voiceId, config.voiceId)
-        val catalog = FishAudioVoiceRepository(configs).catalogFor(provider)
+        assertEquals(config, configs.getConfig(provider.id))
+        assertEquals(150, recent.recent(provider).size)
+        assertEquals(selected, recent.recent(provider).first())
+        assertEquals("b", recent.recent(provider)[1].voiceId)
+        assertTrue(store.all.keys.none { it.endsWith("voice_snapshot") })
+        assertTrue(store.all.containsKey("voice_recent_fishAudio"))
+        val catalog = FishAudioVoiceRepository(configs, recent).catalogFor(provider)
         assertEquals(150, catalog.voices.size)
         assertEquals(selected, catalog.voices.first())
-        assertEquals("b", catalog.voices[1].voiceId)
-        configs.saveConfig(provider.id, config.copy(voiceSnapshot = decodeSnapshot("bad")))
-        assertEquals(listOf(selected.voiceId), FishAudioVoiceRepository(configs).catalogFor(provider).ids)
+        recent.replace(provider, RecentVoiceCatalogCodec.decode("bad"))
+        assertEquals(listOf(selected.voiceId), FishAudioVoiceRepository(configs, recent).catalogFor(provider).ids)
     }
 
     @Test
     fun missingCurrentVoiceSurvivesFilteringWithoutExceedingRecentLimit() = runBlocking {
-        val recent = (1..175).map { VoiceInfo("id$it", "Name", languageTags = listOf("en")) }
-        configs.saveConfig(provider.id, FishAudioConfig("key", "current", voiceSnapshot = lazyOf(recent),
-            voiceLanguage = VoiceLanguage.CHINESE))
+        val recentVoices = (1..175).map {
+            VoiceInfo("id$it", "Name", languages = VoiceLanguages.fromTags(listOf("en")))
+        }
+        recent.replace(provider, recentVoices)
+        configs.saveConfig(provider.id, FishAudioConfig("key", "current", voiceLanguage = VoiceLanguage.CHINESE))
         val saved = configs.getConfig(provider.id) as FishAudioConfig
-        val all = FishAudioVoiceRepository(configs).catalogFor(provider).voices
-        assertEquals(150, saved.voiceSnapshot.value.size)
+        val all = FishAudioVoiceRepository(configs, recent).catalogFor(provider).voices
+        assertEquals(150, recent.recent(provider).size)
         assertEquals(150, all.size)
         assertEquals("current", saved.previewVoices(all).single().voiceId)
         assertEquals("current", all.first().voiceId)
     }
 
     @Test
+    fun legacySnapshotMigratesFromConfigStoreOnFirstRead() = runBlocking {
+        val voices = listOf(
+            VoiceInfo("a", "Anna", languages = VoiceLanguages.fromTags(listOf("en", "ja"))),
+            VoiceInfo("b", "小雨"),
+        )
+        configs.saveConfig(provider.id, FishAudioConfig("key", "a"))
+        store.edit { it.putString("engine_${provider.id}_voice_snapshot", RecentVoiceCatalogCodec.encode(voices)) }
+        val catalog = FishAudioVoiceRepository(configs, recent).catalogFor(provider)
+        assertEquals(voices, catalog.voices)
+        assertFalse(store.all.containsKey("engine_${provider.id}_voice_snapshot"))
+        assertTrue(store.all.containsKey("voice_recent_${provider.id}"))
+        // 旧格式快照：语言后缀和名称都能还原。
+        val migrated = RecentVoiceCatalogCodec.decode("""[["a","Anna · en/ja"],["b","小雨"],["c","Kim · ko"]]""")
+        assertEquals("Anna", migrated.single(VoiceLanguage.JAPANESE::matches).displayName)
+        assertEquals("小雨", migrated[1].displayName)
+        assertEquals("Kim", migrated.single(VoiceLanguage.KOREAN::matches).displayName)
+    }
+
+    @Test
     fun reselectingRecentVoicePromotesOnlyThatVoice() {
         val voices = (1..150).map { VoiceInfo("id$it", "Name $it") }
-        val updated = OnlineVoiceConfig.mergeSelection(voices.last(), emptyList(), VoiceCatalog(voices))
-        assertEquals(listOf(voices.last()) + voices.dropLast(1), updated.voices)
+        val updated = RecentVoiceCatalog.merge(voices.last(), emptyList(), voices)
+        assertEquals(listOf(voices.last()) + voices.dropLast(1), updated)
     }
 
     @Test
@@ -151,10 +179,10 @@ class FishAudioRepositoryTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
                 .code(if (requests.size == 3) 401 else 200).body(body.toResponseBody()).build()
         }.build()
-        val repo = FishAudioVoiceRepository(configs, client)
+        val repo = FishAudioVoiceRepository(configs, recent, client)
         val result = repo.search(" draft ", "茶 & 书", VoiceSource.WORKSPACE, "2", language = VoiceLanguage.ENGLISH)
         assertEquals("Sarah", result.voices.single().displayName)
-        assertEquals(listOf("en"), result.voices.single().languageTags)
+        assertEquals(listOf("en"), result.voices.single().languages.tags)
         assertEquals(listOf("en"), requests.first().url.queryParameterValues("language"))
         assertEquals("Bearer draft", requests.first().header("Authorization"))
         val url = requests.first().url
@@ -181,8 +209,9 @@ class FishAudioRepositoryTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
                 .code(200).body(body.toResponseBody()).build()
         }.build()
-        val page = FishAudioVoiceRepository(configs, client).search("key", "", VoiceSource.PUBLIC,
-            language = VoiceLanguage.CHINESE)
+        val page = FishAudioVoiceRepository(configs, recent, client).search(
+            "key", "", VoiceSource.PUBLIC, language = VoiceLanguage.CHINESE,
+        )
         assertTrue(page.hasNext)
         assertEquals(listOf("a", "b", "c"), page.voices.map { it.voiceId })
     }
@@ -190,15 +219,15 @@ class FishAudioRepositoryTest {
     @Test
     fun filterPersistsWithoutTrimmingSavedCatalog() = runBlocking {
         val voices = listOf(
-            VoiceInfo("a", "A", languageTags = listOf("zh_CN", "en-US")),
-            VoiceInfo("b", "B", languageTags = listOf("zh-Hant-TW")),
-            VoiceInfo("c", "C", languageTags = listOf("zh")),
+            VoiceInfo("a", "A", languages = VoiceLanguages.fromTags(listOf("zh_CN", "en-US"))),
+            VoiceInfo("b", "B", languages = VoiceLanguages.fromTags(listOf("zh-Hant-TW"))),
+            VoiceInfo("c", "C", languages = VoiceLanguages.fromTags(listOf("zh"))),
             VoiceInfo("d", "D"),
         )
-        configs.saveConfig(provider.id, FishAudioConfig("key", "b", voiceSnapshot = lazyOf(voices),
-            voiceLanguage = VoiceLanguage.CHINESE))
+        recent.replace(provider, voices)
+        configs.saveConfig(provider.id, FishAudioConfig("key", "b", voiceLanguage = VoiceLanguage.CHINESE))
         val saved = configs.getConfig(provider.id) as FishAudioConfig
-        val full = FishAudioVoiceRepository(configs).catalogFor(provider).voices
+        val full = FishAudioVoiceRepository(configs, recent).catalogFor(provider).voices
         assertEquals(voices, full)
         assertEquals(listOf("a", "b", "c"), full.filter(saved.voiceLanguage::matches).map { it.voiceId })
         assertEquals(VoiceLanguage.CHINESE, VoiceLanguage.fromTag("zh-Hans"))
@@ -206,14 +235,6 @@ class FishAudioRepositoryTest {
         assertEquals("a", full.single(VoiceLanguage.ENGLISH::matches).voiceId)
         assertEquals(full, full.filter(VoiceLanguage.ALL::matches))
         assertEquals(VoiceLanguage.ALL, VoiceLanguage.fromTag("unknown"))
-    }
-
-    @Test
-    fun oldSnapshotRecoversLanguagesAndKeepsUnlabelledNames() {
-        val voices = decodeSnapshot("""[["a","Anna · en/ja"],["b","小雨"],["c","Kim · ko"]]""").value
-        assertEquals("Anna", voices.single(VoiceLanguage.JAPANESE::matches).displayName)
-        assertEquals("小雨", voices[1].displayName)
-        assertEquals("Kim", voices.single(VoiceLanguage.KOREAN::matches).displayName)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.github.lonepheasantwarrior.talkify.domain.immersive
 
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.*
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import org.junit.Assert.*
 import org.junit.Test
@@ -217,7 +218,7 @@ class ReadingStudioTest {
 
     @Test fun batchPrioritizesDistinctMatchingVoicesAndPreservesPreviousCast() {
         fun voice(id: String, rate: Int = 24000, language: String = "zh") =
-            VoiceInfo(id, id, sampleRate = rate, language = language)
+            VoiceInfo(id, id, sampleRate = rate, languages = VoiceLanguages.fromCatalog(language, tags = listOf(language)))
         val pool = Casting.voicePool(profile, listOf(
             voice("n"), voice("q"), voice("d"), voice("x"), voice("x"), voice("y"),
             voice("slow", 16000), voice("other", language = "en"),

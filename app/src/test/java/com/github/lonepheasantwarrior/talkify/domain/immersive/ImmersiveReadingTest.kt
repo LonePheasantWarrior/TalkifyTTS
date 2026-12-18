@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.domain.immersive
 
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.*
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import org.junit.Assert.*
@@ -39,7 +40,7 @@ class ImmersiveReadingTest {
 
     @Test fun seedRespectsLanguageRateAndDeduplicatesWithoutRequiringThreeVoices() {
         fun voice(id: String, lang: String = "zh", rate: Int = 24000) =
-            VoiceInfo(id, id, sampleRate = rate, language = lang)
+            VoiceInfo(id, id, sampleRate = rate, languages = VoiceLanguages.fromCatalog(lang, tags = listOf(lang)))
         val empty = ReadingProfile(profile.id, profile.name, profile.providerId)
         val catalog = listOf(voice("en", "en"), voice("n"), voice("d"), voice("d"), voice("low", rate = 8000))
         val two = Casting.seed(empty, catalog, "n")
@@ -52,7 +53,7 @@ class ImmersiveReadingTest {
     }
 
     @Test fun automaticCastingUsesSharedLanguageTagsAndKeepsExplicitBindings() {
-        fun voice(id: String, vararg tags: String) = VoiceInfo(id, id, languageTags = tags.toList())
+        fun voice(id: String, vararg tags: String) = VoiceInfo(id, id, languages = VoiceLanguages.fromTags(tags.toList()))
         val voices = listOf(voice("n", "zh_CN"), voice("en", "en"), voice("unknown"),
             voice("d", "ja", "zh-Hant"), voice("r", "zh"))
         val empty = ReadingProfile(profile.id, profile.name, profile.providerId)

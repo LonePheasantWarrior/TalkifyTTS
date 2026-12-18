@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.ui.viewmodel.preview
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.TtsPreviewPlayer
+import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,7 +31,12 @@ class PreviewPlaybackController {
     private val _previewWaveform = MutableStateFlow(emptyWaveform)
     val previewWaveform: StateFlow<FloatArray> = _previewWaveform.asStateFlow()
 
-    fun playPreview(providerId: String, text: String, config: BaseProviderConfig) {
+    fun playPreview(
+        providerId: String,
+        text: String,
+        config: BaseProviderConfig,
+        voiceOverride: String? = null,
+    ) {
         if (previewPlayer == null || currentPreviewProviderId != providerId) {
             TtsLogger.d(logTag) { "Initializing preview player for provider: $providerId" }
             previewPlayer?.release()
@@ -49,7 +55,12 @@ class PreviewPlaybackController {
         // 清除之前的错误信息
         _previewErrorMessage.value = null
         _previewWaveform.value = emptyWaveform
-        previewPlayer?.speak(text, config)
+        // 首页选中音色是试听级覆盖，不写回持久配置（与沉浸式朗读共用请求级覆盖机制）
+        previewPlayer?.speak(
+            text,
+            config,
+            SynthesisParams(language = "Auto", voiceOverride = voiceOverride?.takeIf { it.isNotBlank() }),
+        )
     }
 
     fun stopPreview() {

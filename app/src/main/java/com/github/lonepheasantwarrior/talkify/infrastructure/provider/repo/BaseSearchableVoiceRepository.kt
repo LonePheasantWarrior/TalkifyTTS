@@ -1,8 +1,10 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
-import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceCatalog
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
@@ -20,19 +22,18 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
-internal abstract class OnlineVoiceRepository(
+internal abstract class BaseSearchableVoiceRepository(
     private val configs: ProviderConfigRepository,
+    private val recent: RecentVoiceRepository,
 ) : SearchableVoiceRepository {
-    // 常规读取只使用与配置一起提交的快照，编辑时的未保存密钥不会写入缓存。
-    override suspend fun catalogFor(provider: TtsProvider) = withContext(Dispatchers.IO) {
-        val config = configs.getConfig(provider.id) as OnlineVoiceConfig
-        val voices = config.voiceSnapshot.value
-        if (config.voiceId.isBlank() || voices.any { it.voiceId == config.voiceId }) {
-            VoiceCatalog(voices)
-        } else {
-            val current = VoiceInfo(config.voiceId, config.voiceId)
-            VoiceCatalog(listOf(current) + voices.take(OnlineVoiceConfig.RECENT_LIMIT - 1))
-        }
+
+    final override suspend fun catalogFor(provider: TtsProvider): VoiceCatalog = withContext(Dispatchers.IO) {
+        val config = configs.getConfig(provider.id) as SearchableVoiceConfig
+        VoiceCatalog(RecentVoiceCatalog.withCurrent(recent.recent(provider), config.voiceId))
+    }
+
+    final override fun saveRecentCatalog(provider: TtsProvider, voices: List<VoiceInfo>) {
+        recent.replace(provider, voices)
     }
 
     protected suspend fun fetch(

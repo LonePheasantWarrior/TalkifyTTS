@@ -51,6 +51,18 @@ sealed interface ProxyParseResult {
  *   1-65535 的数字，否则视为配置无效
  */
 internal object ProxySettings {
+    /**
+     * 代理协议是否为实际启用的代理。
+     *
+     * 与 [parse] 共用同一判定口径（去首尾空白、忽略大小写）：UI 路由提示与显隐
+     * 不应各自比较原始字符串，避免历史值 "NONE" / " none " 出现界面判定与网络
+     * 路由不一致。
+     */
+    fun isEnabled(protocol: String): Boolean {
+        val normalized = protocol.trim().lowercase()
+        return normalized.isNotEmpty() && normalized != ProxyConfig.NONE
+    }
+
     fun parse(config: ProxyConfigurable): ProxyParseResult =
         parse(config.proxyProtocol, config.proxyHost, config.proxyPort)
 
@@ -59,7 +71,7 @@ internal object ProxySettings {
 
     fun parse(protocol: String, host: String, port: String): ProxyParseResult {
         val normalizedProtocol = protocol.trim().lowercase()
-        if (normalizedProtocol.isBlank() || normalizedProtocol == ProxyConfig.NONE) {
+        if (!isEnabled(normalizedProtocol)) {
             return ProxyParseResult.NotConfigured
         }
 

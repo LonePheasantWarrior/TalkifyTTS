@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -99,6 +100,7 @@ fun ConfigEditor(
     downloadingModelProgress: DownloadProgress? = null,
     validationError: String? = null,
     voiceEditor: (@Composable (ConfigItem, (String) -> Unit) -> Unit)? = null,
+    voicesLoading: Boolean = false,
 ) {
     var isModified by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
@@ -134,7 +136,9 @@ fun ConfigEditor(
                         isModified = true
                         onItemValueChange(item, newValue)
                     }
-                    if (item.isVoiceSelector && voiceEditor != null) {
+                    if (item.isVoiceSelector && voicesLoading) {
+                        VoiceLoadingField(item)
+                    } else if (item.isVoiceSelector && voiceEditor != null) {
                         voiceEditor(item, change)
                     } else {
                         ConfigItemEditor(
@@ -177,6 +181,7 @@ fun ConfigEditor(
                     advancedItems = advancedItems,
                     allItems = configItems,
                     availableVoices = availableVoices,
+                    voicesLoading = voicesLoading,
                     onValueChange = { item, newValue ->
                         isModified = true
                         onItemValueChange(item, newValue)
@@ -195,7 +200,7 @@ fun ConfigEditor(
             }
             Button(
                 onClick = onSaveClick,
-                enabled = isModified && validationError == null,
+                enabled = isModified && validationError == null && !voicesLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.save_config))
@@ -255,6 +260,7 @@ private fun AdvancedSettingsSection(
     advancedItems: List<ConfigItem>,
     allItems: List<ConfigItem>,
     availableVoices: List<VoiceInfo>,
+    voicesLoading: Boolean,
     onValueChange: (ConfigItem, String) -> Unit,
     onVoiceSelected: (VoiceInfo) -> Unit
 ) {
@@ -338,20 +344,45 @@ private fun AdvancedSettingsSection(
 
                     advancedItems.forEach { item ->
                         AnimatedConfigItem(item = item, allItems = allItems) {
-                            ConfigItemEditor(
-                                item = item,
-                                availableVoices = availableVoices,
-                                onValueChange = { newValue ->
-                                    onValueChange(item, newValue)
-                                },
-                                onVoiceSelected = onVoiceSelected
-                            )
+                            if (item.isVoiceSelector && voicesLoading) {
+                                VoiceLoadingField(item)
+                            } else {
+                                ConfigItemEditor(
+                                    item = item,
+                                    availableVoices = availableVoices,
+                                    onValueChange = { newValue ->
+                                        onValueChange(item, newValue)
+                                    },
+                                    onVoiceSelected = onVoiceSelected
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** 音色目录加载中的占位输入框：占位高度与常规声音选择一致，避免配置面板高度跳动。 */
+@Composable
+private fun VoiceLoadingField(item: ConfigItem) {
+    OutlinedTextField(
+        value = "",
+        onValueChange = {},
+        readOnly = true,
+        enabled = false,
+        label = { Text(item.label) },
+        placeholder = { Text(stringResource(R.string.voice_select_placeholder)) },
+        trailingIcon = {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+        },
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -415,7 +446,8 @@ private fun ConfigItemEditor(
                         voice.displayName.contains(keyword, ignoreCase = true) ||
                             voice.voiceId.contains(keyword, ignoreCase = true) ||
                             voice.group?.contains(keyword, ignoreCase = true) == true ||
-                            voice.language.contains(keyword, ignoreCase = true)
+                            voice.languages.label.contains(keyword, ignoreCase = true) ||
+                            voice.languages.tags.any { it.contains(keyword, ignoreCase = true) }
                     }
                 }
                 if (filteredVoices.isEmpty()) {

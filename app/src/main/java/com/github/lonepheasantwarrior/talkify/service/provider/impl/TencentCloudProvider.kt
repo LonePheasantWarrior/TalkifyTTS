@@ -94,7 +94,7 @@ class TencentCloudProvider internal constructor(
 
     private val catalog by lazy { loadVoiceCatalog(R.xml.tencent_tts_voices) }
     override val voiceIds get() = catalog.ids
-    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.discoveryLanguages.orEmpty()
+    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.languages?.discoveryCodes.orEmpty()
 
     override val fallbackVoiceId: String = DEFAULT_VOICE_ID.toString()
 

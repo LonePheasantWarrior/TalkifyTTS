@@ -8,6 +8,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceSampleRateParser
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlEntry
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.XmlVoiceCatalog
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.languageTagsFor
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.tencentVoiceLanguages
 import com.github.lonepheasantwarrior.talkify.service.provider.IndexedVoiceDiscovery
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
@@ -51,7 +52,7 @@ class ProviderCatalogTest {
         assertEquals(voices, catalog.voicesFor("custom-model"))
         val plus = catalog.voicesFor(" qwen-audio-3.1-tts-plus ")
         assertTrue(plus.isNotEmpty() && plus.size < voices.size)
-        assertTrue(plus.all { it.language == "多语种与方言" })
+        assertTrue(plus.all { it.languages.label == "多语种与方言" })
         val model = "qwen-audio-3.1-tts-plus"
         val flashOnly = voices.first { it !in plus }.voiceId
         assertTrue(plus === catalog.voicesFor(model))
@@ -111,11 +112,12 @@ class ProviderCatalogTest {
         for (entry in entries) {
             val info = requireNotNull(tx[entry.id])
             assertEquals(VoiceSampleRateParser.parseMaxHz(entry.sampleRate), info.sampleRate)
-            assertEquals(tencentVoiceLanguages(entry.language), info.discoveryLanguages)
+            assertEquals(tencentVoiceLanguages(entry.language), info.languages.discoveryCodes)
+            assertEquals(languageTagsFor(info.languages.discoveryCodes), info.languages.tags)
         }
         val azure = XmlVoiceCatalog.build(R.xml.microsoft_tts_voices, catalog("microsoft_tts_voices"))
         assertTrue(azure.voices.isNotEmpty())
-        assertTrue(azure.voices.all { it.language == it.voiceId.substringBeforeLast('-') })
+        assertTrue(azure.voices.all { it.languages.label == it.voiceId.substringBeforeLast('-') })
     }
 
     @Test
@@ -170,7 +172,7 @@ class ProviderCatalogTest {
     fun `volcengine discovery maps per voice language and isolates cantonese`() {
         val entries = catalog("volcengine_seed_tts3_voices")
         val catalog = XmlVoiceCatalog.build(R.xml.volcengine_seed_tts3_voices, entries)
-        val languages = catalog.voices.associate { it.voiceId to it.discoveryLanguages }
+        val languages = catalog.voices.associate { it.voiceId to it.languages.discoveryCodes }
         assertTrue(languages.values.all { it.isNotEmpty() })
         assertTrue(languages.values.all { langs -> langs.all { it in setOf("zho", "eng", "yue") } })
         val cantonese = entries.filter { it.id.contains("cantonese", ignoreCase = true) }

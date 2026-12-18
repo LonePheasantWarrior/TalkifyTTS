@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.domain.repository
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 
 /**
  * 声音信息数据类
@@ -11,9 +12,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
  * @param displayName 声音中文显示名称，用于 UI 展示
  * @param group 声音分组，用于 UI 分组显示（可选）
  * @param sampleRate 声音支持的采样率（Hz，可选），用于供应商动态选择音频配置
- * @param language 音色语种标签（XML 原文，如“中文”/“中英文”）
- * @param languageTags 在线目录声明的语言标签，供本地筛选和自动配音使用
- * @param discoveryLanguages 系统发现使用的语言代码（逐音色声明时）
+ * @param languages 语言元数据（展示标签/筛选标签/系统发现代码，语义见 [VoiceLanguages]）
  * @param supportedModelIds 目录声明的可用模型 ID；空集合表示目录未对该音色施加模型限制
  */
 data class VoiceInfo(
@@ -21,17 +20,10 @@ data class VoiceInfo(
     val displayName: String,
     val group: String? = null,
     val sampleRate: Int? = null,
-    val language: String = "",
-    val discoveryLanguages: List<String> = emptyList(),
+    val languages: VoiceLanguages = VoiceLanguages.NONE,
     val supportedModelIds: Set<String> = emptySet(),
-    val languageTags: List<String> = emptyList(),
 ) {
-    fun supportsLanguageTag(tag: String): Boolean {
-        val base = tag.substringBefore('-').substringBefore('_')
-        return base.isNotBlank() && languageTags.any {
-            it.substringBefore('-').substringBefore('_').equals(base, ignoreCase = true)
-        }
-    }
+    fun supportsLanguageTag(tag: String): Boolean = languages.supports(tag)
 
     fun supportsModel(modelId: String): Boolean =
         supportedModelIds.isEmpty() || modelId in supportedModelIds
@@ -56,9 +48,23 @@ interface VoiceRepository {
         catalogFor(provider).voicesFor(modelId)
 }
 
-enum class VoiceSource { PUBLIC, AVAILABLE, PERSONAL, WORKSPACE, RECENT }
+/**
+ * 在线音色目录的浏览来源。
+ *
+ * - [PUBLIC]：公共音色库（Fish Audio）
+ * - [ALL]：账户全部可见音色（ElevenLabs 不附加 `voice_type` 过滤）
+ * - [PERSONAL]：个人音色（ElevenLabs）
+ * - [WORKSPACE]：工作区/团队音色
+ * - [RECENT]：本地近期目录缓存，不发网络请求
+ */
+enum class VoiceSource { PUBLIC, ALL, PERSONAL, WORKSPACE, RECENT }
 
-/** 在线浏览和本地目录读取分离。游标由仓储解释，界面只保存翻页路径。 */
+/**
+ * 可在线搜索音色目录的仓储。
+ *
+ * 浏览源由各供应商声明，游标由仓储解释，界面只保存翻页路径；
+ * 近期目录由 [saveRecentCatalog] 单独缓存，不写入供应商配置。
+ */
 interface SearchableVoiceRepository : VoiceRepository {
     val sources: List<VoiceSource>
 
@@ -69,6 +75,9 @@ interface SearchableVoiceRepository : VoiceRepository {
         key: String, query: String, source: VoiceSource, cursor: String? = null,
         proxy: ProxyConfig = ProxyConfig(), language: VoiceLanguage = VoiceLanguage.ALL,
     ): VoicePage
+
+    /** 保存用户确认后的近期目录（本地缓存，不涉及凭据或配置字段）。 */
+    fun saveRecentCatalog(provider: TtsProvider, voices: List<VoiceInfo>)
 }
 
 data class VoicePage(val voices: List<VoiceInfo>, val nextCursor: String? = null) {

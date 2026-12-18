@@ -11,8 +11,9 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 object Casting {
     private fun VoiceInfo.matches(anchor: VoiceInfo) =
         group == anchor.group && sampleRate == anchor.sampleRate &&
-            if (anchor.languageTags.isEmpty()) languageTags.isEmpty() && language == anchor.language
-            else anchor.languageTags.any(::supportsLanguageTag)
+            if (anchor.languages.tags.isEmpty()) {
+                languages.tags.isEmpty() && languages.label == anchor.languages.label
+            } else anchor.languages.tags.any(::supportsLanguageTag)
 
     /** 新方案从当前音色出发，优先选择同语言、同组、同采样率的不同声音。 */
     fun seed(profile: ReadingProfile, catalog: List<VoiceInfo>, preferredId: String?): ReadingProfile {

@@ -607,7 +607,7 @@ class AzureProvider : AbstractTtsProvider() {
 
         private val catalog by lazy { loadVoiceCatalog(R.xml.microsoft_tts_voices) }
         private val languages by lazy {
-            catalog.voices.mapTo(linkedSetOf()) { TtsLanguages.languageCode(it.language) }
+            catalog.voices.mapTo(linkedSetOf()) { TtsLanguages.languageCode(it.languages.primary) }
                 .ifEmpty { setOf("zho") }
         }
 
@@ -627,7 +627,7 @@ class AzureProvider : AbstractTtsProvider() {
                 )
             } else {
                 catalog.voices.map { entry ->
-                    val locale = Locale.forLanguageTag(entry.language)
+                    val locale = Locale.forLanguageTag(entry.languages.primary)
                     Voice(
                         entry.voiceId,
                         locale,
@@ -650,8 +650,8 @@ class AzureProvider : AbstractTtsProvider() {
             val current = extractRealVoiceName(currentVoiceId)?.trim()?.let { catalog[it] }
             val language = lang?.let(TtsLanguages::languageCode)
             if (language in languages) {
-                if (current != null && TtsLanguages.languageCode(current.language) == language) return current.voiceId
-                catalog.voices.firstOrNull { TtsLanguages.languageCode(it.language) == language }
+                if (current != null && TtsLanguages.languageCode(current.languages.primary) == language) return current.voiceId
+                catalog.voices.firstOrNull { TtsLanguages.languageCode(it.languages.primary) == language }
                     ?.let { return it.voiceId }
             }
             return current?.voiceId ?: catalog.ids.firstOrNull() ?: DEFAULT_VOICE

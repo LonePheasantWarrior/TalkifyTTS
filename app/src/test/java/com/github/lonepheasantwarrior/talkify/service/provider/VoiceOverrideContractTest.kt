@@ -57,7 +57,7 @@ class VoiceOverrideContractTest {
         val request = buildRequest(provider, "你好", config, SynthesisParams(
             speechRate = 180f, voiceOverride = "AbCd123::zho",
         ))
-        assertEquals("https://api.elevenlabs.io/v1/text-to-speech/AbCd123/stream/with-timestamps?output_format=pcm_24000",
+        assertEquals("https://api.elevenlabs.io/v1/text-to-speech/AbCd123/stream?output_format=pcm_24000",
             request.url.toString())
         assertEquals("token", request.header("xi-api-key"))
         val body = bodyJson(request)
@@ -77,13 +77,12 @@ class VoiceOverrideContractTest {
     }
 
     @Test
-    fun `fish uses engine header and per-segment reference without modifying config`() {
-        val provider = FishAudioProvider()
+    fun `fish uses engine header and per-segment reference without modifying config`() {        val provider = FishAudioProvider()
         val config = FishAudioConfig(apiKey = "token", voiceId = "narrator", modelId = "s3-pro-free")
         val request = buildRequest(provider, "测试", config, SynthesisParams(
             speechRate = 230f, volume = 0.5f, voiceOverride = "role::zho"
         ))
-        assertEquals("https://api.fish.audio/v1/tts/stream/with-timestamp", request.url.toString())
+        assertEquals("https://api.fish.audio/v1/tts", request.url.toString())
         assertEquals("Bearer token", request.header("Authorization"))
         assertEquals("s3-pro-free", request.header("model"))
         val body = bodyJson(request)
@@ -93,12 +92,34 @@ class VoiceOverrideContractTest {
         assertEquals(2.0, body.getJSONObject("prosody").getDouble("speed"), 0.0)
         assertEquals(-6.02, body.getJSONObject("prosody").getDouble("volume"), 0.01)
         val normal = buildRequest(provider, "测试", config.copy(modelId = ""), SynthesisParams())
-        assertEquals("s3-pro", normal.header("model"))
+        assertEquals("s3-pro-free", normal.header("model"))
         assertEquals("narrator", bodyJson(normal).getString("reference_id"))
         val discovery = provider.discoveryFor(config)
         assertTrue(discovery.isVoiceIdCorrect(discovery.getDefaultVoiceId("zho", null, null, config.voiceId)))
         assertTrue(!discovery.isVoiceIdCorrect("narrator::zho"))
         assertTrue(config.hasPrivateVoiceIds)
+    }
+
+    @Test
+    fun `fish clamps volume decibels to documented range and maps errors`() {
+        val provider = FishAudioProvider()
+        val config = FishAudioConfig(apiKey = "token", voiceId = "narrator")
+        fun volumeFor(volume: Float): Double = bodyJson(
+            buildRequest(provider, "测试", config, SynthesisParams(volume = volume))
+        ).getJSONObject("prosody").getDouble("volume")
+
+        assertEquals(0.0, volumeFor(1f), 0.0)
+        assertEquals(-6.02, volumeFor(0.5f), 0.01)
+        // Fish Audio prosody.volume 允许范围 -20..20 dB；静音输入不得下探到范围外
+        assertEquals(-20.0, volumeFor(0f), 0.0)
+        assertEquals(-20.0, volumeFor(0.05f), 0.0)
+        val mapHttpError = FishAudioProvider::class.java
+            .getDeclaredMethod("mapHttpError", String::class.java)
+            .apply { isAccessible = true }
+        assertEquals("Fish Audio 服务繁忙，请稍后重试",
+            mapHttpError.invoke(provider, """{"status":503,"message":"busy"}"""))
+        assertEquals("Fish Audio 余额不足或当前模型额度已用尽，请改用免费模型或检查账户余额",
+            mapHttpError.invoke(provider, """{"status":402,"message":"No payment"}"""))
     }
 
     @Test

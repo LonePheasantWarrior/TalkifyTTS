@@ -90,4 +90,24 @@ class TtsPreviewPlayerTest {
         assertFalse("punctuation-only completion must not surface error", states.contains(TtsPreviewPlayer.STATE_ERROR))
         player.release()
     }
+
+    @Test
+    fun `preview voice selection is passed as request level override`() {
+        val provider = FakeTtsProvider { _, _, listener ->
+            listener.onSynthesisCompleted()
+        }
+        val player = TtsPreviewPlayer("fake", providerFactory = { provider })
+        val returnedToIdle = CountDownLatch(1)
+        val sawPlaying = java.util.concurrent.atomic.AtomicBoolean(false)
+        player.setStateListener { state, _ ->
+            if (state == TtsPreviewPlayer.STATE_PLAYING) sawPlaying.set(true)
+            if (sawPlaying.get() && state == TtsPreviewPlayer.STATE_IDLE) returnedToIdle.countDown()
+        }
+
+        player.speak("...", FakeConfig(), SynthesisParams(voiceOverride = "preview-voice"))
+
+        assertTrue("preview should finish", returnedToIdle.await(2, TimeUnit.SECONDS))
+        assertEquals("preview-voice", provider.calls.single().voiceOverride)
+        player.release()
+    }
 }

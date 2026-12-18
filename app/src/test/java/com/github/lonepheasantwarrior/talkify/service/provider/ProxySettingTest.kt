@@ -53,6 +53,17 @@ class ProxySettingTest {
         assertEquals(ProxyParseResult.NotConfigured, ProxySettings.parse("  ", "127.0.0.1", "7890"))
     }
 
+    @Test
+    fun `enabled check matches parse for legacy casing and whitespace`() {
+        assertTrue(ProxySettings.isEnabled("http"))
+        assertTrue(ProxySettings.isEnabled(" SOCKS "))
+        assertTrue(!ProxySettings.isEnabled("none"))
+        assertTrue(!ProxySettings.isEnabled(" NONE "))
+        assertTrue(!ProxySettings.isEnabled("   "))
+        assertTrue(!ProxySettings.isEnabled(""))
+        assertEquals(ProxyParseResult.NotConfigured, ProxySettings.parse(" none ", "127.0.0.1", "7890"))
+    }
+
     // ---- 无效配置 ----
 
     @Test

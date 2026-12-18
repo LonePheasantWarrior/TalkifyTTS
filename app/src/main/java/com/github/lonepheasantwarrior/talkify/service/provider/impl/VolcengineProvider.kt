@@ -76,7 +76,7 @@ class VolcengineProvider internal constructor(
 
     private val catalog by lazy { loadVoiceCatalog(R.xml.volcengine_seed_tts3_voices) }
     override val voiceIds get() = catalog.ids
-    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.discoveryLanguages.orEmpty()
+    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.languages?.discoveryCodes.orEmpty()
 
     override fun getProviderId(): String = ProviderIds.Volcengine.providerId
 

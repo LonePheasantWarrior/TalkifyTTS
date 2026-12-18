@@ -76,21 +76,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
-import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
-import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
 import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
@@ -298,6 +288,7 @@ fun MainScreen(
 
     var availableVoices by remember(currentProvider.id) { mutableStateOf<List<VoiceInfo>>(emptyList()) }
     var selectedVoice by remember(currentProvider.id) { mutableStateOf<VoiceInfo?>(null) }
+    var voicesLoading by remember(currentProvider.id) { mutableStateOf(true) }
 
     val sampleTexts = stringArrayResource(R.array.demo_texts)
     val defaultInputText = remember(sampleTexts) {
@@ -328,11 +319,16 @@ fun MainScreen(
     LaunchedEffect(currentProvider, configVersion) {
         val freshConfig = configRepository.getConfig(currentProvider.id)
         savedConfig = freshConfig
-        val voices = voiceRepository
-            .voicesFor(currentProvider, freshConfig.modelId)
-        // 只筛选首页试听，保留完整目录供切换语言和沉浸式角色选声。
-        availableVoices = if (freshConfig is OnlineVoiceConfig) freshConfig.previewVoices(voices) else voices
-        selectedVoice = availableVoices.find { it.voiceId == freshConfig.voiceId } ?: availableVoices.firstOrNull()
+        if (availableVoices.isEmpty()) voicesLoading = true
+        try {
+            val voices = voiceRepository.voicesFor(currentProvider, freshConfig.modelId)
+            // 只筛选首页试听，保留完整目录供切换语言和沉浸式角色选声。
+            val preview = if (freshConfig is SearchableVoiceConfig) freshConfig.previewVoices(voices) else voices
+            availableVoices = preview
+            selectedVoice = preview.find { it.voiceId == freshConfig.voiceId } ?: preview.firstOrNull()
+        } finally {
+            voicesLoading = false
+        }
     }
 
     // 根据用户自定义模型 ID 计算当前供应商的展示信息（模型名称自适应）
@@ -643,8 +639,9 @@ fun MainScreen(
                                 inputText = inputText,
                                 onInputTextChange = { inputText = it },
                                 availableVoices = availableVoices,
+                                voicesLoading = voicesLoading,
                                 selectedVoice = selectedVoice,
-                                languageLabel = (savedConfig as? OnlineVoiceConfig)?.voiceLanguage?.filterLabel(),
+                                languageLabel = (savedConfig as? SearchableVoiceConfig)?.voiceLanguage?.filterLabel(),
                                 onBrowseVoices = if (voiceRepository is SearchableVoiceRepository) {
                                     viewModel::openConfigSheet
                                 } else null,
@@ -664,21 +661,10 @@ fun MainScreen(
                                         return@VoicePreview
                                     }
 
-                                    val voiceId = selectedVoice?.voiceId ?: savedConfig.voiceId
-                                    val config = when (val saved = savedConfig) {
-                                        is AliyunBailianConfig -> saved.copy(voiceId = voiceId)
-                                        is VolcengineConfig -> saved.copy(voiceId = voiceId)
-                                        is TencentCloudConfig -> saved.copy(voiceId = voiceId)
-                                        is AzureConfig -> saved.copy(voiceId = voiceId)
-                                        is XiaomiConfig -> saved.copy(voiceId = voiceId)
-                                        is MiniMaxConfig -> saved.copy(voiceId = voiceId)
-                                        is GoogleConfig -> saved.copy(voiceId = voiceId)
-                                        is ElevenLabsConfig -> saved.copy(voiceId = voiceId)
-                                        is FishAudioConfig -> saved.copy(voiceId = voiceId)
-                                        is OpenAIConfig -> saved.copy(voiceId = voiceId)
-                                        is LocalModelConfig -> saved.copy(voiceId = voiceId)
-                                        else -> saved
-                                    }
+                                    // 首页音色列表是试听视图：选中音色作为请求级覆盖传入，
+                                    // 不复制/改写持久配置；合成入口仍以 isConfigured(savedConfig) 预检。
+                                    val config = savedConfig
+                                    val voiceId = selectedVoice?.voiceId ?: config.voiceId
                                     val isConfigured = providerApi?.isConfigured(config) == true
                                     if (!isConfigured) {
                                         // 本地模型：已选择模型但未下载 → 弹出下载确认对话框
@@ -708,7 +694,12 @@ fun MainScreen(
                                     }
 
                                     trackPlayClick(AppActionTracker.OUTCOME_STARTED)
-                                    viewModel.playPreview(currentProvider.id, inputText, config)
+                                    viewModel.playPreview(
+                                        currentProvider.id,
+                                        inputText,
+                                        config,
+                                        voiceOverride = voiceId,
+                                    )
                                 },
                                 onStopClick = {
                                     viewModel.stopPreview()

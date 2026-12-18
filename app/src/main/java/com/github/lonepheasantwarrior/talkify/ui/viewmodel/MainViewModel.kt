@@ -106,8 +106,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- 委托：语音预览 ---
 
-    fun playPreview(providerId: String, text: String, config: BaseProviderConfig) =
-        previewPlayback.playPreview(providerId, text, config)
+    fun playPreview(
+        providerId: String,
+        text: String,
+        config: BaseProviderConfig,
+        voiceOverride: String? = null,
+    ) = previewPlayback.playPreview(providerId, text, config, voiceOverride)
 
     fun stopPreview() = previewPlayback.stopPreview()
 

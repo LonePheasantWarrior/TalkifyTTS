@@ -2,7 +2,9 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
@@ -17,8 +19,9 @@ import org.json.JSONObject
 
 internal class FishAudioVoiceRepository(
     configs: ProviderConfigRepository,
+    recent: RecentVoiceRepository,
     client: OkHttpClient = sharedOkHttpClient,
-) : OnlineVoiceRepository(configs) {
+) : BaseSearchableVoiceRepository(configs, recent) {
     private val clients = ProviderHttpClients(client)
 
     override val sources = listOf(VoiceSource.PUBLIC, VoiceSource.WORKSPACE)
@@ -70,12 +73,18 @@ internal class FishAudioVoiceRepository(
         }
 
         private fun parseVoice(item: JSONObject): VoiceInfo? {
-            if (item.optString("type", "tts") != "tts" || item.optString("state", "trained") != "trained" ||
+            val type = (item.opt("type") as? String) ?: "tts"
+            val state = (item.opt("state") as? String) ?: "trained"
+            if (type != "tts" || state != "trained" ||
                 item.optBoolean("dmca_taken_down") || item.isNull("_id")
             ) return null
-            val id = item.optString("_id").trim().ifBlank { return null }
-            val name = item.optString("title", "").trim().ifBlank { id }
-            return VoiceInfo(id, name, languageTags = item.optJSONArray("languages").languageTags())
+            val id = ((item.opt("_id") as? String) ?: "").trim().ifBlank { return null }
+            val name = ((item.opt("title") as? String) ?: "").trim().ifBlank { id }
+            return VoiceInfo(
+                voiceId = id,
+                displayName = name,
+                languages = VoiceLanguages.fromTags(item.optJSONArray("languages").languageTags()),
+            )
         }
     }
 }

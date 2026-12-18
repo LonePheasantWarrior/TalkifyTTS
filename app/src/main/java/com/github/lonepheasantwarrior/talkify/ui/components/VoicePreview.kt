@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +75,7 @@ fun VoicePreview(
     onStopClick: () -> Unit,
     onBrowseVoices: (() -> Unit)? = null,
     languageLabel: String? = null,
+    voicesLoading: Boolean = false,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -121,7 +123,18 @@ fun VoicePreview(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (availableVoices.isEmpty()) {
+            if (availableVoices.isEmpty() && voicesLoading) {
+                // 与音色条保持近似高度，避免加载完成时卡片突然增高。
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else if (availableVoices.isEmpty()) {
                 Text(
                     text = stringResource(
                         if (onBrowseVoices == null) R.string.no_voices_available else R.string.online_voice_hint

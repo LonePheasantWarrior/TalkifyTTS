@@ -11,7 +11,7 @@ class FishAudioConfigRepository private constructor(context: Context?, store: Ke
     constructor(context: Context) : this(context, null)
     internal constructor(store: KeyValueStore) : this(null, store)
 
-    override fun serialize(config: FishAudioConfig) = onlineVoiceValues(config) + mapOf(
+    override fun serialize(config: FishAudioConfig) = searchableVoiceValues(config) + mapOf(
         "proxy_protocol" to config.proxyProtocol,
         "proxy_host" to config.proxyHost,
         "proxy_port" to config.proxyPort,
@@ -25,6 +25,5 @@ class FishAudioConfigRepository private constructor(context: Context?, store: Ke
         proxyHost = values["proxy_host"].orEmpty(),
         proxyPort = values["proxy_port"].orEmpty(),
         voiceLanguage = VoiceLanguage.fromTag(values["voice_language"]),
-        voiceSnapshot = decodeSnapshot(values["voice_snapshot"].orEmpty()),
     )
 }

@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.xml
 
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 
 /**
@@ -8,15 +9,20 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
  * 由 Provider（系统声音发现）与 VoiceRepository（配置/选声）共用，避免同一 XML 语义
  * 在服务层与基础设施仓储层各解析一份（也避免服务层反向依赖仓储实现）。
  */
-internal fun VoiceXmlEntry.toAliyunVoiceInfo(): VoiceInfo =
-    VoiceInfo(
+internal fun VoiceXmlEntry.toAliyunVoiceInfo(): VoiceInfo {
+    val discoveryCodes = AliyunVoiceLanguages.localesFor(language, AliyunVoiceLanguages.supported)
+    return VoiceInfo(
         voiceId = id,
         displayName = displayName,
         group = group.ifBlank { null },
-        language = language,
-        discoveryLanguages = AliyunVoiceLanguages.localesFor(language, AliyunVoiceLanguages.supported),
+        languages = VoiceLanguages.fromCatalog(
+            label = language,
+            tags = languageTagsFor(discoveryCodes),
+            discoveryCodes = discoveryCodes,
+        ),
         supportedModelIds = model.split('、').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
     )
+}
 
 /**
  * 阿里云音色 XML 的 `language` 中文标签 → Android 系统发现的 ISO 639-2/T 语言代码。

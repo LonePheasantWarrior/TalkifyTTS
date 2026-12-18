@@ -99,7 +99,7 @@ sealed class ProviderIds {
 
     data object FishAudio : ProviderIds() {
         override val providerId = "fishAudio"
-        override val defaultModelId = "s3-pro"
+        override val defaultModelId = "s3-pro-free"
         override val provider = "Fish Audio"
     }
 

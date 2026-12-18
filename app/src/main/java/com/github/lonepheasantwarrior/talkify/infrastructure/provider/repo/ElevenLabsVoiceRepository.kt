@@ -2,7 +2,9 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
@@ -14,11 +16,12 @@ import org.json.JSONObject
 
 internal class ElevenLabsVoiceRepository(
     configs: ProviderConfigRepository,
+    recent: RecentVoiceRepository,
     private val client: OkHttpClient = sharedOkHttpClient,
-) : OnlineVoiceRepository(configs) {
-    override val sources = listOf(VoiceSource.AVAILABLE, VoiceSource.PERSONAL, VoiceSource.WORKSPACE)
+) : BaseSearchableVoiceRepository(configs, recent) {
+    override val sources = listOf(VoiceSource.ALL, VoiceSource.PERSONAL, VoiceSource.WORKSPACE)
 
-    override fun exactVoiceId(term: String) = term.takeIf(VOICE_ID::matches)
+    override fun exactVoiceId(term: String): String? = term.takeIf(VOICE_ID::matches)
 
     override suspend fun search(
         key: String, query: String, source: VoiceSource, cursor: String?, proxy: ProxyConfig,
@@ -52,7 +55,8 @@ internal class ElevenLabsVoiceRepository(
                 // 查询按语言标签过滤；无元数据时沿用服务端匹配，不覆盖显式语言。
                 when {
                     language.matches(voice) -> voice
-                    voice.languageTags.isEmpty() -> voice.copy(languageTags = listOf(language.tag))
+                    voice.languages.tags.isEmpty() ->
+                        voice.copy(languages = VoiceLanguages.fromTags(listOf(language.tag)))
                     else -> null
                 }
             }
@@ -76,10 +80,14 @@ internal class ElevenLabsVoiceRepository(
                 addLanguage(languages.optJSONObject(index)?.opt("language"))
             }
         }
-        return VoiceInfo(id, name, languageTags = tags.toList())
+        return VoiceInfo(id, name, languages = VoiceLanguages.fromTags(tags.toList()))
     }
 
     private companion object {
-        val VOICE_ID = Regex("[A-Za-z0-9]{20,21}")
+        /**
+         * 只把 20–21 位混合大小写且含数字的串视为音色 ID：真实 ID 同时含大小写与数字，
+         * 而用户输入的 20 位纯字母英文单词不应触发详情查询（否则会以“音色不存在”代替搜索）。
+         */
+        private val VOICE_ID = Regex("(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]{20,21}")
     }
 }
