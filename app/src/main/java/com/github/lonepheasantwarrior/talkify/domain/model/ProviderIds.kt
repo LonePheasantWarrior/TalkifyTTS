@@ -93,7 +93,7 @@ sealed class ProviderIds {
 
     data object ElevenLabs : ProviderIds() {
         override val providerId = "elevenLabs"
-        override val defaultModelId = "eleven_multilingual_v2"
+        override val defaultModelId = "eleven_v4_turbo"
         override val provider = "ElevenLabs"
     }
 

@@ -67,7 +67,7 @@ class VoiceOverrideContractTest {
         assertTrue(!body.has("language_code") && !body.toString().contains("token"))
         val normal = buildRequest(provider, "Hi", config.copy(modelId = ""), SynthesisParams(speechRate = 30f))
         assertEquals("narrator", normal.url.pathSegments[2])
-        assertEquals("eleven_multilingual_v2", bodyJson(normal).getString("model_id"))
+        assertEquals("eleven_v4_turbo", bodyJson(normal).getString("model_id"))
         assertEquals(0.7, bodyJson(normal).getJSONObject("voice_settings").getDouble("speed"), 0.0)
         assertTrue(config.hasPrivateVoiceIds)
         assertTrue(!provider.discoveryFor(config).isVoiceIdCorrect("narrator::zho"))

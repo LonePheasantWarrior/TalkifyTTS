@@ -59,7 +59,7 @@
 | [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |
 | [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
 | [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro-free` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
-| [ElevenLabs](https://elevenlabs.io/app/developers/api-keys) | `eleven_multilingual_v2` | 搜索账户可用音色，支持语言筛选与音色 ID 查询 | 中、英、日、韩、法、德、西等 |
+| [ElevenLabs](https://elevenlabs.io/app/developers/api-keys) | `eleven_v4_turbo` | 搜索账户可用音色，支持语言筛选与音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 
 点击供应商名称可前往控制台获取凭据。若无法直连 Google Gemini、OpenAI 或 Fish Audio，可在对应供应商的「高级设置」中选择 HTTP 或 SOCKS，填写代理主机和端口。各供应商独立设置。
 
