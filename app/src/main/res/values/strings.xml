@@ -118,7 +118,7 @@
     <string name="cd_immersive_button_loading">沉浸式朗读设置加载中，打开沉浸式朗读设置</string>
     <string name="cd_immersive_button_error">沉浸式朗读设置异常，打开沉浸式朗读设置</string>
     <string name="immersive_home_banner">沉浸式朗读：%1$s · %2$s</string>
-    <string name="immersive_home_banner_content">阅读器使用方案中的音色。首页的普通试听不受影响。</string>
+    <string name="immersive_home_banner_content">阅读器使用方案中的音色。</string>
     <string name="immersive_switch_title">用于系统朗读</string>
     <string name="immersive_current_profile">当前方案</string>
     <string name="immersive_no_profile">尚未创建方案</string>

@@ -12,6 +12,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
+import com.github.lonepheasantwarrior.talkify.service.provider.hasReadableText
 import com.github.lonepheasantwarrior.talkify.util.TalkifyAudioPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * 为应用内"语音预览"提供合成与本地播放能力。不是 Android Service。
  */
 class TtsPreviewPlayer(
-    private val providerId: String
+    private val providerId: String,
+    private val providerFactory: (String) -> TtsProviderApi? = { TtsProviderFactory.createProvider(it) },
 ) {
     companion object {
         const val STATE_IDLE = 0
@@ -79,7 +81,12 @@ class TtsPreviewPlayer(
     @Volatile
     private var pendingTeardown: PendingTeardown? = null
 
-    private class PendingTeardown(val player: TalkifyAudioPlayer?, val attempt: PreviewAttempt?)
+    private class PendingTeardown(
+        val player: TalkifyAudioPlayer?,
+        val attempt: PreviewAttempt?,
+        /** 场次收尾时刻的错误文案（null 表示正常/停止）：不读共享 lastErrorMessage，避免串场次 */
+        val errorMessage: String?,
+    )
 
     /**
      * 场次代数：每次 speak() 递增。
@@ -140,7 +147,7 @@ class TtsPreviewPlayer(
 
         var provider = currentProvider
         if (provider == null) {
-            provider = TtsProviderFactory.createProvider(providerId)
+            provider = providerFactory(providerId)
             if (provider == null) {
                 TtsLogger.e("Failed to create provider: $providerId")
                 onError("无法创建供应商：$providerId")
@@ -157,6 +164,7 @@ class TtsPreviewPlayer(
             return
         }
 
+        val discovery = provider.discoveryFor(config)
         playbackAttempt = AppActionTracker.beginPreviewPlayback(
             providerId,
             TelemetryIds.model(
@@ -166,7 +174,7 @@ class TtsPreviewPlayer(
             ),
             TelemetryIds.voice(
                 provider.getEffectiveVoiceId(config, params.voiceOverride),
-                provider::isVoiceIdCorrect,
+                discovery::isVoiceIdCorrect,
             ),
             text.length
         )
@@ -176,7 +184,7 @@ class TtsPreviewPlayer(
         // 会话监听器必须在调用线程同步创建（N5）：代数捕获与上方自增同线程
         // 天然有序。若延迟到 IO 协程体内创建，派发间隙的新 speak() 会使旧协程
         // 捕获到新代数，旧场次回调将穿过代数校验污染新场次
-        val listener = createListener()
+        val listener = createListener(readable = hasReadableText(text))
         val generation = sessionGeneration
 
         serviceScope.launch {
@@ -186,19 +194,23 @@ class TtsPreviewPlayer(
                 TtsLogger.e("Synthesis failed: ${e.message}", e)
                 if (generation == sessionGeneration) {
                     playbackAttempt?.markError(e.javaClass.simpleName)
-                    onError("合成失败：${e.message}")
+                    // 同步抛错同样要走完整收尾：否则音频焦点、在飞 provider 与
+                    // attempt 都会滞留，下一次 speak 因状态非 PLAYING 也不会清理
+                    lastErrorMessage = "合成失败：${e.message}"
+                    stopPlayback()
                 }
             }
         }
     }
 
-    private fun createListener(): TtsSynthesisListener {
+    private fun createListener(readable: Boolean): TtsSynthesisListener {
         // 捕获创建时的场次代数：上一场次的滞后回调（取消前已在飞）一律丢弃，
         // 防止旧场次向新场次的播放器写入音频或触发状态收尾
         val generation = sessionGeneration
         // 供应商回调块边界可能切断 PCM 采样帧（如阿里云 NUI / 腾讯云 SDK）：
         // 试听链路此前没有尾字节缓存，直接写 AudioTrack 会让后续样本错位
         var frameAssembler: PcmFrameAssembler? = null
+        val hasAudio = AtomicBoolean(false)
         return object : TtsSynthesisListener {
             override fun onSynthesisStarted() {
                 TtsLogger.d("Synthesis started")
@@ -257,8 +269,9 @@ class TtsPreviewPlayer(
                         }
                         player = created
                     }
+                    if (!player.play(alignedData)) return
                     appendWaveEnvelope(alignedData)
-                    player.play(alignedData)
+                    hasAudio.set(true)
                     ensureWavePoller()
                 } catch (e: Exception) {
                     TtsLogger.e("Audio playback error: ${e.message}", e)
@@ -266,10 +279,26 @@ class TtsPreviewPlayer(
             }
 
             override fun onSynthesisCompleted() {
-                if (generation != sessionGeneration) return
+                if (generation != sessionGeneration || isStopped.get()) return
                 TtsLogger.d("Synthesis completed")
                 if (frameAssembler?.hasPendingBytes == true) {
                     TtsLogger.w("Preview stream ended with unaligned PCM tail bytes")
+                }
+                if (!hasAudio.get()) {
+                    if (!readable) {
+                        // 纯标点/空白文本：供应商按约定不合成音频直接完成，不是错误
+                        TtsLogger.d("Preview synthesis completed without readable text or audio")
+                        playbackAttempt?.markSuccess()
+                        stopPlayback()
+                        return
+                    }
+                    // 有可朗读文本却未产出任何有声帧属于异常终态，不能静默报告成功
+                    TtsLogger.w("Preview synthesis completed without audio")
+                    playbackAttempt?.markError("empty_audio")
+                    lastErrorMessage =
+                        TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED, "未返回音频数据")
+                    stopPlayback()
+                    return
                 }
                 // 合成完成 ≠ 播放完成：AudioTrack 缓冲中还有尾段未播的音频，
                 // 直接 stop/release 会把结尾截掉（表现为"戛然而止"），
@@ -301,13 +330,18 @@ class TtsPreviewPlayer(
                         attempt?.markSuccess()
                     } else if (!isStopped.get()) {
                         attempt?.markError(TtsErrorCode.ERROR_SYNTHESIS_FAILED.toString())
+                        // 排空失败必须落入错误态并展示错误，不能静默回到 idle
+                        lastErrorMessage = TtsErrorCode.getErrorMessage(
+                            TtsErrorCode.ERROR_SYNTHESIS_FAILED, "播放失败"
+                        )
                     }
                     stopPlayback()
                 }
             }
 
             override fun onError(error: String) {
-                if (generation != sessionGeneration) return
+                // 用户 stop() 后到达的迟到错误不得把已停止场次改写成错误态
+                if (generation != sessionGeneration || isStopped.get()) return
                 TtsLogger.e("Synthesis error: $error")
                 val errorCode = TtsErrorCode.inferErrorCodeFromMessage(error)
                 lastErrorMessage = TtsErrorCode.getErrorMessage(errorCode, error)
@@ -443,14 +477,15 @@ class TtsPreviewPlayer(
         wavePollJob?.cancel()
         wavePollJob = null
         audioFocus.release()
-        // 捕获本场播放器/供应商的局部引用：清理只作用于本场对象，
-        // 快速 stop→speak 后新场次创建的播放器不会被旧协程误杀
+        // 捕获本场播放器/供应商/错误文案的局部引用：清理只作用于本场对象，
+        // 快速 stop→speak 后新场次创建的播放器与错误不会被旧协程串扰
         val player = audioPlayer
         val provider = currentProvider
         val generation = sessionGeneration
+        val errorMessage = lastErrorMessage
         // 同步清空共享引用：新场次据此创建全新播放器，旧实例经 pendingTeardown 收尾
         audioPlayer = null
-        val teardown = PendingTeardown(player, attempt)
+        val teardown = PendingTeardown(player, attempt, errorMessage)
         pendingTeardown = teardown
         if (serviceScope.isActive) {
             serviceScope.launch(Dispatchers.IO) {
@@ -494,7 +529,7 @@ class TtsPreviewPlayer(
 
         // 未经显式 mark 的终态（provider onError / 播放器错误路径）按错误收尾
         teardown.attempt?.let {
-            val errMsg = lastErrorMessage
+            val errMsg = teardown.errorMessage
             if (errMsg != null) {
                 it.markError(TtsErrorCode.inferErrorCodeFromMessage(errMsg).toString())
             }
@@ -502,7 +537,7 @@ class TtsPreviewPlayer(
         }
 
         if (generation == sessionGeneration) {
-            transition(if (lastErrorMessage != null) STATE_ERROR else STATE_IDLE)
+            transition(if (teardown.errorMessage != null) STATE_ERROR else STATE_IDLE)
         }
     }
 
@@ -565,12 +600,14 @@ class TtsPreviewPlayer(
             TtsLogger.e("Error releasing provider: ${e.message}", e)
         }
 
-        // 遥测 attempt 释放前同步上报（release 丢弃 attempt 是已知的独立缺陷，
-        // 此处顺手修复）
+        // 遥测 attempt 释放前同步上报：未终态的活动场次按“已停止”补终态，
+        // 否则 report() 因 status 为空直接跳过，事件静默丢失
         playbackAttempt?.let { attempt ->
             val errMsg = lastErrorMessage
             if (errMsg != null) {
                 attempt.markError(TtsErrorCode.inferErrorCodeFromMessage(errMsg).toString())
+            } else {
+                attempt.markStopped()
             }
             attempt.report()
         }
@@ -598,7 +635,7 @@ class TtsPreviewPlayer(
             TtsLogger.e("Error releasing audio player: ${e.message}", e)
         }
         pending?.attempt?.let { attempt ->
-            val errMsg = lastErrorMessage
+            val errMsg = pending.errorMessage
             if (errMsg != null) {
                 attempt.markError(TtsErrorCode.inferErrorCodeFromMessage(errMsg).toString())
             }

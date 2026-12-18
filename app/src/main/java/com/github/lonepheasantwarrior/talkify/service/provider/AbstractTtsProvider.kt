@@ -1,12 +1,12 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
 import android.content.Context
-import android.speech.tts.Voice
 import androidx.annotation.XmlRes
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.TalkifyAppHolder
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
-import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlParser
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.XmlVoiceCatalog
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import java.util.Locale
 
@@ -43,6 +43,10 @@ abstract class AbstractTtsProvider : TtsProviderApi {
         sessionGeneration.incrementAndGet()
     }
 
+    /** 仅结束指定会话，不让迟到的终态误作废后继请求。 */
+    protected fun finishSynthesisSession(session: Long): Boolean =
+        sessionGeneration.compareAndSet(session, session + 1)
+
     /** 本会话是否仍为当前会话；不匹配时回调应静默丢弃并做会话局部清理 */
     protected fun isSynthesisSessionActive(session: Long): Boolean =
         !isReleased && session == sessionGeneration.get()
@@ -55,8 +59,7 @@ abstract class AbstractTtsProvider : TtsProviderApi {
     /**
      * 供应商支持的音色 ID 列表（通常来自 XML 资源）。
      *
-     * 基于该列表提供 [getSupportedVoices] / [getDefaultVoiceId] / [isVoiceIdCorrect]
-     * 的通用实现；音色模型特殊的供应商（如阿里云 SDK 枚举、本地模型注册表）直接覆写方法。
+     * 基于该列表建立默认发现索引；特殊格式的供应商可自定义发现视图。
      */
     protected open val voiceIds: List<String>
         get() = emptyList()
@@ -69,7 +72,7 @@ abstract class AbstractTtsProvider : TtsProviderApi {
     protected open val supportedLanguages: Array<String>
         get() = emptyArray()
 
-    /** [getDefaultLanguage] 的默认返回值 */
+    /** [TtsVoiceDiscovery.getDefaultLanguage] 的默认返回值 */
     protected open fun createDefaultLanguage(): Array<String> {
         return arrayOf(Locale.SIMPLIFIED_CHINESE.isO3Language, Locale.SIMPLIFIED_CHINESE.isO3Country, "")
     }
@@ -78,57 +81,16 @@ abstract class AbstractTtsProvider : TtsProviderApi {
     protected open val configLabels: Map<String, Int>
         get() = emptyMap()
 
-    override fun getSupportedLanguages(): Set<String> {
-        return supportedLanguages.toSet()
-    }
+    /** 发现、默认选声及名称校验共享同一索引，原始 ID 仍用于配置和请求。 */
+    protected open fun languagesForVoice(voiceId: String): Iterable<String> =
+        supportedLanguages.asIterable()
 
-    override fun getDefaultLanguage(): Array<String> {
-        return createDefaultLanguage()
-    }
+    protected fun indexedDiscovery(ids: List<String>): TtsVoiceDiscovery =
+        IndexedVoiceDiscovery(ids, supportedLanguages, fallbackVoiceId, ::languagesForVoice, ::createDefaultLanguage)
 
-    /**
-     * 系统发现入口会反复调用 onGetVoices：缓存 音色 × 语言 的 Voice 列表，
-     * 避免每次重复构造（阿里云 153 音色 × 17 语言规模下尤其明显）。
-     */
-    private val supportedVoicesCache: List<Voice> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val voices = mutableListOf<Voice>()
-        for (langCode in supportedLanguages) {
-            for (voiceId in voiceIds) {
-                voices.add(
-                    Voice(
-                        "$voiceId$VOICE_NAME_SEPARATOR$langCode",
-                        Locale.forLanguageTag(langCode),
-                        Voice.QUALITY_NORMAL,
-                        Voice.LATENCY_NORMAL,
-                        true,
-                        emptySet()
-                    )
-                )
-            }
-        }
-        voices
-    }
+    private val defaultDiscovery by lazy { indexedDiscovery(voiceIds) }
 
-    override fun getSupportedVoices(): List<Voice> = supportedVoicesCache
-
-    override fun getDefaultVoiceId(
-        lang: String?,
-        country: String?,
-        variant: String?,
-        currentVoiceId: String?
-    ): String {
-        val defaultVoice = voiceIds.firstOrNull() ?: fallbackVoiceId
-        if (!currentVoiceId.isNullOrBlank()) {
-            return "$currentVoiceId$VOICE_NAME_SEPARATOR$lang"
-        }
-        return "$defaultVoice$VOICE_NAME_SEPARATOR$lang"
-    }
-
-    override fun isVoiceIdCorrect(voiceId: String?): Boolean {
-        if (voiceId == null) return false
-        val realVoiceName = extractRealVoiceName(voiceId)
-        return realVoiceName != null && voiceIds.contains(realVoiceName)
-    }
+    override fun discoveryFor(config: BaseProviderConfig?): TtsVoiceDiscovery = defaultDiscovery
 
     /**
      * 类型安全的 isConfigured 实现：
@@ -173,21 +135,6 @@ abstract class AbstractTtsProvider : TtsProviderApi {
 
     override fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String?): AudioConfig =
         defaultAudioConfig
-
-    /**
-     * 为「具体配置 + 音色」构造已知输出格式能力。
-     * 子类仅在真实请求路径会尊重 `voiceOverride` 且输出格式可靠时调用。
-     */
-    protected fun knownPcmCapability(
-        config: BaseProviderConfig,
-        voiceId: String,
-        audioConfig: AudioConfig = resolveAudioConfig(config, voiceId),
-    ): VoiceOutputCapability {
-        if (voiceId.isBlank() || !isVoiceIdCorrect(voiceId)) {
-            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
-        }
-        return VoiceOutputCapability.Known(audioConfig)
-    }
 
     /** 请求级音色覆盖优先；传入的覆盖值先剥离 Android Voice 展示后缀。 */
     protected fun resolveRequestVoiceId(
@@ -237,21 +184,8 @@ abstract class AbstractTtsProvider : TtsProviderApi {
         TtsLogger.e("$tag: $message", throwable)
     }
 
-    /**
-     * 检查文本是否包含可朗读的文字内容。
-     *
-     * 按 Unicode 码点识别字母或数字：纯数字台词（如 `“123。”`）和补充平面文字
-     * （如 U+20000）都是可朗读内容，不能因 UTF-16 逐字符判定而静默跳过。
-     */
-    protected fun containsReadableText(text: String): Boolean {
-        var i = 0
-        while (i < text.length) {
-            val cp = text.codePointAt(i)
-            if (Character.isLetter(cp) || Character.isDigit(cp)) return true
-            i += Character.charCount(cp)
-        }
-        return false
-    }
+    /** 检查文本是否包含可朗读的文字内容（实现见 [hasReadableText]） */
+    protected fun containsReadableText(text: String): Boolean = hasReadableText(text)
 
     /**
      * 从 Android 本地音色名称中提取真实的音色标识符。
@@ -268,27 +202,16 @@ abstract class AbstractTtsProvider : TtsProviderApi {
         }
     }
 
-    /**
-     * 从 XML 资源加载音色 ID 列表。
-     *
-     * 使用 [VoiceXmlParser] 解析语音定义的 XML 资源文件，
-     * 提取其中的音色标识符列表。
-     *
-     * @param xmlResId XML 资源 ID（如 R.xml.minimax_voices）
-     * @return 音色 ID 列表，解析失败或 Context 不可用时返回空列表
-     */
-    protected fun loadVoiceIdsFromXml(@XmlRes xmlResId: Int): List<String> {
+    protected fun loadVoiceCatalog(@XmlRes xmlResId: Int): VoiceCatalog {
         val context = TalkifyAppHolder.getContext()
-        return if (context != null) {
+        if (context != null) {
             try {
-                VoiceXmlParser.parseVoiceIds(context, xmlResId)
+                return XmlVoiceCatalog.load(context, xmlResId)
             } catch (e: Exception) {
-                TtsLogger.e("$tag: Failed to load voice IDs from resource", throwable = e)
-                emptyList()
+                TtsLogger.e("$tag: Failed to load voice catalog", throwable = e)
             }
-        } else {
-            TtsLogger.w("$tag: Context not available, voice IDs will be empty")
-            emptyList()
         }
+        // 无资源时仍须拒绝已下架 ID，不允许当作自定义声音透传。
+        return XmlVoiceCatalog.build(xmlResId, emptyList())
     }
 }

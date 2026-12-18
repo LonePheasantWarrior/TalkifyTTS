@@ -235,8 +235,13 @@ object AppActionTracker {
         fun markStopped() = mark(STATUS_STOPPED)
 
         fun markError(code: String) {
-            errorCode = code.take(64).ifBlank { "unknown" }
-            mark(STATUS_ERROR)
+            synchronized(this) {
+                // 终态首写生效：迟到的错误不得覆盖已记录的终态与错误码
+                if (status != null) return
+                errorCode = code.take(64).ifBlank { "unknown" }
+                status = STATUS_ERROR
+                endUptimeMs = SystemClock.elapsedRealtime()
+            }
         }
 
         /** 幂等上报；未标记终态时静默跳过（预览可能在拿到终态前被 release） */

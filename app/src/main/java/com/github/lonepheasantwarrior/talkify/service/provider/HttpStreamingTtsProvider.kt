@@ -41,12 +41,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - [mapHttpError]：HTTP 错误响应体 → 用户可读消息
  * - [chunkMaxLength] / [defaultAudioConfig] 等元数据
  *
- * @param callbackDispatcher 监听器回调的派发器，默认主线程；
- *   JVM 测试可注入 [Dispatchers.Unconfined] 以避免依赖 Android 主线程
+ * @param callbackDispatcher 监听器回调派发器，默认使用共享后台调度器，测试可注入。
  */
 abstract class HttpStreamingTtsProvider(
-    protected val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main
+    callbackDispatcher: CoroutineDispatcher? = null
 ) : AbstractTtsProvider() {
+
+    // 每个实例独立串行派发：预取错误不能与在途 PCM 同时回调，网络读取仍在 IO 并行。
+    protected val callbackDispatcher: CoroutineDispatcher =
+        callbackDispatcher ?: synthesisCallbackDispatcher.limitedParallelism(1)
 
     /** 单块文本最大字符数 */
     protected abstract val chunkMaxLength: Int
@@ -99,7 +102,7 @@ abstract class HttpStreamingTtsProvider(
      * 刻意不开 networkSecurityConfig 明文白名单（默认禁明文是安全资产）
      */
     protected fun validateCleartextEndpoint(apiUrl: String): String? {
-        if (apiUrl.trim().startsWith("http://")) {
+        if (apiUrl.trim().startsWith("http://", ignoreCase = true)) {
             return "系统安全策略禁止明文 HTTP 端点，请改用 https:// 地址"
         }
         return null
@@ -135,9 +138,6 @@ abstract class HttpStreamingTtsProvider(
 
     /** in-flight HTTP 请求集合：流水线下多块并发，stop() 需全部取消 */
     private val inFlightCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
-
-    @Volatile
-    private var isFirstChunk = true
 
     /** 当前在飞的合成任务：新会话入口先取消，防止旧任务在 isCancelled 复位后复活（P1-15） */
     private var synthesisJob: Job? = null
@@ -175,16 +175,19 @@ abstract class HttpStreamingTtsProvider(
         // 会话代际：入口自增并捕获快照，全部回调出口校验（P1-15）
         val session = beginSynthesisSession()
         isCancelled = false
-        isFirstChunk = true
 
         val textChunks = TextChunkSplitter.split(text, chunkMaxLength)
 
         logDebug("Text split into ${textChunks.size} chunks")
 
         // 入口取消上一会话（对齐 MiniMax/LocalModelProvider）：stop() 是异步语义，
-        // 上一次"尚未完全终止的合成"的协程若不显式取消，会在 isCancelled 复位后复活（P1-15）
+        // 上一次"尚未完全终止的合成"的协程与阻塞 HTTP 请求若不显式取消，
+        // 会在 isCancelled 复位后继续跑完并占用连接/配额（P1-15）
         synthesisJob?.cancel()
+        cancelInFlightCalls()
         val guarded = SessionListener(session, listener)
+        // 流水线本身留在 IO 线程池：预取子协程必须在监听器阻塞（如 AudioTrack 写入）时
+        // 仍能发起请求；监听器回调单独经 callbackDispatcher 串行派发，避免并发/乱序。
         synthesisJob = providerScope.launch {
             try {
                 synthesizePipelined(textChunks, config, params, guarded)
@@ -243,31 +246,41 @@ abstract class HttpStreamingTtsProvider(
         // 上下文内启动（ChunkPipelineExecutor）。刻意保留为防御分支（N11 注释固化）：
         // 子类若绕过流水线直接调用 emitAudio（如单块直连路径实验），仍能得到正确的
         // 直投监听器行为而非静默丢失
-        if (isFirstChunk) {
-            isFirstChunk = false
+        withContext(callbackDispatcher) {
             listener.onSynthesisStarted()
+            val audioConfig = defaultAudioConfig
+            listener.onAudioAvailable(
+                aligned,
+                audioConfig.sampleRate,
+                audioConfig.audioFormat,
+                audioConfig.channelCount
+            )
         }
-        val audioConfig = defaultAudioConfig
-        listener.onAudioAvailable(
-            aligned,
-            audioConfig.sampleRate,
-            audioConfig.audioFormat,
-            audioConfig.channelCount
-        )
     }
 
     // ==================== 流水线合成 ====================
+
+    /** 供子类的阻塞读取循环判断当前监听器所属会话是否仍有效（新会话/停止后及时退出） */
+    protected fun TtsSynthesisListener.isStreamSessionActive(): Boolean =
+        (this as? SessionAwareListener)?.isActiveSession ?: !isCancelled
+
+    private interface SessionAwareListener : TtsSynthesisListener {
+        val isActiveSession: Boolean
+    }
 
     /** 预取失败、正常完成与兜底错误共享同一终态，不能覆盖另一会话。 */
     private inner class SessionListener(
         val session: Long,
         private val delegate: TtsSynthesisListener,
-    ) : TtsSynthesisListener by delegate {
+    ) : SessionAwareListener, TtsSynthesisListener by delegate {
         private val terminal = AtomicBoolean()
         val active: Boolean get() = !terminal.get() && !isCancelled && isSynthesisSessionActive(session)
+        override val isActiveSession: Boolean get() = active
+
+        private val started = AtomicBoolean()
 
         override fun onSynthesisStarted() {
-            if (active) delegate.onSynthesisStarted()
+            if (active && started.compareAndSet(false, true)) delegate.onSynthesisStarted()
         }
 
         override fun onAudioAvailable(
@@ -304,6 +317,7 @@ abstract class HttpStreamingTtsProvider(
             isCancelled = { !listener.active },
             fetch = { index, sink ->
                 var hasAudio = false
+                val frames = PcmFrameAssembler(defaultAudioConfig.frameSizeBytes)
                 // 每块 HTTP 响应独立成流：帧对齐器随 fetch 协程隔离，
                 // 并发预取不会互相串扰
                 withContext(
@@ -312,7 +326,7 @@ abstract class HttpStreamingTtsProvider(
                             sink(data)
                             hasAudio = true
                         } +
-                        PcmAlignmentElement(PcmFrameAssembler(defaultAudioConfig.frameSizeBytes))
+                        PcmAlignmentElement(frames)
                 ) {
                     val success = fetchChunk(chunks[index], index, config, params, listener, listener.session)
                     // 其他块已有音频不能证明本块成功。纯标点尾块允许静音。
@@ -323,17 +337,16 @@ abstract class HttpStreamingTtsProvider(
                 // 过期会话的残留音频静默丢弃：取消是协作式的，旧协程在取消
                 // 信号生效前可能已产出音频（P1-15）
                 if (listener.active) {
-                    if (isFirstChunk) {
-                        isFirstChunk = false
+                    withContext(callbackDispatcher) {
                         listener.onSynthesisStarted()
+                        val audioConfig = defaultAudioConfig
+                        listener.onAudioAvailable(
+                            data,
+                            audioConfig.sampleRate,
+                            audioConfig.audioFormat,
+                            audioConfig.channelCount
+                        )
                     }
-                    val audioConfig = defaultAudioConfig
-                    listener.onAudioAvailable(
-                        data,
-                        audioConfig.sampleRate,
-                        audioConfig.audioFormat,
-                        audioConfig.channelCount
-                    )
                 }
             }
         )
@@ -435,13 +448,18 @@ abstract class HttpStreamingTtsProvider(
         inFlightCalls.clear()
     }
 
-    private companion object {
+    protected companion object {
         // OkHttp 连接池配置：火山服务端 keep-alive 为 1 分钟，
         // 客户端设置为略小于服务端的值，避免刚好 1 分钟时服务端关闭连接而客户端仍复用
         const val CONNECTION_POOL_SIZE = 5
         const val CONNECTION_POOL_KEEP_ALIVE_SECONDS = 45L
 
-        /** 全局共享 OkHttp 客户端：所有 HTTP 流式供应商复用连接池与调度线程池 */
+        /**
+         * 全局共享 OkHttp 客户端：所有 HTTP 流式供应商复用连接池与调度线程池。
+         *
+         * 禁止重定向：OkHttp 跨主机重定向只会剥离 Authorization，不会剥离各供应商自定义
+         * 凭据头（X-Api-Key / x-goog-api-key / api-key），重定向会把密钥转发给目标主机。
+         */
         val sharedOkHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectionPool(
@@ -450,6 +468,8 @@ abstract class HttpStreamingTtsProvider(
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
     }

@@ -9,6 +9,9 @@ import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
  * @param displayName 声音中文显示名称，用于 UI 展示
  * @param group 声音分组，用于 UI 分组显示（可选）
  * @param sampleRate 声音支持的采样率（Hz，可选），用于供应商动态选择音频配置
+ * @param language 音色语种标签（XML 原文，如“中文”/“中英文”）
+ * @param discoveryLanguages 系统发现使用的语言代码（逐音色声明时）
+ * @param supportedModelIds 目录声明的可用模型 ID；空集合表示目录未对该音色施加模型限制
  */
 data class VoiceInfo(
     val voiceId: String,
@@ -16,7 +19,12 @@ data class VoiceInfo(
     val group: String? = null,
     val sampleRate: Int? = null,
     val language: String = "",
-)
+    val discoveryLanguages: List<String> = emptyList(),
+    val supportedModelIds: Set<String> = emptySet(),
+) {
+    fun supportsModel(modelId: String): Boolean =
+        supportedModelIds.isEmpty() || modelId in supportedModelIds
+}
 
 /**
  * 声音仓储接口
@@ -26,10 +34,13 @@ data class VoiceInfo(
  */
 interface VoiceRepository {
     /**
-     * 根据供应商获取可用的声音列表
+     * 获取供应商目录，供配置编辑器在本地切换模型视图
      *
      * @param provider TTS 供应商
-     * @return 可用的声音列表
+     * @return 未限定模型的音色目录
      */
-    suspend fun getVoicesForProvider(provider: TtsProvider): List<VoiceInfo>
+    suspend fun catalogFor(provider: TtsProvider): VoiceCatalog
+
+    suspend fun voicesFor(provider: TtsProvider, modelId: String): List<VoiceInfo> =
+        catalogFor(provider).voicesFor(modelId)
 }

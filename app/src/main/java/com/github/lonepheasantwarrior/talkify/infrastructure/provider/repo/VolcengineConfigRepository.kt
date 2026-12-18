@@ -2,6 +2,7 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import android.content.Context
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.RetiredVoiceIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 
 /**
@@ -57,18 +58,8 @@ internal object VolcengineConfigMigration {
 
     private const val LEGACY_MODEL_ID = "seed-tts-2.0"
     private const val LEGACY_API_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
-    private const val LEGACY_URANUS_VOICE_SUFFIX = "_uranus_bigtts"
-    private const val LEGACY_TOB_VOICE_SUFFIX = "_tob"
-    private const val SEED_TTS3_VOICE_SUFFIX = "_v3_uranus_bigtts"
-
-    /** 2.0 预置音色 ID 在 3.0 接口不可用：清空后由界面回落 3.0 默认音色 */
-    fun voiceId(voiceId: String): String {
-        val trimmed = voiceId.trim()
-        if (trimmed.isEmpty()) return voiceId
-        val isLegacy = trimmed.endsWith(LEGACY_TOB_VOICE_SUFFIX) ||
-            (trimmed.endsWith(LEGACY_URANUS_VOICE_SUFFIX) && !trimmed.endsWith(SEED_TTS3_VOICE_SUFFIX))
-        return if (isLegacy) "" else voiceId
-    }
+    fun voiceId(voiceId: String): String =
+        voiceId.substringBefore("::").trim().takeUnless(RetiredVoiceIds::isRetiredVolcengineVoice).orEmpty()
 
     /** 2.0 默认模型 ID 在 3.0 接口不可用：清空后回落 3.0 默认模型 */
     fun modelId(modelId: String): String {

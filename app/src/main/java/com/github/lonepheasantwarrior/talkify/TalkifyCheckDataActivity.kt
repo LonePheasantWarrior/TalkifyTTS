@@ -79,7 +79,7 @@ class TalkifyCheckDataActivity : Activity() {
             resolver.acquire(mainProviderId, state).use { target ->
                 val provider = target.provider
                 val configured = target.config != null && provider?.isConfigured(target.config) == true
-                Target(configured, provider?.getSupportedLanguages().orEmpty())
+                Target(configured, provider?.discoveryFor(target.config)?.getSupportedLanguages().orEmpty())
             }
         }
     }

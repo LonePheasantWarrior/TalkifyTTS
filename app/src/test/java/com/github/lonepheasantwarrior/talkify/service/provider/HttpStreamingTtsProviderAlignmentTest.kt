@@ -11,12 +11,14 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 走完整 synthesize 流水线的帧对齐集成测试：
@@ -77,6 +79,17 @@ class HttpStreamingTtsProviderAlignmentTest {
     }
 
     @Test
+    fun `shared http client refuses redirects to protect credential headers`() {
+        val provider = AlignmentTestProvider(readBufferSize = 3)
+        try {
+            assertFalse(provider.baseClient.followRedirects)
+            assertFalse(provider.baseClient.followSslRedirects)
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test
     fun `silent punctuation suffix is not a missing sentence`() {
         val provider = AlignmentTestProvider(readBufferSize = 3, emptySecond = true)
         val listener = CollectingListener()
@@ -104,6 +117,31 @@ class HttpStreamingTtsProviderAlignmentTest {
         }
     }
 
+    @Test
+    fun `prefetch starts next chunk while listener is blocked on audio`() {
+        val provider = PrefetchTestProvider()
+        val listener = BlockingSecondAudioListener()
+        try {
+            provider.synthesize("测试测试测试试", SynthesisParams(), TestConfig(), listener)
+            assertTrue(
+                "listener did not reach second audio callback",
+                listener.secondAudioSeen.await(5, TimeUnit.SECONDS)
+            )
+            // 监听器阻塞（如 AudioTrack 写入）时，滑动窗口补发的第三块请求必须仍能发出；
+            // 若流水线与回调共用同一个 limitedParallelism(1) 线程，第三块会被饿死到回调返回。
+            assertTrue(
+                "third chunk request starved while listener was blocked",
+                provider.thirdRequested.await(5, TimeUnit.SECONDS)
+            )
+            listener.release.countDown()
+            assertTrue("synthesis did not complete", listener.completion.await(5, TimeUnit.SECONDS))
+            assertTrue("unexpected errors: ${listener.errors}", listener.errors.isEmpty())
+        } finally {
+            listener.release.countDown()
+            provider.release()
+        }
+    }
+
     private class TestConfig : BaseProviderConfig()
 
     private class AlignmentTestProvider(
@@ -111,6 +149,8 @@ class HttpStreamingTtsProviderAlignmentTest {
         private val emptySecond: Boolean = false,
         private val failExplicitly: Boolean = false,
     ) : HttpStreamingTtsProvider(callbackDispatcher = Dispatchers.Unconfined) {
+
+        val baseClient get() = sharedOkHttpClient
 
         val errorsSent = CountDownLatch(1)
         override val chunkMaxLength: Int = 3
@@ -190,6 +230,90 @@ class HttpStreamingTtsProviderAlignmentTest {
             const val CHUNK_HEADER = "X-Test-Chunk"
             const val FIRST_CHUNK = "first"
             const val SECOND_CHUNK = "second"
+        }
+    }
+
+
+    /**
+     * 默认 callbackDispatcher（每实例 limitedParallelism(1)）的测试供应商，
+     * 三块文本各返回一帧 PCM，用于验证回调阻塞不会阻断后续块预取。
+     */
+    private class PrefetchTestProvider : HttpStreamingTtsProvider() {
+        val requestCount = AtomicInteger()
+        val thirdRequested = CountDownLatch(1)
+
+        override val chunkMaxLength: Int = 3
+
+        override fun getProviderId(): String = "prefetch-test"
+        override fun getProviderName(): String = "Prefetch Test"
+        override fun isConfigured(config: BaseProviderConfig?): Boolean = true
+        override fun createDefaultConfig(): BaseProviderConfig = TestConfig()
+        override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
+        override fun validateConfig(config: BaseProviderConfig): String? = null
+
+        override fun buildHttpRequest(
+            text: String,
+            config: BaseProviderConfig,
+            params: SynthesisParams
+        ): Request = Request.Builder().url("https://tts.test/prefetch").build()
+
+        override suspend fun processStreamResponse(
+            response: Response,
+            chunkIndex: Int,
+            config: BaseProviderConfig,
+            params: SynthesisParams,
+            listener: TtsSynthesisListener
+        ): Boolean {
+            val bytes = response.body?.bytes() ?: return false
+            if (bytes.isNotEmpty()) emitAudio(bytes, listener)
+            return true
+        }
+
+        override fun mapHttpError(errorBody: String): String = errorBody
+
+        override fun httpClientFor(config: BaseProviderConfig): OkHttpClient =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    if (requestCount.incrementAndGet() >= 3) thirdRequested.countDown()
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(byteArrayOf(1, 2).toResponseBody("audio/pcm".toMediaType()))
+                        .build()
+                }
+                .build()
+    }
+
+    private class BlockingSecondAudioListener : TtsSynthesisListener {
+        private val audioCount = AtomicInteger()
+        val secondAudioSeen = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completion = CountDownLatch(1)
+        val errors = CopyOnWriteArrayList<String>()
+
+        override fun onSynthesisStarted() = Unit
+
+        override fun onAudioAvailable(
+            audioData: ByteArray,
+            sampleRate: Int,
+            audioFormat: Int,
+            channelCount: Int
+        ) {
+            if (audioCount.incrementAndGet() == 2) {
+                secondAudioSeen.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+
+        override fun onSynthesisCompleted() {
+            completion.countDown()
+        }
+
+        override fun onError(error: String) {
+            errors.add(error)
+            completion.countDown()
         }
     }
 

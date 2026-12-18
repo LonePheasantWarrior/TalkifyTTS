@@ -2,6 +2,7 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import android.content.Context
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.RetiredVoiceIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 
 /**
@@ -55,24 +56,8 @@ internal object AliyunBailianConfigMigration {
 
     private const val LEGACY_API_URL = "https://dashscope.aliyuncs.com/api/v1"
 
-    /** 旧版 bailian_qwen3_tts_voices.xml 的 48 个预置音色（旧接口不支持，新接口 ID 也不同） */
-    private val LEGACY_PRESET_VOICE_IDS = setOf(
-        "cherry", "serena", "ethan", "chelsie", "momo", "vivian", "moon", "maia", "kai",
-        "nofish", "bella", "jennifer", "ryan", "katerina", "aiden", "eldric sage", "mia",
-        "mochi", "bellona", "vincent", "bunny", "neil", "elias", "arthur", "nini", "seren",
-        "pip", "stella", "bodega", "sonrisa", "alek", "dolce", "sohee", "ono anna", "lenn",
-        "emilien", "andre", "radio gol", "jada", "dylan", "li", "marcus", "roy", "peter",
-        "sunny", "eric", "rocky", "kiki"
-    )
-
-    /** 旧预置音色清空为默认；新音色/复刻音色保留，并归一去掉 Android 展示后缀 "::语言" */
-    fun voiceId(voiceId: String): String {
-        val trimmed = voiceId.trim()
-        if (trimmed.isEmpty()) return ""
-        val realId = trimmed.substringBefore("::").trim()
-        if (realId.lowercase() in LEGACY_PRESET_VOICE_IDS) return ""
-        return realId
-    }
+    fun voiceId(voiceId: String): String =
+        voiceId.substringBefore("::").trim().takeUnless(RetiredVoiceIds::isRetiredAliyunVoice).orEmpty()
 
     /** 旧 Qwen3-TTS / qwen-tts 模型在新流式引擎不可用：清空后回落默认模型 */
     fun modelId(modelId: String): String {

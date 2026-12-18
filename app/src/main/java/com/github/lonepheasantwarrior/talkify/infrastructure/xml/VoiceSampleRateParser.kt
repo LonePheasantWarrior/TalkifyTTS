@@ -7,11 +7,13 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.xml
  */
 object VoiceSampleRateParser {
 
+    private val ratePattern = Regex("(\\d+)k", RegexOption.IGNORE_CASE)
+
     fun parseMaxHz(sampleRateRange: String): Int? {
         if (sampleRateRange.isBlank()) return null
         val rates = sampleRateRange.split("/")
             .mapNotNull { part ->
-                Regex("(\\d+)k").find(part.trim().lowercase())
+                ratePattern.find(part)
                     ?.groupValues?.get(1)?.toIntOrNull()?.times(1000)
             }
         return rates.maxOrNull()

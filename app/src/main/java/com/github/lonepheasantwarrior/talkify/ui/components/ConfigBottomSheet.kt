@@ -16,6 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +47,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
@@ -112,6 +113,17 @@ fun ConfigBottomSheet(
 
     val provider = remember(currentProvider.id) {
         TtsProviderFactory.createProvider(currentProvider.id)
+    }
+
+    // 该实例仅用于配置项标签/默认配置元数据：切换供应商或离开组合时归还资源
+    DisposableEffect(provider) {
+        onDispose {
+            try {
+                provider?.release()
+            } catch (e: Exception) {
+                TtsLogger.w("ConfigBottomSheet: provider release failed: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     val defaultConfig = remember(currentProvider.id) {
@@ -195,8 +207,8 @@ fun ConfigBottomSheet(
         )
     }
 
-    var availableVoices by remember(currentProvider, isOpen) {
-        mutableStateOf<List<VoiceInfo>>(emptyList())
+    var catalog by remember(currentProvider, isOpen) {
+        mutableStateOf(VoiceCatalog(emptyList()))
     }
     var isVoicesLoading by remember { mutableStateOf(false) }
 
@@ -206,11 +218,24 @@ fun ConfigBottomSheet(
     var pendingModelDisplayName by remember { mutableStateOf("") }
 
     LaunchedEffect(currentProvider, isOpen) {
+        // 关闭态不解析音色 XML（音色表动辄上百条），仅在打开面板时加载
+        if (!isOpen) return@LaunchedEffect
         isVoicesLoading = true
         try {
-            availableVoices = voiceRepository.getVoicesForProvider(currentProvider)
+            catalog = voiceRepository.catalogFor(currentProvider)
         } finally {
             isVoicesLoading = false
+        }
+    }
+
+    val modelIdForVoices = configItems.firstOrNull { it.key == "model_id" }?.value.orEmpty()
+    val compatibleVoices = catalog.voicesFor(modelIdForVoices)
+    // 派生选择不覆盖原值，切回原模型可恢复原选择。
+    val editorItems = remember(configItems, catalog, modelIdForVoices) {
+        configItems.map { item ->
+            if (item.key == "voice_id") {
+                item.copy(value = catalog.compatibleSelection(item.value, modelIdForVoices))
+            } else item
         }
     }
 
@@ -247,8 +272,8 @@ fun ConfigBottomSheet(
                 } else {
                     ConfigEditor(
                     providerName = currentProvider.name,
-                    configItems = configItems,
-                    availableVoices = availableVoices,
+                    configItems = editorItems,
+                    availableVoices = compatibleVoices,
                     onItemValueChange = { changedItem, newValue ->
                         configItems = configItems.map { item ->
                             when {
@@ -264,10 +289,7 @@ fun ConfigBottomSheet(
                         }
                     },
                     onSaveClick = {
-                        val newConfig = buildConfigFromItems(
-                            configItems,
-                            defaultConfig
-                        )
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
                         if (newConfig is LocalModelConfig) {
                             val modelId = newConfig.modelId
                             val modelInfo = LocalModelRegistry.getModel(modelId)
@@ -348,8 +370,8 @@ fun ConfigBottomSheet(
                             confirmed = true
                         )
                         showDownloadDialog = false
-                        // 先保存配置
-                        val newConfig = buildConfigFromItems(configItems, defaultConfig)
+                        // 先保存配置（与主保存共用已应用模型兼容回退的编辑结果）
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         // 触发下载
@@ -373,8 +395,8 @@ fun ConfigBottomSheet(
                             confirmed = false
                         )
                         showDownloadDialog = false
-                        // 仅保存配置，不下载
-                        val newConfig = buildConfigFromItems(configItems, defaultConfig)
+                        // 仅保存配置，不下载（与主保存共用同一编辑结果）
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         onDismiss()

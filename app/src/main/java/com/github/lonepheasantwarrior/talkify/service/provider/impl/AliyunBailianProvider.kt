@@ -4,6 +4,8 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.AliyunVoiceLanguages
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
 import com.github.lonepheasantwarrior.talkify.service.provider.AbstractTtsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.AliyunErrorParser
@@ -11,21 +13,17 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TextChunkSplitter
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
-import com.github.lonepheasantwarrior.talkify.service.provider.VOICE_NAME_SEPARATOR
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsVoiceDiscovery
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlinx.coroutines.sync.Mutex
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 阿里云百炼 - Qwen-Audio-TTS 流式语音合成供应商实现
@@ -50,6 +48,7 @@ class AliyunBailianProvider internal constructor(
     private val engineFactory: AliyunStreamTtsEngineFactory,
     private val deviceIdProvider: () -> String,
     private val sessionIdleTimeoutMs: Long,
+    private val catalogSource: (() -> VoiceCatalog)? = null,
 ) : AbstractTtsProvider() {
 
     constructor() : this(
@@ -81,10 +80,7 @@ class AliyunBailianProvider internal constructor(
      * 支持的语言（ISO 639-2/T 三字母代码）：Qwen-Audio-TTS 3.1 的 16 种基础语种 + 粤语；
      * 方言（川渝、上海话等）由请求语言标签隐含传递（如 zh-HK → zh-yue），不单独声明为系统语言。
      */
-    override val supportedLanguages: Array<String> = arrayOf(
-        "zho", "eng", "yue", "jpn", "kor", "fra", "deu", "spa", "ita", "por", "rus",
-        "tha", "ind", "vie", "msa", "fil", "ara"
-    )
+    override val supportedLanguages: Array<String> = AliyunVoiceLanguages.supported.toTypedArray()
 
     override val configLabels: Map<String, Int> = mapOf(
         "api_key" to R.string.api_key_label
@@ -92,14 +88,31 @@ class AliyunBailianProvider internal constructor(
 
     override val fallbackVoiceId: String = DEFAULT_VOICE_ID
 
-    override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.bailian_qwen_audio_tts_voices)
+    private val catalog by lazy {
+        catalogSource?.invoke() ?: loadVoiceCatalog(R.xml.bailian_qwen_audio_tts_voices)
+    }
+    override val voiceIds get() = catalog.ids
+    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.discoveryLanguages.orEmpty()
+
+    // 只缓存目录内模型，完整视图复用基类索引。
+    private val discoveryByModel by lazy {
+        catalog.models.associateWith { model ->
+            lazy {
+                val voices = catalog.voicesFor(model)
+                if (voices === catalog.voices) null else indexedDiscovery(voices.map { it.voiceId })
+            }
+        }
+    }
+
+    override fun discoveryFor(config: BaseProviderConfig?): TtsVoiceDiscovery {
+        val model = config?.let(::getEffectiveModelId) ?: DEFAULT_MODEL_ID
+        return discoveryByModel[model]?.value ?: super.discoveryFor(config)
     }
 
     private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    private var synthesisJob: Job? = null
+    private var synthesisJob: SdkSynthesisJob? = null
 
     @Volatile
     private var engineInstance: AliyunStreamTtsEngine? = null
@@ -108,8 +121,8 @@ class AliyunBailianProvider internal constructor(
     private val deviceId: String by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { deviceIdProvider() }
 
     /** 当前正在执行的 SDK 任务 token（每轮任务唯一），stop()/release() 用于定向取消活动任务 */
-    @Volatile
-    private var activeEngineToken: Long = 0L
+    private val activeEngineToken = AtomicLong()
+    private val sessionMutex = Mutex()
 
     /** SDK 任务 token 生成器：单调递增、跨任务唯一，禁止与会话代际或其他任务共用 */
     private val engineTokenSeq = AtomicLong(0L)
@@ -145,13 +158,14 @@ class AliyunBailianProvider internal constructor(
         voiceId: String,
     ): VoiceOutputCapability {
         val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
-        if (realVoiceId.isEmpty()) {
+        if (realVoiceId.isEmpty() || !catalog.allows(realVoiceId, getEffectiveModelId(config))) {
             return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
         }
         // 输出格式固定为 PCM 16-bit 24 kHz；复刻/声音设计等非内置音色同样支持请求级覆盖
         return VoiceOutputCapability.Known(defaultAudioConfig)
     }
 
+    @Synchronized
     override fun synthesize(
         text: String,
         params: SynthesisParams,
@@ -185,9 +199,13 @@ class AliyunBailianProvider internal constructor(
         val voiceId = AliyunBailianRequestBuilder.resolveVoiceId(
             configuredVoiceId = aliyunConfig.voiceId,
             params = params,
-            fallbackVoiceId = voiceIds.firstOrNull() ?: fallbackVoiceId,
+            fallbackVoiceId = catalog.voicesFor(modelId).firstOrNull()?.voiceId ?: fallbackVoiceId,
         )
 
+        if (!catalog.allows(voiceId, modelId)) {
+            listener.onError("当前模型不支持所选音色，请切换音色或模型")
+            return
+        }
         logInfo(
             "Starting streaming synthesis: textLength=${text.length}, model=$modelId, " +
                 "voice=$voiceId, pitch=${params.pitch}, speechRate=${params.speechRate}"
@@ -197,94 +215,24 @@ class AliyunBailianProvider internal constructor(
         val engine = getOrCreateEngine()
         // 会话代际：入口取消旧任务并捕获快照，全部回调出口校验（P1-15）
         val session = beginSynthesisSession()
-        val previousToken = activeEngineToken
-        activeEngineToken = 0L
-        if (previousToken != 0L) {
-            engine.cancel(previousToken)
-        }
-        val previousJob = synthesisJob
-        synthesisJob = null
-        previousJob?.cancel()
+        synthesisJob?.cancel()
+        val previousToken = activeEngineToken.getAndSet(0L)
+        if (previousToken != 0L) engine.cancel(previousToken)
 
-        synthesisJob = providerScope.launch {
-            runSynthesis(
+        synthesisJob = SdkSynthesisJob(providerScope) { queue ->
+            runSdkSynthesis(
+                sink = queue,
+                mutex = sessionMutex,
                 text = text,
-                config = aliyunConfig,
-                params = params,
-                voiceId = voiceId,
-                modelId = modelId,
-                apiUrl = apiUrl,
-                engine = engine,
+                maxTaskLength = MAX_TASK_TEXT_CHARS,
                 listener = listener,
-                session = session,
-            )
-        }
-    }
-
-    private suspend fun runSynthesis(
-        text: String,
-        config: AliyunBailianConfig,
-        params: SynthesisParams,
-        voiceId: String,
-        modelId: String,
-        apiUrl: String,
-        engine: AliyunStreamTtsEngine,
-        listener: TtsSynthesisListener,
-        session: Long,
-    ) {
-        try {
-            val taskTexts = TextChunkSplitter.split(text, MAX_TASK_TEXT_CHARS)
-            val startedNotified = AtomicBoolean(false)
-            var failureMessage: String? = null
-            var cancelled = false
-
-            for (taskText in taskTexts) {
-                if (!isSynthesisSessionActive(session)) return
-                when (
-                    val result = synthesizeTask(
-                        taskText = taskText,
-                        config = config,
-                        params = params,
-                        voiceId = voiceId,
-                        modelId = modelId,
-                        apiUrl = apiUrl,
-                        engine = engine,
-                        listener = listener,
-                        session = session,
-                        startedNotified = startedNotified,
-                    )
-                ) {
-                    SdkSessionResult.Completed -> Unit
-                    SdkSessionResult.Cancelled -> {
-                        cancelled = true
-                    }
-
-                    is SdkSessionResult.Failed -> failureMessage = result.message
-                }
-                if (cancelled || failureMessage != null) break
+                isActive = { isSynthesisSessionActive(session) },
+                finish = { finishSynthesisSession(session) },
+            ) { part, sink ->
+                synthesizeTask(
+                    part, aliyunConfig, params, voiceId, modelId, apiUrl, engine, sink, session,
+                )
             }
-
-            if (cancelled) return
-            val failure = failureMessage
-            if (failure != null) {
-                reportError(failure, listener, session)
-            } else if (isSynthesisSessionActive(session)) {
-                listener.onSynthesisCompleted()
-                logInfo("Synthesis completed successfully")
-            }
-        } catch (e: CancellationException) {
-            // 取消不是合成错误：stop()/新会话取消旧任务后原样上抛交由协程取消语义收尾
-            throw e
-        } catch (e: Exception) {
-            logError("Unexpected error during synthesis", e)
-            reportError(
-                TtsErrorCode.getErrorMessage(
-                    TtsErrorCode.ERROR_SYNTHESIS_FAILED,
-                    e.message ?: "未知错误"
-                ),
-                listener,
-                session,
-            )
         }
     }
 
@@ -292,7 +240,7 @@ class AliyunBailianProvider internal constructor(
      * 在单个 NUI 流式任务内完成一段文本的合成。
      *
      * 返回 [SdkSessionResult.Cancelled] 表示会话已被取消/作废（调用方静默退出），
-     * 失败原因由调用方统一通过 [reportError] 上报，保证单终态。
+     * 失败原因由调用方统一上报，保证单终态。
      */
     private suspend fun synthesizeTask(
         taskText: String,
@@ -302,13 +250,12 @@ class AliyunBailianProvider internal constructor(
         modelId: String,
         apiUrl: String,
         engine: AliyunStreamTtsEngine,
-        listener: TtsSynthesisListener,
+        sink: SdkAudioSink,
         session: Long,
-        startedNotified: AtomicBoolean,
     ): SdkSessionResult {
         if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
         val audioConfig = defaultAudioConfig
-        val taskId = UUID.randomUUID().toString()
+        val sdkSessionId = UUID.randomUUID().toString()
         val ticket = AliyunBailianRequestBuilder.buildTicket(
             apiKey = config.apiKey,
             apiUrl = apiUrl,
@@ -325,12 +272,9 @@ class AliyunBailianProvider internal constructor(
         // 每轮 SDK 任务分配唯一 token：同一 synthesize 的多任务顺序执行时，
         // 上一任务的迟到 terminal 回调或 complete() 绝不能清掉下一任务的引擎活动状态
         val taskToken = engineTokenSeq.incrementAndGet()
-        activeEngineToken = taskToken
+        activeEngineToken.set(taskToken)
 
-        val gate = SdkSessionGate()
-        // SDK 包装层在正常完成后仍会持有回调对象直到下一轮 start/cancel：
-        // 回调内只弱引用当前监听器，任务收尾即置空，避免保留上一场次的交付桥/监听器
-        val listenerRef = AtomicReference<TtsSynthesisListener?>(listener)
+        val gate = SdkSessionGate(defaultAudioConfig.frameSizeBytes, containsReadableText(taskText))
         val callbacks = object : AliyunStreamCallbacks {
             override fun onEvent(
                 event: AliyunStreamEvent,
@@ -343,8 +287,8 @@ class AliyunBailianProvider internal constructor(
                 if (!isSynthesisSessionActive(session) || gate.isTerminal) return
                 when (event) {
                     AliyunStreamEvent.SYNTHESIS_STARTED -> {
-                        logDebug("Synthesis task started: $taskId")
-                        notifyStarted(listenerRef, session, startedNotified)
+                        logDebug("Synthesis task started: $sdkSessionId")
+                        sink.start()
                     }
 
                     AliyunStreamEvent.SENTENCE_BEGIN,
@@ -358,8 +302,8 @@ class AliyunBailianProvider internal constructor(
                             logError("Synthesis task completed with error: code=$retCode, message=$message")
                             gate.complete(SdkTerminalOutcome.Failed(message))
                         } else {
-                            logDebug("Synthesis task complete: $taskId")
-                            gate.complete(SdkTerminalOutcome.Completed)
+                            logDebug("Synthesis task complete: $sdkSessionId")
+                            gate.finishAudio()
                         }
                     }
 
@@ -382,11 +326,10 @@ class AliyunBailianProvider internal constructor(
             override fun onAudio(data: ByteArray) {
                 gate.touch()
                 if (!isSynthesisSessionActive(session) || gate.isTerminal) return
-                if (data.isEmpty()) return
-                val activeListener = listenerRef.get() ?: return
-                notifyStarted(listenerRef, session, startedNotified)
-                activeListener.onAudioAvailable(
-                    data,
+                val aligned = gate.acceptAudio(data)
+                if (aligned.isEmpty()) return
+                sink.audio(
+                    aligned,
                     audioConfig.sampleRate,
                     audioConfig.audioFormat,
                     audioConfig.channelCount,
@@ -396,11 +339,12 @@ class AliyunBailianProvider internal constructor(
 
         var finalResult: SdkSessionResult = SdkSessionResult.Cancelled
         try {
+            if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
             val startCode = engine.start(
                 token = taskToken,
                 ticket = ticket.toString(),
                 parameters = parameters.toString(),
-                sessionId = taskId,
+                sessionId = sdkSessionId,
                 callbacks = callbacks,
             )
             gate.touch()
@@ -413,7 +357,7 @@ class AliyunBailianProvider internal constructor(
                 finalResult = it.toSessionResult()
                 return finalResult
             }
-            notifyStarted(listenerRef, session, startedNotified)
+            sink.start()
 
             val sendChunks = TextChunkSplitter.split(taskText, MAX_SEND_TEXT_CHARS)
             for (chunk in sendChunks) {
@@ -457,14 +401,13 @@ class AliyunBailianProvider internal constructor(
             )
             return finalResult
         } finally {
-            listenerRef.set(null)
             // 终态清理异步化：取消/完成均通过引擎串行执行器落位，不阻塞本协程退出
             if (finalResult is SdkSessionResult.Completed) {
                 engine.complete(taskToken)
             } else {
                 engine.cancel(taskToken)
             }
-            if (activeEngineToken == taskToken) activeEngineToken = 0L
+            activeEngineToken.compareAndSet(taskToken, 0L)
         }
     }
 
@@ -492,25 +435,6 @@ class AliyunBailianProvider internal constructor(
         return outcome.toSessionResult()
     }
 
-    private fun notifyStarted(
-        listenerRef: AtomicReference<TtsSynthesisListener?>,
-        session: Long,
-        startedNotified: AtomicBoolean,
-    ) {
-        if (!isSynthesisSessionActive(session)) return
-        if (startedNotified.compareAndSet(false, true)) {
-            listenerRef.get()?.onSynthesisStarted()
-        }
-    }
-
-    private fun reportError(message: String, listener: TtsSynthesisListener, session: Long) {
-        if (!isSynthesisSessionActive(session)) return
-        logError(message)
-        // 错误即本场终态：先作废会话，防止后续迟到回调再发 completed/音频
-        invalidateSynthesisSession()
-        listener.onError(message)
-    }
-
     private fun getOrCreateEngine(): AliyunStreamTtsEngine {
         engineInstance?.let { return it }
         return synchronized(this) {
@@ -518,25 +442,25 @@ class AliyunBailianProvider internal constructor(
         }
     }
 
+    @Synchronized
     override fun stop() {
         logInfo("Stopping synthesis")
         // 作废当前会话代际：停止后到达的残留回调被出口校验静默丢弃（P1-15）
         invalidateSynthesisSession()
-        val token = activeEngineToken
-        activeEngineToken = 0L
-        if (token != 0L) engineInstance?.cancel(token)
         synthesisJob?.cancel()
         synthesisJob = null
+        val token = activeEngineToken.getAndSet(0L)
+        if (token != 0L) engineInstance?.cancel(token)
     }
 
+    @Synchronized
     override fun release() {
         logInfo("Releasing provider")
         invalidateSynthesisSession()
-        val token = activeEngineToken
-        activeEngineToken = 0L
-        if (token != 0L) engineInstance?.cancel(token)
         synthesisJob?.cancel()
         synthesisJob = null
+        val token = activeEngineToken.getAndSet(0L)
+        if (token != 0L) engineInstance?.cancel(token)
         providerScope.cancel()
         val engine = engineInstance
         engineInstance = null

@@ -2,6 +2,7 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import android.content.Context
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.RetiredVoiceIds
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 
 /**
@@ -55,19 +56,7 @@ class TencentCloudConfigRepository private constructor(
  */
 internal object TencentCloudConfigMigration {
 
-    private val REMOVED_PRESET_VOICE_IDS = setOf(
-        // 旧版超自然大模型音色（已被超自然大模型 2.0 音色 402000~ 取代）
-        "602003", "602004", "602005",
-        "603000", "603001", "603002", "603003", "603004", "603005", "603006", "603007",
-        // 旧版大模型音色（爱小豪 ~ 爱小简）
-        "601008", "601009", "601010", "601011", "601012", "601013", "601014",
-    )
+    fun voiceId(voiceId: String): String =
+        voiceId.substringBefore("::").trim().takeUnless(RetiredVoiceIds::isRetiredTencentCloudVoice).orEmpty()
 
-    /** 已下架预置音色清空为默认（空串）；其余音色归一为纯音色 ID（去掉 "::语言" 后缀） */
-    fun voiceId(voiceId: String): String {
-        val trimmed = voiceId.trim()
-        if (trimmed.isEmpty()) return ""
-        val realId = trimmed.substringBefore("::").trim()
-        return if (realId in REMOVED_PRESET_VOICE_IDS) "" else realId
-    }
 }

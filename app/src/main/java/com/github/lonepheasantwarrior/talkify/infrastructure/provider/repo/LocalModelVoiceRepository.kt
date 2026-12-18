@@ -2,8 +2,9 @@ package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
-import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalVoiceCatalog
@@ -18,8 +19,8 @@ class LocalModelVoiceRepository(
     private val configRepository: LocalModelConfigRepository
 ) : VoiceRepository {
 
-    override suspend fun getVoicesForProvider(provider: TtsProvider): List<VoiceInfo> {
-        if (provider.id != ProviderIds.LocalModel.providerId) return emptyList()
+    override suspend fun catalogFor(provider: TtsProvider): VoiceCatalog {
+        if (provider.id != ProviderIds.LocalModel.providerId) return VoiceCatalog(emptyList())
 
         // 读取用户当前选择的模型 ID
         val config = configRepository.getConfig(ProviderIds.LocalModel.providerId)
@@ -29,17 +30,17 @@ class LocalModelVoiceRepository(
 
         // 从注册表获取该模型的元信息（采样率等）
         val modelInfo = LocalModelRegistry.getModel(modelId)
-            ?: return emptyList()
+            ?: return VoiceCatalog(emptyList())
 
         val catalogVoices = LocalVoiceCatalog.getVoices()
         val voices = if (catalogVoices.isNotEmpty()) catalogVoices else modelInfo.voiceList
-        return voices.map { voice ->
+        return VoiceCatalog(voices.map { voice ->
             VoiceInfo(
                 voiceId = voice.voiceId,
                 displayName = "${voice.displayName} (${voice.language.uppercase()})",
                 sampleRate = modelInfo.sampleRate,
                 language = voice.language,
             )
-        }
+        })
     }
 }

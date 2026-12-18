@@ -16,7 +16,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListe
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,7 +52,11 @@ import org.json.JSONObject
  * 供应商：Google
  * API 模型：gemini-3.8-flash-lite-tts
  */
-class GoogleProvider : HttpStreamingTtsProvider() {
+class GoogleProvider internal constructor(
+    callbackDispatcher: CoroutineDispatcher?,
+) : HttpStreamingTtsProvider(callbackDispatcher) {
+
+    constructor() : this(null)
 
     // Gemini TTS 自动检测输入语言，此处声明常用的朗读语言（N11：原伴生静态入口无外部引用，收归实例属性）
     override val supportedLanguages: Array<String> = arrayOf(
@@ -74,7 +78,7 @@ class GoogleProvider : HttpStreamingTtsProvider() {
     override val fallbackVoiceId: String = "Kore"
 
     override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.google_gemini_tts_voices)
+        loadVoiceCatalog(R.xml.google_gemini_tts_voices).ids
     }
 
     override fun getProviderId(): String = ProviderIds.Google.providerId
@@ -87,10 +91,20 @@ class GoogleProvider : HttpStreamingTtsProvider() {
 
     override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
+    /**
+     * 预置音色与 Voice design / replication 自定义 ID 都经请求级 `voice` 生效；
+     * 只要音色非空，输出格式固定为 PCM 16-bit 24 kHz。
+     */
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(config, voiceId)
+    ): VoiceOutputCapability {
+        val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
+        if (realVoiceId.isEmpty()) {
+            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+        }
+        return VoiceOutputCapability.Known(defaultAudioConfig)
+    }
 
     override fun validateConfig(config: BaseProviderConfig): String? {
         if (config !is GoogleConfig) {
@@ -180,7 +194,7 @@ class GoogleProvider : HttpStreamingTtsProvider() {
 
         try {
             body.source().use { source ->
-                while (!source.exhausted() && !isCancelled) {
+                while (!source.exhausted() && listener.isStreamSessionActive()) {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank()) continue
 
@@ -197,7 +211,7 @@ class GoogleProvider : HttpStreamingTtsProvider() {
                         if (errorMessage != null) {
                             logError("API error: $errorMessage")
                             hasError = true
-                            withContext(Dispatchers.Main) {
+                            withContext(callbackDispatcher) {
                                 listener.onError(errorMessage)
                             }
                             break
@@ -208,8 +222,11 @@ class GoogleProvider : HttpStreamingTtsProvider() {
                             emitAudio(audioData, listener)
                             logDebug("Received audio data: ${audioData.size} bytes")
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        logError("Failed to parse SSE data: $data", e)
+                        // 帧体可能含用户文本或 Base64 音频：不把原文写进 release 也会输出的 ERROR 日志
+                        logError("Failed to parse SSE data (length=${data.length})", e)
                         // 继续处理下一行，不中断
                     }
                 }

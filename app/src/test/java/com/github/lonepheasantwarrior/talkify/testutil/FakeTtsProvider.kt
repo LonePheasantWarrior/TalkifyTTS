@@ -7,6 +7,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsVoiceDiscovery
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -15,7 +16,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class FakeTtsProvider(
     private val behavior: (String, SynthesisParams, TtsSynthesisListener) -> Unit,
-) : TtsProviderApi {
+) : TtsProviderApi, TtsVoiceDiscovery {
+    override fun discoveryFor(config: BaseProviderConfig?) = this
 
     data class Call(
         val text: String,
@@ -34,6 +36,10 @@ class FakeTtsProvider(
     @Volatile
     var configured: Boolean = true
 
+    /** 非 null 时 `validateConfig` 返回该错误（模拟端点/字段级校验失败）。 */
+    @Volatile
+    var configValidationError: String? = null
+
     var capability: (String) -> VoiceOutputCapability = {
         VoiceOutputCapability.Known(AudioConfig(sampleRate = 24000))
     }
@@ -44,6 +50,8 @@ class FakeTtsProvider(
     override fun getProviderName(): String = "Fake"
 
     override fun isConfigured(config: BaseProviderConfig?): Boolean = configured
+
+    override fun validateConfig(config: BaseProviderConfig): String? = configValidationError
 
     override fun synthesize(
         text: String,

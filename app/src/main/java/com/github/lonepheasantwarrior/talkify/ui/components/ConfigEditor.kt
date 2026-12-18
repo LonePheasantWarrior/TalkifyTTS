@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -419,25 +421,32 @@ private fun ConfigItemEditor(
                         enabled = false
                     )
                 } else {
-                    filteredVoices.forEach { voice ->
-                        val label = voice.group?.takeIf { it.isNotBlank() }
-                            ?.let { "$it · ${voice.displayName}" }
-                            ?: voice.displayName
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = label,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            onClick = {
-                                onValueChange(voice.voiceId)
-                                onVoiceSelected(voice)
-                                query = ""
-                                expanded = false
-                            }
-                        )
+                    // 阿里云 153 项量级：懒加载 + 搜索，而非展开时一次性组合全部菜单项
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                    ) {
+                        items(filteredVoices, key = { it.voiceId }) { voice ->
+                            val label = voice.group?.takeIf { it.isNotBlank() }
+                                ?.let { "$it · ${voice.displayName}" }
+                                ?: voice.displayName
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                onClick = {
+                                    onValueChange(voice.voiceId)
+                                    onVoiceSelected(voice)
+                                    query = ""
+                                    expanded = false
+                                }
+                            )
+                        }
                     }
                 }
             }

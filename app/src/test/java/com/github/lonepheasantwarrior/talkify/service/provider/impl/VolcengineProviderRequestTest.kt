@@ -161,6 +161,14 @@ class VolcengineProviderRequestTest {
     }
 
     @Test
+    fun `Cantonese region and script tags select yue`() {
+        for (tag in listOf("yue", "zh-Hant-HK", "zho-HKG", "zh_MO")) {
+            assertEquals("yue", VolcengineRequestBuilder.languageCode(tag))
+        }
+        assertEquals("zh", VolcengineRequestBuilder.languageCode("zh-Hant-TW"))
+    }
+
+    @Test
     fun `endpoint builder supports placeholder base prefix and full endpoint`() {
         assertEquals(
             "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming",
@@ -186,6 +194,16 @@ class VolcengineProviderRequestTest {
                 "https://proxy.example.com/custom/streaming",
                 "multi_female_tuanzi_v3_uranus_bigtts"
             )
+        )
+        assertEquals(
+            "https://proxy.example.com/text-to-speech/a%2Fb/streaming?key=abc",
+            VolcengineRequestBuilder.buildEndpoint(
+                "https://proxy.example.com/text-to-speech/old/streaming?key=abc", "a/b"
+            )
+        )
+        assertEquals(
+            "https://proxy.example.com/base/a/streaming?key=abc",
+            VolcengineRequestBuilder.buildEndpoint("https://proxy.example.com/base/?key=abc", "a")
         )
         // 官方完整端点形态必须原位替换 voice 段，保证配置音色与请求级覆盖生效
         assertEquals(

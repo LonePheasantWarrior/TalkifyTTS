@@ -53,6 +53,7 @@ class AliyunBailianProviderTest {
 
         @Volatile
         var onStop: (StartCall) -> Int = { call ->
+            call.callbacks.onAudio(byteArrayOf(1, 2))
             call.callbacks.onEvent(AliyunStreamEvent.SYNTHESIS_COMPLETE, 0, null, null, null)
             0
         }
@@ -273,7 +274,7 @@ class AliyunBailianProviderTest {
     @Test
     fun `supported languages cover qwen audio tts base languages and cantonese`() {
         val provider = newProvider(RecordingEngine())
-        val languages = provider.getSupportedLanguages()
+        val languages = provider.discoveryFor(null).getSupportedLanguages()
         assertEquals(
             setOf(
                 "zho", "eng", "yue", "jpn", "kor", "fra", "deu", "spa", "ita", "por",
@@ -394,6 +395,25 @@ class AliyunBailianProviderTest {
     }
 
     @Test
+    fun `complete without PCM cannot silently skip readable text`() {
+        val engine = RecordingEngine()
+        engine.onStop = { call ->
+            call.callbacks.onEvent(AliyunStreamEvent.SYNTHESIS_COMPLETE, 0, null, null, null)
+            0
+        }
+        val provider = newProvider(engine)
+        val listener = RecordingListener()
+        try {
+            provider.synthesize("你好", SynthesisParams(), config, listener)
+            assertTrue(listener.awaitTerminal())
+            assertEquals(1, listener.errors.size)
+            assertEquals(0, listener.completedCount.get())
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test
     fun `silent session times out and cancels`() {
         val engine = RecordingEngine()
         engine.onStop = { 0 }
@@ -442,6 +462,7 @@ class AliyunBailianProviderTest {
         }
         engine.onStop = { call ->
             call.callbacks.onAudio(byteArrayOf(7))
+            call.callbacks.onAudio(byteArrayOf(6))
             call.callbacks.onEvent(AliyunStreamEvent.SYNTHESIS_COMPLETE, 0, null, null, null)
             0
         }
@@ -453,7 +474,7 @@ class AliyunBailianProviderTest {
         // 终态事件后迟到的音频必须被丢弃
         captured?.callbacks?.onAudio(byteArrayOf(6))
         assertArrayEquals(byteArrayOf(9, 8), listener.audioChunks[0].data)
-        assertArrayEquals(byteArrayOf(7), listener.audioChunks[1].data)
+        assertArrayEquals(byteArrayOf(7, 6), listener.audioChunks[1].data)
         assertEquals(2, listener.audioChunks.size)
         assertEquals(1, listener.startedCount.get())
         assertEquals(1, listener.completedCount.get())
@@ -475,6 +496,8 @@ class AliyunBailianProviderTest {
         assertFalse(AliyunBailianRequestBuilder.isValidEndpoint("ws://example.com/ws"))
         assertFalse(AliyunBailianRequestBuilder.isValidEndpoint("https://example.com"))
         assertFalse(AliyunBailianRequestBuilder.isValidEndpoint("wss://"))
+        assertFalse(AliyunBailianRequestBuilder.isValidEndpoint("wss://host:70000/ws"))
+        assertFalse(AliyunBailianRequestBuilder.isValidEndpoint("wss://host/ws#fragment"))
         assertEquals(
             AliyunBailianRequestBuilder.DEFAULT_API_URL,
             AliyunBailianRequestBuilder.resolveApiUrl("  ")

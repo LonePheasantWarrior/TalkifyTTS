@@ -4,9 +4,9 @@ import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.service.provider.AliyunParamMapper
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
+import com.github.lonepheasantwarrior.talkify.service.provider.isValidWssEndpoint
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 
 /**
  * 百炼 Qwen-Audio-TTS 流式合成协议报文构建（纯映射，无网络与线程副作用）。
@@ -55,16 +55,7 @@ internal object AliyunBailianRequestBuilder {
     }
 
     /** 校验 WebSocket 端点：必须为带主机名的 wss:// 地址（禁止明文与非法地址） */
-    fun isValidEndpoint(apiUrl: String): Boolean {
-        val trimmed = apiUrl.trim()
-        if (!trimmed.startsWith("wss://", ignoreCase = true)) return false
-        return try {
-            val uri = URI(trimmed)
-            uri.scheme.equals("wss", ignoreCase = true) && !uri.host.isNullOrBlank()
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun isValidEndpoint(apiUrl: String): Boolean = isValidWssEndpoint(apiUrl)
 
     fun buildTicket(apiKey: String, apiUrl: String, deviceId: String): JSONObject =
         JSONObject().apply {

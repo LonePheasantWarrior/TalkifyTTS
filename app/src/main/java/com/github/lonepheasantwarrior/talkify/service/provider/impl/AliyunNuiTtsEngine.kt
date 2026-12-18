@@ -115,6 +115,7 @@ internal class NuiStreamTtsEngine(
         val nui = native ?: createNative().also { native = it }
         activeToken = token
         terminalToken = 0L
+        val expectedSessionId = sessionId
         val callback = object : INativeStreamInputTtsCallback {
             override fun onStreamInputTtsEventCallback(
                 event: INativeStreamInputTtsCallback.StreamInputTtsEvent?,
@@ -125,6 +126,9 @@ internal class NuiStreamTtsEngine(
                 timestamp: String?,
                 allResponse: String?,
             ) {
+                // NativeNui 仅保存最近一次 start 的回调；旧事件也可能从新回调进入。
+                if (released || activeToken != token) return
+                if (!sessionId.isNullOrBlank() && sessionId != expectedSessionId) return
                 val mapped = mapEvent(event)
                 val terminal = mapped == AliyunStreamEvent.SYNTHESIS_COMPLETE ||
                     mapped == AliyunStreamEvent.TASK_FAILED
@@ -135,7 +139,9 @@ internal class NuiStreamTtsEngine(
             }
 
             override fun onStreamInputTtsDataCallback(data: ByteArray?) {
-                if (data != null && data.isNotEmpty()) callbacks.onAudio(data)
+                if (!released && activeToken == token && terminalToken != token && data != null && data.isNotEmpty()) {
+                    callbacks.onAudio(data)
+                }
             }
         }
         val ret = try {

@@ -97,6 +97,18 @@ class ImmersiveReadingRuntimeValidatorTest {
     }
 
     @Test
+    fun `field validation failure blocks before synthesis`() {
+        val provider = FakeTtsProvider { _, _, _ -> }
+        provider.configValidationError = "接口地址无效"
+        val result = ImmersiveReadingRuntimeValidator.validateWithProvider(
+            profile(), provider, FakeTtsProvider.FakeConfig()
+        )
+        assertFalse(result.ok)
+        assertTrue(result.issues.any { it.code == ImmersiveReadingIssueCode.PROVIDER_NOT_CONFIGURED })
+        assertTrue(result.audioConfig == null)
+    }
+
+    @Test
     fun `static issue is surfaced`() {
         val provider = FakeTtsProvider { _, _, _ -> }
         val broken = profile().copy(narratorVoice = null)

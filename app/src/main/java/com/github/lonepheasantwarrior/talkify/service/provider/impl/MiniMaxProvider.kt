@@ -18,6 +18,9 @@ import com.github.lonepheasantwarrior.talkify.service.provider.TextChunkSplitter
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
+import com.github.lonepheasantwarrior.talkify.service.provider.baseLanguageTag
+import com.github.lonepheasantwarrior.talkify.service.provider.isValidWssEndpoint
+import com.github.lonepheasantwarrior.talkify.service.provider.synthesisCallbackDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,8 @@ class MiniMaxProvider : AbstractTtsProvider() {
     private val providerScope = CoroutineScope(Dispatchers.IO + providerJob)
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -73,12 +78,6 @@ class MiniMaxProvider : AbstractTtsProvider() {
         // 心跳让 OkHttp 主动发现死连接（对齐 Azure 的 20s，P2-B4）
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
-
-    @Volatile
-    private var isCancelled = false
-
-    @Volatile
-    private var hasCompleted = false
 
     @Volatile
     private var currentWebSocket: WebSocket? = null
@@ -89,7 +88,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
      * 缓存的声音ID列表，从资源文件加载
      */
     override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.minimax_voices)
+        loadVoiceCatalog(R.xml.minimax_voices).ids
     }
 
     override val fallbackVoiceId: String = "male-qn-qingse"
@@ -111,11 +110,36 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
     override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_32K_MONO
 
+    /**
+     * 预置与复刻/自定义音色都经 `voice_setting.voice_id` 生效；
+     * 输出固定 PCM 16-bit 32 kHz（MP3 解码后），非空音色即可请求级覆盖。
+     */
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(config, voiceId)
+    ): VoiceOutputCapability {
+        val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
+        if (realVoiceId.isEmpty()) {
+            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+        }
+        return VoiceOutputCapability.Known(defaultAudioConfig)
+    }
 
+    override fun validateConfig(config: BaseProviderConfig): String? {
+        if (config !is MiniMaxConfig) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        }
+        if (config.apiKey.isBlank()) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        }
+        val endpoint = config.apiUrl.trim().ifBlank { DEFAULT_WSS_URL }
+        if (!isValidWssEndpoint(endpoint)) {
+            return "接口地址无效：请使用 wss:// 开头的 WebSocket 地址"
+        }
+        return null
+    }
+
+    @Synchronized
     override fun synthesize(
         text: String,
         params: SynthesisParams,
@@ -124,18 +148,13 @@ class MiniMaxProvider : AbstractTtsProvider() {
     ) {
         checkNotReleased()
 
-        val miniMaxConfig = config as? MiniMaxConfig
-        if (miniMaxConfig == null) {
-            logError("Invalid config type, expected MiniMaxConfig")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
+        val validationError = validateConfig(config)
+        if (validationError != null) {
+            logError("Config validation failed: $validationError")
+            listener.onError(validationError)
             return
         }
-
-        if (miniMaxConfig.apiKey.isEmpty()) {
-            logError("API Key is not configured")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
-            return
-        }
+        val miniMaxConfig = config as MiniMaxConfig
 
         if (text.isEmpty()) {
             logWarning("待朗读文本内容为空")
@@ -153,23 +172,28 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
         // 会话代际：入口取消旧任务并捕获快照，全部回调出口校验（P1-15）
         val session = beginSynthesisSession()
-        isCancelled = false
-        hasCompleted = false
 
         synthesisJob?.cancel()
-        synthesisJob = providerScope.launch {
+        // 旧连接必须显式关闭：readTimeout(0) 下被取代的 WebSocket 不会自愈
+        currentWebSocket?.let { previous ->
+            try {
+                previous.close(1000, "Superseded")
+            } catch (_: Exception) {
+            }
+        }
+        currentWebSocket = null
+        synthesisJob = providerScope.launch(synthesisCallbackDispatcher) {
+            if (!isSynthesisSessionActive(session)) return@launch
             try {
                 listener.onSynthesisStarted()
                 performWebSocketSynthesis(text, miniMaxConfig, params, listener, session)
-                if (isSynthesisSessionActive(session) && !isCancelled && !hasCompleted) {
-                    hasCompleted = true
-                    listener.onSynthesisCompleted()
-                    logInfo("Synthesis completed successfully")
-                }
+                if (finishSynthesisSession(session)) listener.onSynthesisCompleted()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 取消不是合成错误：原样上抛交给协程取消语义
+                throw e
             } catch (e: Exception) {
-                // 入口取消上一会话时旧协程抛 CancellationException：会话已失效，
-                // 不得误报为合成错误（P1-2 同族竞态）
-                if (!isCancelled && e !is kotlinx.coroutines.CancellationException && isSynthesisSessionActive(session)) {
+                // 仅当前会话可上报终态；stop()/新会话已会合作废旧会话
+                if (finishSynthesisSession(session)) {
                     logError("Synthesis error", e)
                     listener.onError(e.message ?: "合成失败")
                 }
@@ -193,7 +217,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
             PipedInputStream(pipedOutputStream, PIPE_BUFFER_SIZE)
         }
 
-        val decodeJob = providerScope.launch(Dispatchers.Default) {
+        val decodeJob = providerScope.launch(synthesisCallbackDispatcher) {
             decodeMp3Stream(pipedInputStream, listener, session)
         }
 
@@ -203,6 +227,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
         val errorDeferred = CompletableDeferred<String>()
 
         val wsListener = MiniMaxWebSocketListener(
+            session = session,
             pipedOutputStream = pipedOutputStream,
             pipeClosed = pipeClosed,
             connectionDeferred = connectionDeferred,
@@ -213,26 +238,38 @@ class MiniMaxProvider : AbstractTtsProvider() {
             params = params
         )
 
+        var socket: WebSocket? = null
         try {
             val request = Request.Builder()
-                .url(config.apiUrl.ifBlank { DEFAULT_WSS_URL })
+                .url(config.apiUrl.trim().ifBlank { DEFAULT_WSS_URL })
                 .header("Authorization", "Bearer ${config.apiKey}")
                 .build()
 
-            currentWebSocket = client.newWebSocket(request, wsListener)
+            val created = client.newWebSocket(request, wsListener)
+            socket = created
+            synchronized(this) {
+                if (!isSynthesisSessionActive(session)) {
+                    created.cancel()
+                    return
+                }
+                currentWebSocket = created
+            }
 
             val webSocket = connectionDeferred.await()
 
-            if (isCancelled) {
+            if (!isSynthesisSessionActive(session)) {
                 webSocket.close(1000, "Cancelled")
                 return
             }
+            // 握手已返回 connected_success 错误（如鉴权失败）：不得继续发送 task_start 并覆盖原始错误
+            wsListener.pendingError()?.let { throw java.io.IOException(it) }
 
             wsListener.sendTaskStart(webSocket)
 
-            taskStartedDeferred.await()
+            withTimeoutOrNull(PROTOCOL_IDLE_TIMEOUT_MS) { taskStartedDeferred.await() }
+                ?: throw java.net.SocketTimeoutException("等待语音合成启动超时")
 
-            if (isCancelled) {
+            if (!isSynthesisSessionActive(session)) {
                 webSocket.close(1000, "Cancelled")
                 return
             }
@@ -276,28 +313,13 @@ class MiniMaxProvider : AbstractTtsProvider() {
                 val timedOut = !errorDeferred.isCompleted
                 val errorMsg = if (timedOut) "语音合成超时，请稍后重试" else errorDeferred.await()
                 logError("WebSocket task failed: $errorMsg")
-                // G2/N1：出口校验——stop() 作废会话后 errorDeferred 的迟到错误不得穿透
-                // （对照同方法外层 catch 的同名校验，此处此前漏配）
-                if (isSynthesisSessionActive(session)) {
-                    listener.onError(errorMsg)
-                    // 错误即本场终态：作废会话——外层不再补发 onSynthesisCompleted
-                    // （避免 onError 后跟 completed 的双重终态），同时静默 decode 残留回调
-                    invalidateSynthesisSession()
+                try {
+                    webSocket.close(1000, if (timedOut) "Protocol timeout" else "Task failed")
+                } catch (_: Exception) {
+                    // 失败后尽力关闭残留连接
                 }
-                if (timedOut) {
-                    try {
-                        webSocket.close(1000, "Protocol timeout")
-                    } catch (_: Exception) {
-                        // 超时后尽力关闭残留连接
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            if (!isCancelled && e !is kotlinx.coroutines.CancellationException && isSynthesisSessionActive(session)) {
-                logError("WebSocket synthesis error", e)
-                listener.onError(e.message ?: "WebSocket连接失败")
-                // 错误即本场终态：作废会话，防止外层补发 onSynthesisCompleted（双重终态）
-                invalidateSynthesisSession()
+                // 先经 finally 关闭管道并等待解码退出，避免错误终态越过在途音频。
+                throw java.io.IOException(errorMsg)
             }
         } finally {
             // 非挂起关闭：协程被 stop() 取消时 withContext 会直接抛 CancellationException，
@@ -313,11 +335,19 @@ class MiniMaxProvider : AbstractTtsProvider() {
                 // 同上
             }
             pipeClosed.set(true)
-            decodeJob.join()
-            // 仅当本会话仍是当前会话才清空引用：旧任务的 finally 可能晚于新任务的
-            // 赋值执行，无条件置 null 会抹掉新会话的连接引用（P3-24）
-            if (isSynthesisSessionActive(session)) {
-                currentWebSocket = null
+            try {
+                socket?.close(1000, "Session ended")
+            } catch (_: Exception) {
+                // 连接已关闭或关闭失败不影响清理
+            }
+            // 当前协程可能已被取消：join 必须置于 NonCancellable，否则会跳过清引用
+            withContext(kotlinx.coroutines.NonCancellable) {
+                decodeJob.join()
+            }
+            // 仅当本会话仍是当前连接时清空引用：旧任务的 finally 可能晚于新任务的
+            // 赋值执行，按身份判断避免抹掉新会话连接（P3-24）
+            synchronized(this) {
+                if (currentWebSocket === socket) currentWebSocket = null
             }
         }
     }
@@ -326,6 +356,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
      * WebSocket 事件监听器
      */
     inner class MiniMaxWebSocketListener(
+        private val session: Long,
         private val pipedOutputStream: PipedOutputStream,
         private val pipeClosed: AtomicBoolean,
         private val connectionDeferred: CompletableDeferred<WebSocket>,
@@ -337,15 +368,15 @@ class MiniMaxProvider : AbstractTtsProvider() {
     ) : WebSocketListener() {
 
         private val voiceId: String by lazy {
-            val configured = if (config.voiceId.isNotEmpty()) {
-                extractRealVoiceName(config.voiceId) ?: config.voiceId
+            val configured = if (config.voiceId.isNotBlank()) {
+                (extractRealVoiceName(config.voiceId) ?: config.voiceId).trim()
             } else {
-                resolveVoiceForLanguage(config.voiceId, params.language)
+                resolveMiniMaxVoiceForLanguage(config.voiceId, params.language, voiceIds)
             }
             if (params.voiceOverride.isNullOrBlank()) {
                 configured
             } else {
-                extractRealVoiceName(params.voiceOverride) ?: params.voiceOverride
+                (extractRealVoiceName(params.voiceOverride) ?: params.voiceOverride).trim()
             }
         }
 
@@ -354,8 +385,25 @@ class MiniMaxProvider : AbstractTtsProvider() {
             connectionDeferred.complete(webSocket)
         }
 
+        @Volatile
+        private var recordedError: String? = null
+
+        /** 错误同时唤醒 taskStarted 等待，避免握手阶段失败时协程永久挂起 */
+        private fun signalError(message: String) {
+            recordedError = message
+            if (!errorDeferred.isCompleted) {
+                errorDeferred.complete(message)
+            }
+            if (!taskStartedDeferred.isCompleted) {
+                taskStartedDeferred.completeExceptionally(IllegalStateException(message))
+            }
+        }
+
+        /** 已记录的服务端错误（握手阶段 connected_success 失败等），供发送前中止并保留原始文案 */
+        fun pendingError(): String? = recordedError
+
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (pipeClosed.get() || isCancelled) return
+            if (pipeClosed.get() || !isSynthesisSessionActive(session)) return
 
             try {
                 val json = JSONObject(text)
@@ -369,9 +417,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
                             val statusMsg = baseResp?.optString("status_msg", "") ?: ""
                             val errorMsg = MiniMaxErrorParser.parse(statusCode, statusMsg)
                             logError("connected_success error: $errorMsg")
-                            if (!errorDeferred.isCompleted) {
-                                errorDeferred.complete(errorMsg)
-                            }
+                            signalError(errorMsg)
                         } else {
                             logDebug("Received connected_success, session_id=${json.optString("session_id")}")
                         }
@@ -383,9 +429,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
                             val statusMsg = baseResp?.optString("status_msg", "") ?: ""
                             val errorMsg = MiniMaxErrorParser.parse(statusCode, statusMsg)
                             logError("task_started error: $errorMsg")
-                            if (!errorDeferred.isCompleted) {
-                                errorDeferred.complete(errorMsg)
-                            }
+                            signalError(errorMsg)
                         } else {
                             logDebug("Received task_started")
                             if (!taskStartedDeferred.isCompleted) {
@@ -408,9 +452,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
                         val statusMsg = baseResp?.optString("status_msg", "") ?: ""
                         val errorMsg = MiniMaxErrorParser.parse(statusCode, statusMsg)
                         logError("Received task_failed: $errorMsg")
-                        if (!errorDeferred.isCompleted) {
-                            errorDeferred.complete(errorMsg)
-                        }
+                        signalError(errorMsg)
                     }
                 }
             } catch (e: Exception) {
@@ -436,9 +478,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
                 if (statusCode != 0) {
                     val statusMsg = baseResp.optString("status_msg", "")
                     logError("task_continued error: status_code=$statusCode, status_msg=$statusMsg")
-                    if (!errorDeferred.isCompleted) {
-                        errorDeferred.complete(MiniMaxErrorParser.parse(statusCode, statusMsg))
-                    }
+                    signalError(MiniMaxErrorParser.parse(statusCode, statusMsg))
                     return
                 }
             }
@@ -478,15 +518,14 @@ class MiniMaxProvider : AbstractTtsProvider() {
             val errorMsg = when {
                 response != null -> "WebSocket连接失败: HTTP ${response.code}"
                 t.message?.contains("401", true) == true -> "鉴权失败，请检查 API Key"
-                else -> "WebSocket连接失败: ${t.message}"
+                else -> "WebSocket连接失败: ${t.message ?: t.javaClass.simpleName}"
             }
 
             if (!connectionDeferred.isCompleted) {
-                connectionDeferred.completeExceptionally(t)
+                // 保留映射后的用户可读文案，原始 OkHttp 异常作为 cause 便于排查
+                connectionDeferred.completeExceptionally(java.io.IOException(errorMsg, t))
             }
-            if (!errorDeferred.isCompleted) {
-                errorDeferred.complete(errorMsg)
-            }
+            signalError(errorMsg)
             completeAllDeferred(errorMsg)
         }
 
@@ -560,7 +599,16 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
             logInfo("Sending task_start: voice=$voiceId, speed=$speed, vol=$vol, pitch=$pitch, continuousSound=${config.continuousSound}, languageBoost=${config.languageBoost}, englishNormalization=${config.englishNormalization}")
             logInfo("task_start body: ${message.toString(2)}")
-            webSocket.send(message.toString())
+            sendIfActive(webSocket, message.toString())
+        }
+
+        // 生成 JSON 不持锁，最后的代际检查与入队相对 stop / 新请求不可分割。
+        private fun sendIfActive(socket: WebSocket, message: String) {
+            synchronized(this@MiniMaxProvider) {
+                if (!isSynthesisSessionActive(session)) throw kotlinx.coroutines.CancellationException()
+                pendingError()?.let { throw java.io.IOException(it) }
+                check(socket.send(message)) { "WebSocket 已关闭" }
+            }
         }
 
         /**
@@ -573,7 +621,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
          */
         fun sendTextChunks(webSocket: WebSocket, chunks: List<String>) {
             for ((index, chunk) in chunks.withIndex()) {
-                if (isCancelled || pipeClosed.get()) break
+                if (pipeClosed.get() || !isSynthesisSessionActive(session)) break
 
                 val message = JSONObject().apply {
                     put("event", "task_continue")
@@ -581,15 +629,15 @@ class MiniMaxProvider : AbstractTtsProvider() {
                 }
 
                 logDebug("Sending task_continue ${index + 1}/${chunks.size}, length=${chunk.length}")
-                webSocket.send(message.toString())
+                sendIfActive(webSocket, message.toString())
             }
 
-            if (!isCancelled && !pipeClosed.get()) {
+            if (!pipeClosed.get() && isSynthesisSessionActive(session)) {
                 val finishMessage = JSONObject().apply {
                     put("event", "task_finish")
                 }
                 logDebug("Sending task_finish")
-                webSocket.send(finishMessage.toString())
+                sendIfActive(webSocket, finishMessage.toString())
             }
         }
     }
@@ -612,7 +660,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
     ) {
         Mp3StreamDecoder.decodeMp3Stream(
             inputStream,
-            isCancelled = { isCancelled }
+            isCancelled = { !isSynthesisSessionActive(session) }
         ) { pcmBytes, sampleRate, channelCount ->
             if (!isSynthesisSessionActive(session)) return@decodeMp3Stream
             listener.onAudioAvailable(
@@ -636,32 +684,21 @@ class MiniMaxProvider : AbstractTtsProvider() {
      * @param language 目标语言代码（zho/eng 等）
      * @return 解析后的音色 ID
      */
-    private fun resolveVoiceForLanguage(voiceId: String, language: String?): String {
-        if (voiceId.isNotBlank() && voiceIds.contains(voiceId)) {
-            return voiceId
-        }
-        return when (language?.lowercase()) {
-            "zh", "zho", "chi", "cn" -> "male-qn-qingse"
-            "en", "eng" -> "English_Graceful_Lady"
-            else -> voiceId.ifBlank { "male-qn-qingse" }
-        }
-    }
 
     /**
      * 停止当前语音合成
      *
      * 关闭 WebSocket 连接并取消合成协程
      */
+    @Synchronized
     override fun stop() {
         logInfo("Stopping synthesis")
-        isCancelled = true
         // 作废当前会话代际：停止后到达的残留回调被出口校验静默丢弃（P1-15）
         invalidateSynthesisSession()
         currentWebSocket?.close(1000, "User cancelled")
         currentWebSocket = null
         synthesisJob?.cancel()
         synthesisJob = null
-        hasCompleted = false
     }
 
     /**
@@ -669,9 +706,10 @@ class MiniMaxProvider : AbstractTtsProvider() {
      *
      * 关闭 WebSocket 连接、取消协程并释放底层资源
      */
+    @Synchronized
     override fun release() {
         logInfo("Releasing provider")
-        isCancelled = true
+        invalidateSynthesisSession()
         currentWebSocket?.close(1000, "Provider released")
         currentWebSocket = null
         synthesisJob?.cancel()
@@ -697,5 +735,26 @@ class MiniMaxProvider : AbstractTtsProvider() {
      */
     override fun createDefaultConfig(): BaseProviderConfig {
         return MiniMaxConfig()
+    }
+}
+
+/**
+ * 根据语言解析 MiniMax 默认音色（纯函数，便于单测）。
+ *
+ * 指定了内置音色时原样使用；否则按基础语种选中文/英文默认音色，
+ * 语言标签带地区后缀（`en-US`）不得回退成中文音色。
+ */
+internal fun resolveMiniMaxVoiceForLanguage(
+    voiceId: String,
+    language: String?,
+    presetVoiceIds: Collection<String>,
+): String {
+    if (voiceId.isNotBlank() && voiceId in presetVoiceIds) {
+        return voiceId
+    }
+    return when (baseLanguageTag(language)) {
+        "zh", "zho", "chi", "cn" -> "male-qn-qingse"
+        "en", "eng" -> "English_Graceful_Lady"
+        else -> voiceId.ifBlank { "male-qn-qingse" }
     }
 }

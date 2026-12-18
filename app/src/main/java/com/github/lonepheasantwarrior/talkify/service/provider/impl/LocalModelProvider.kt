@@ -21,9 +21,10 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AbstractTtsProvid
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsVoiceDiscovery
+import com.github.lonepheasantwarrior.talkify.service.provider.VOICE_NAME_SEPARATOR
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
-import com.github.lonepheasantwarrior.talkify.service.provider.VOICE_NAME_SEPARATOR
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.LocalModelProvider.Companion.scheduleEngineIdleRelease
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -325,8 +326,11 @@ class LocalModelProvider : AbstractTtsProvider() {
                         referenceText = voice.referenceText,
                         speed = speed
                     ) { pcmData, sampleRate ->
-                        // 过期会话的残留音频静默丢弃（取消是协作式的，P1-15）
-                        if (!isCancelled && isSynthesisSessionActive(session)) {
+                        // 过期会话的残留音频静默丢弃并立即中断推理（取消是协作式的，P1-15）。
+                        // 不能只看 isCancelled：新 synthesize 入口会先把它复位为 false，
+                        // 旧会话会因此复活并长期占住共享引擎的 synthesisMutex。
+                        val active = !isCancelled && isSynthesisSessionActive(session)
+                        if (active) {
                             listener.onAudioAvailable(
                                 pcmData,
                                 sampleRate,
@@ -334,8 +338,8 @@ class LocalModelProvider : AbstractTtsProvider() {
                                 1  // 单声道
                             )
                         }
-                        // 返回 true 继续合成，false 中断（对应停止播放）
-                        !isCancelled
+                        // 返回 true 继续合成，false 中断（对应停止播放或新会话接管）
+                        active
                     }
 
                     if (!isCancelled && isSynthesisSessionActive(session)) {
@@ -420,54 +424,67 @@ class LocalModelProvider : AbstractTtsProvider() {
 
     // ==================== 供应商元数据 ====================
 
-    override fun getSupportedLanguages(): Set<String> {
-        return setOf("zho", "eng")
-    }
+    override fun discoveryFor(config: BaseProviderConfig?): TtsVoiceDiscovery =
+        LocalDiscovery((config as? LocalModelConfig)?.modelId)
 
-    override fun getDefaultLanguage(): Array<String> {
-        return arrayOf(Locale.SIMPLIFIED_CHINESE.isO3Language, Locale.SIMPLIFIED_CHINESE.isO3Country, "")
-    }
-
-    override fun getSupportedVoices(): List<Voice> {
-        val voices = mutableListOf<Voice>()
-        for (voice in getDisplayVoices()) {
-            voices.add(
-                Voice(
-                    "${voice.voiceId}$VOICE_NAME_SEPARATOR${voice.displayName}",
-                    Locale.forLanguageTag(voice.language),
-                    Voice.QUALITY_NORMAL,
-                    Voice.LATENCY_NORMAL,
-                    true,
-                    emptySet()
-                )
-            )
+    private inner class LocalDiscovery(private val modelId: String?) : TtsVoiceDiscovery {
+        override fun getSupportedLanguages(): Set<String> {
+            return setOf("zho", "eng")
         }
-        return voices
-    }
 
-    override fun getDefaultVoiceId(
-        lang: String?,
-        country: String?,
-        variant: String?,
-        currentVoiceId: String?
-    ): String {
-        if (!currentVoiceId.isNullOrBlank()) return currentVoiceId
-        return getDisplayVoices().firstOrNull()?.voiceId ?: "default"
-    }
+        override fun getDefaultLanguage(): Array<String> {
+            return arrayOf(Locale.SIMPLIFIED_CHINESE.isO3Language, Locale.SIMPLIFIED_CHINESE.isO3Country, "")
+        }
 
-    override fun isVoiceIdCorrect(voiceId: String?): Boolean {
-        if (voiceId.isNullOrBlank()) return false
-        val realName = extractRealVoiceName(voiceId) ?: voiceId
-        return getDisplayVoices().any { it.voiceId == realName }
+        override fun getSupportedVoices(): List<Voice> {
+            val voices = mutableListOf<Voice>()
+            for (voice in getDisplayVoices(modelId)) {
+                voices.add(
+                    Voice(
+                        "${voice.voiceId}$VOICE_NAME_SEPARATOR${voice.displayName}",
+                        Locale.forLanguageTag(voice.language),
+                        Voice.QUALITY_NORMAL,
+                        Voice.LATENCY_NORMAL,
+                        true,
+                        emptySet()
+                    )
+                )
+            }
+            return voices
+        }
+
+        /**
+         * 返回必须存在于 [getSupportedVoices] 中的默认声音名（`voiceId::displayName`）。
+         * 此前直接返回裸 [currentVoiceId] 与系统发现列表命名格式不一致，框架按名查找会落空。
+         */
+        override fun getDefaultVoiceId(
+            lang: String?,
+            country: String?,
+            variant: String?,
+            currentVoiceId: String?
+        ): String {
+            val voices = getDisplayVoices(modelId)
+            val wanted = extractRealVoiceName(currentVoiceId)?.trim()?.takeIf { it.isNotEmpty() }
+            val voice = wanted?.let { id -> voices.firstOrNull { it.voiceId == id } }
+                ?: voices.firstOrNull()
+                ?: return currentVoiceId?.takeIf { it.isNotBlank() } ?: "default"
+            return "${voice.voiceId}$VOICE_NAME_SEPARATOR${voice.displayName}"
+        }
+
+        override fun isVoiceIdCorrect(voiceId: String?): Boolean {
+            if (voiceId.isNullOrBlank()) return false
+            val realName = extractRealVoiceName(voiceId) ?: voiceId
+            return getDisplayVoices(modelId).any { it.voiceId == realName }
+        }
     }
 
     /**
      * 展示/可选音色：内置音色目录优先（就绪后不再展示注册表兜底音色）；
      * 目录异常为空时回退注册表音色兜底
      */
-    private fun getDisplayVoices(): List<LocalModelVoice> {
+    private fun getDisplayVoices(modelId: String?): List<LocalModelVoice> {
         val bundled = LocalVoiceCatalog.getVoices()
-        return if (bundled.isNotEmpty()) bundled else resolveModelInfo(currentModelId).voiceList
+        return if (bundled.isNotEmpty()) bundled else resolveModelInfo(modelId).voiceList
     }
 
     override fun getConfigLabel(configKey: String, context: Context): String? {

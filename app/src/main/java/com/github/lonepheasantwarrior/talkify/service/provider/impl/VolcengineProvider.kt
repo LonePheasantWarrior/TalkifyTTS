@@ -1,6 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
-import android.util.Base64
+import kotlin.io.encoding.Base64
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
@@ -14,11 +14,12 @@ import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineErrorPa
 import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineParamMapper
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
+import com.github.lonepheasantwarrior.talkify.service.provider.baseLanguageTag
+import com.github.lonepheasantwarrior.talkify.service.provider.isCantoneseTag
 import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -27,7 +28,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 import java.util.UUID
 
 /**
@@ -51,10 +51,10 @@ import java.util.UUID
  * API 文档：https://docs.volcengine.com/docs/zh/doubao-voice/seed-tts-3-0-http-streaming
  */
 class VolcengineProvider internal constructor(
-    callbackDispatcher: CoroutineDispatcher,
+    callbackDispatcher: CoroutineDispatcher?,
 ) : HttpStreamingTtsProvider(callbackDispatcher) {
 
-    constructor() : this(Dispatchers.Main)
+    constructor() : this(null)
 
     companion object {
         const val DEFAULT_API_URL = VolcengineRequestBuilder.DEFAULT_API_URL
@@ -70,13 +70,13 @@ class VolcengineProvider internal constructor(
         "style_instruction" to R.string.label_style_instruction
     )
 
-    override val supportedLanguages: Array<String> = arrayOf("zho", "eng")
+    override val supportedLanguages: Array<String> = arrayOf("zho", "eng", "yue")
 
     override val fallbackVoiceId: String = FALLBACK_VOICE_ID
 
-    override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.volcengine_seed_tts3_voices)
-    }
+    private val catalog by lazy { loadVoiceCatalog(R.xml.volcengine_seed_tts3_voices) }
+    override val voiceIds get() = catalog.ids
+    override fun languagesForVoice(voiceId: String) = catalog[voiceId]?.discoveryLanguages.orEmpty()
 
     override fun getProviderId(): String = ProviderIds.Volcengine.providerId
 
@@ -93,7 +93,7 @@ class VolcengineProvider internal constructor(
         voiceId: String,
     ): VoiceOutputCapability {
         val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
-        if (realVoiceId.isEmpty()) {
+        if (realVoiceId.isEmpty() || catalog.isRetired(realVoiceId) || realVoiceId == "." || realVoiceId == "..") {
             return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
         }
         // 3.0 输出固定为 PCM 16-bit 24 kHz；自定义/复刻音色同样支持请求级覆盖
@@ -114,6 +114,8 @@ class VolcengineProvider internal constructor(
         }
         // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
         validateCleartextEndpoint(config.apiUrl)?.let { return it }
+        val endpoint = VolcengineRequestBuilder.buildEndpoint(config.apiUrl, fallbackVoiceId)
+        if (endpoint.toHttpUrlOrNull()?.isHttps != true) return "接口地址无效：请使用 HTTPS 地址"
         return null
     }
 
@@ -124,6 +126,7 @@ class VolcengineProvider internal constructor(
     ): Request {
         val volcConfig = config as VolcengineConfig
         val voiceId = resolveVoiceId(volcConfig, params)
+        require(!catalog.isRetired(voiceId)) { "音色已下架" }
         val effectiveModel = resolveModelId(volcConfig.modelId)
         val endpoint = VolcengineRequestBuilder.buildEndpoint(volcConfig.apiUrl, voiceId)
         val requestBody = VolcengineRequestBuilder.buildBody(
@@ -146,7 +149,7 @@ class VolcengineProvider internal constructor(
             .header("X-Request-Id", UUID.randomUUID().toString())
             .build()
 
-        logDebug("HTTP Request URL: ${request.url}")
+        logDebug("HTTP Request host: ${request.url.host}")
         logDebug("HTTP Request Headers (masked for log): ${request.headers.toMaskedString()}")
 
         return request
@@ -168,78 +171,35 @@ class VolcengineProvider internal constructor(
             return false
         }
 
-        var hasError = false
-        var sawFinal = false
-
-        try {
-            body.source().use { source ->
-                while (!source.exhausted() && !isCancelled) {
-                    val line = source.readUtf8Line() ?: break
-                    if (line.isBlank()) continue
-
-                    when (val event = VolcengineStreamParser.parse(line)) {
-                        // 原文可能包含用户文本/服务端回显：release 也会输出 ERROR 日志，只记录长度
-                        null -> logError("Failed to parse JSON line (length=${line.length})")
-
-                        is VolcengineStreamParser.Event.Ready -> {
-                            logDebug("Stream ready: session_id=${event.sessionId}")
+        body.source().use { source ->
+            while (listener.isStreamSessionActive()) {
+                val line = source.readUtf8Line() ?: break
+                if (line.isBlank()) continue
+                when (val event = VolcengineStreamParser.parse(line)) {
+                    null -> return false
+                    is VolcengineStreamParser.Event.Audio -> {
+                        if (event.base64.isBlank()) return false
+                        val pcm = try {
+                            Base64.decode(event.base64)
+                        } catch (_: IllegalArgumentException) {
+                            return false
                         }
-
-                        is VolcengineStreamParser.Event.Audio -> {
-                            if (event.base64.isBlank()) continue
-                            try {
-                                val audioData = Base64.decode(event.base64, Base64.DEFAULT)
-                                if (audioData.isNotEmpty()) {
-                                    emitAudio(audioData, listener)
-                                    logDebug("Received audio data: ${audioData.size} bytes")
-                                }
-                            } catch (e: IllegalArgumentException) {
-                                logError("Failed to decode audio base64", e)
-                            }
-                        }
-
-                        VolcengineStreamParser.Event.Alignment -> {
-                            logDebug("Alignment event ignored (subtitle disabled)")
-                        }
-
-                        is VolcengineStreamParser.Event.Final -> {
-                            logDebug("Chunk $chunkIndex synthesis finished: reason=${event.reason}")
-                            sawFinal = true
-                            break
-                        }
-
-                        is VolcengineStreamParser.Event.Error -> {
-                            logError("API error: code=${event.code}, type=${event.type}, message=${event.message}")
-                            hasError = true
-                            withContext(callbackDispatcher) {
-                                listener.onError(event.message)
-                            }
-                            break
-                        }
-
-                        is VolcengineStreamParser.Event.Ignored -> {
-                            logDebug("Ignored stream event: ${event.event}")
-                        }
+                        emitAudio(pcm, listener)
                     }
+                    is VolcengineStreamParser.Event.Final ->
+                        return event.reason == "TTS_STREAM_FINAL_REASON_CLOSED"
+                    is VolcengineStreamParser.Event.Error -> {
+                        withContext(callbackDispatcher) { listener.onError(event.message) }
+                        return false
+                    }
+                    is VolcengineStreamParser.Event.Ready,
+                    VolcengineStreamParser.Event.Alignment,
+                    is VolcengineStreamParser.Event.Ignored -> Unit
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logError("Error reading response stream", e)
-            hasError = true
-            // 上抛交由基类 fetchChunk 统一分类上报：在此吞掉会让整次合成既无
-            // 完成也无错误回调，服务层静默挂死至 120s 超时（P1-19）
-            throw e
         }
-
-        if (!hasError && !sawFinal) {
-            // 规范要求以 final 事件收尾；流提前断开视为失败，避免交付残缺音频却静默成功
-            logError("Chunk $chunkIndex stream ended without final event")
-            hasError = true
-        }
-
-        return !hasError
+        // EOF 不是成功终态；由流水线统一报告失败，IO 异常亦交给基类分类。
+        return false
     }
 
     override fun mapHttpError(errorBody: String): String {
@@ -284,7 +244,7 @@ internal object VolcengineRequestBuilder {
 
     /** 官方完整端点形态 `.../text-to-speech/{voice_id}/streaming`：替换其中已有的 voice 段 */
     private val OFFICIAL_STREAMING_ENDPOINT =
-        Regex("(?i)(/text-to-speech/)([^/]+)(/streaming(?:\\?.*)?)$")
+        Regex("(?i)(/text-to-speech/)[^/]+/streaming$")
 
     /**
      * 构建请求端点。
@@ -299,24 +259,25 @@ internal object VolcengineRequestBuilder {
     fun buildEndpoint(apiUrl: String, voiceId: String): String {
         val template = apiUrl.trim().ifEmpty { DEFAULT_API_URL }
         val encodedVoiceId = URLEncoder.encode(voiceId, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        return when {
-            template.contains(VOICE_ID_PLACEHOLDER) -> template.replace(VOICE_ID_PLACEHOLDER, encodedVoiceId)
-            template.endsWith("/streaming") -> OFFICIAL_STREAMING_ENDPOINT.replace(template) { match ->
-                "${match.groupValues[1]}$encodedVoiceId${match.groupValues[3]}"
+        require(voiceId != "." && voiceId != "..") { "无效音色 ID" }
+        val path = template.substringBefore('?').substringBefore('#').trimEnd('/')
+        val suffix = template.substring(path.length).trimStart('/')
+        // 查询参数可能包含签名或其他路径，不能参与路径匹配、替换或追加。
+        val endpoint = when {
+            path.contains(VOICE_ID_PLACEHOLDER) -> path.replace(VOICE_ID_PLACEHOLDER, encodedVoiceId)
+            path.endsWith("/streaming") -> OFFICIAL_STREAMING_ENDPOINT.replace(path) { match ->
+                "${match.groupValues[1]}$encodedVoiceId/streaming"
             }
-            else -> "${template.trimEnd('/')}/$encodedVoiceId/streaming"
+            else -> "$path/$encodedVoiceId/streaming"
         }
+        return endpoint + suffix
     }
 
     /** 映射 Android/系统语言标记到 3.0 `language_code`；不支持的语言返回 null（由服务端自动识别） */
     fun languageCode(language: String?): String? {
-        val base = language?.trim()?.lowercase(Locale.US)
-            ?.substringBefore('-')
-            ?.substringBefore('_')
-            ?: return null
-        return when (base) {
+        if (language != null && isCantoneseTag(language)) return "yue"
+        return when (baseLanguageTag(language)) {
             "zh", "zho", "chi", "cmn" -> "zh"
-            "yue" -> "yue"
             "en", "eng" -> "en"
             else -> null
         }
@@ -379,7 +340,8 @@ internal object VolcengineStreamParser {
             "ready" -> Event.Ready(json.optString("session_id"))
             "audio" -> Event.Audio(json.optString("audio"))
             "alignment" -> Event.Alignment
-            "final" -> Event.Final(json.optString("reason"))
+            "final" -> if (json.optBoolean("is_final", true)) Event.Final(json.optString("reason")) else null
+            "" -> null
             "error" -> {
                 val errorObject = json.optJSONObject("error")
                 Event.Error(

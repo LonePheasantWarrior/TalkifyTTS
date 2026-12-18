@@ -2,10 +2,12 @@ package com.github.lonepheasantwarrior.talkify.service.provider
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvider
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.MiniMaxProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.OpenAIProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.VolcengineProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.XiaomiProvider
@@ -117,6 +119,24 @@ class VoiceOverrideContractTest {
         val provider = OpenAIProvider()
         val capability = provider.getVoiceOutputCapability(OpenAIConfig(apiKey = "k"), "any")
         assertTrue(capability is VoiceOutputCapability.Known)
+    }
+
+    @Test
+    fun `google and xiaomi and minimax capability accept custom voice and reject blank`() {
+        val google = GoogleProvider()
+        assertTrue(google.getVoiceOutputCapability(GoogleConfig(apiKey = "k"), "voice_custom") is VoiceOutputCapability.Known)
+        assertTrue(google.getVoiceOutputCapability(GoogleConfig(apiKey = "k"), " ") is VoiceOutputCapability.Unsupported)
+        google.release()
+
+        val xiaomi = XiaomiProvider()
+        assertTrue(xiaomi.getVoiceOutputCapability(XiaomiConfig(apiKey = "k"), "custom-clone") is VoiceOutputCapability.Known)
+        assertTrue(xiaomi.getVoiceOutputCapability(XiaomiConfig(apiKey = "k"), " ") is VoiceOutputCapability.Unsupported)
+        xiaomi.release()
+
+        val miniMax = MiniMaxProvider()
+        assertTrue(miniMax.getVoiceOutputCapability(MiniMaxConfig(apiKey = "k"), "custom-clone") is VoiceOutputCapability.Known)
+        assertTrue(miniMax.getVoiceOutputCapability(MiniMaxConfig(apiKey = "k"), " ") is VoiceOutputCapability.Unsupported)
+        miniMax.release()
     }
 
     @Test

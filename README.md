@@ -39,7 +39,7 @@
 
 | 能力 | 说明 |
 |:---|:---|
-| **开箱即用** | Azure 45 种音色无需 API Key；本地模型下载后断网可用。 |
+| **开箱即用** | Azure 43 种音色无需 API Key；本地模型下载后断网可用。 |
 | **8 家云端大模型** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI，随时切换。 |
 | **本地离线合成** | ZipVoice-Distill（sherpa-onnx）内置 12 个中文音色，约 200 MB 按需下载，合成不上传、无调用费用。 |
 | **沉浸式朗读** | 自动区分旁白、对白、应答，按角色分配音色，支持小说与对话稿。 |
@@ -50,9 +50,9 @@
 
 | 供应商 | 默认模型 | 音色与特点 | 语言 |
 |:---|:---|:---|:---|
-| 微软 Azure | `microsoft-tts` | 45 种音色，无需 API Key | 中、英、日、韩、法、德、西等 |
-| [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `doubao-seed-tts-3.0` | 69 种 3.0 音色，支持风格指令 | 中、英 |
-| [腾讯云](https://console.cloud.tencent.com/cam/capi) | 流式文本语音合成 | 61 种音色（超自然大模型 2.0 / 超自然 / 大模型 / 精品） | 中、英 |
+| 微软 Azure | `microsoft-tts` | 43 种音色，无需 API Key | 中、英、日、韩、法、德、西等 |
+| [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `doubao-seed-tts-3.0` | 69 种 3.0 音色，支持风格指令 | 中、英、粤 |
+| [腾讯云](https://console.cloud.tencent.com/cam/capi) | 流式文本语音合成 | 61 种音色（超自然大模型 2.0 / 超自然 / 大模型 / 精品） | 中、英、粤（依音色） |
 | [阿里云百炼](https://bailian.console.aliyun.com/) | `qwen-audio-3.1-tts-flash` | 153 种音色，多语种与方言 | 中、英、日、韩、法、德、西、俄、葡、泰、印尼、越南、马来、菲律宾、阿拉伯等及多方言 |
 | [MiniMax](https://platform.minimaxi.com/) | `speech-2.8-turbo` | 32 kHz 高采样率，WebSocket 流式 | 中、英 |
 | [小米 MiMo](https://api.xiaomimimo.com/) | `mimo-v2.5-tts` | OpenAI API 兼容 | 中、英 |

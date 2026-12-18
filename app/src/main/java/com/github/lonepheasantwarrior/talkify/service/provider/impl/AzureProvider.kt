@@ -6,6 +6,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
+import com.github.lonepheasantwarrior.talkify.service.TtsLanguages
 import com.github.lonepheasantwarrior.talkify.service.provider.AbstractTtsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.AzureDrm
@@ -13,18 +14,23 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AzureParamMapper
 import com.github.lonepheasantwarrior.talkify.service.provider.Mp3StreamDecoder
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsVoiceDiscovery
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
+import com.github.lonepheasantwarrior.talkify.service.provider.isValidWssEndpoint
+import com.github.lonepheasantwarrior.talkify.service.provider.synthesisCallbackDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -39,10 +45,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.Random
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
@@ -88,7 +91,6 @@ class AzureProvider : AbstractTtsProvider() {
          */
         private const val PREFETCH_WINDOW = 3
 
-        private val SUPPORTED_LANGUAGES = arrayOf("zho", "eng", "deu", "ita", "por", "spa", "jpn", "kor", "fra", "rus")
         private val random = Random()
 
         private fun generateMuid(): String {
@@ -232,44 +234,21 @@ class AzureProvider : AbstractTtsProvider() {
 
     // ==================== 持久化 WebSocket 连接 ====================
 
-    /**
-     * 持久化 WebSocket 连接，跨 synthesize() 调用复用
-     * 通过 Mutex 保证协程安全的连接获取与释放。
-     * N7：release() 无锁读取本组字段，@Volatile 保证可见性
-     */
+    // 连接、端点及空闲计时器均在同一把锁下交接；回调只访问其所属连接的绑定。
     private val connectionMutex = Mutex()
-
-    @Volatile
     private var persistentWebSocket: WebSocket? = null
-
-    @Volatile
     private var persistentListener: PersistentWebSocketListener? = null
-
-    /** 连接是否处于可用状态（已连接且未被服务端关闭） */
-    @Volatile
-    private var isConnectionAlive = false
-
-    /** 空闲超时定时器（N7：scheduleIdleTimeout/closeConnectionInternal/release 多线程写点，@Volatile 保可见） */
-    @Volatile
     private var idleTimeoutJob: Job? = null
-
-    /** 上次使用连接的时间戳 */
-    @Volatile
-    private var lastUsedTimestamp = 0L
-
-    /** 当前合成使用的 API 地址（用户自定义或默认），用于创建新连接时确定目标端点 */
-    @Volatile
     private var currentApiUrl: String = DEFAULT_WSS_URL
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS) // 心跳保活，防止中间网络设备超时断连
         .build()
-
-    @Volatile
-    private var isCancelled = false
 
     private val providerJob = SupervisorJob()
     private val providerScope = CoroutineScope(Dispatchers.IO + providerJob)
@@ -293,21 +272,30 @@ class AzureProvider : AbstractTtsProvider() {
 
     override fun getDefaultApiUrl(): String = DEFAULT_WSS_URL
 
+    override fun validateConfig(config: BaseProviderConfig): String? {
+        if (config !is AzureConfig) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        }
+        val endpoint = config.apiUrl.trim().ifBlank { DEFAULT_WSS_URL }
+        if (!isValidWssEndpoint(endpoint)) {
+            return "接口地址无效：请使用 wss:// 开头的 WebSocket 地址"
+        }
+        return null
+    }
+
+    @Synchronized
     override fun synthesize(
         text: String, params: SynthesisParams, config: BaseProviderConfig, listener: TtsSynthesisListener
     ) {
         checkNotReleased()
 
-        val msConfig = config as? AzureConfig
-        if (msConfig == null) {
-            logError("Invalid config type, expected AzureConfig")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
+        val validationError = validateConfig(config)
+        if (validationError != null) {
+            logError("Config validation failed: $validationError")
+            listener.onError(validationError)
             return
         }
-
-        // 更新当前 API 地址（用户自定义优先，为空时使用默认值）；关闭旧连接在合成协程内
-        // 经 connectionMutex 执行，避免与连接复用/空闲超时路径互斥失效
-        val newApiUrl = msConfig.apiUrl.ifBlank { DEFAULT_WSS_URL }
+        val msConfig = config as AzureConfig
 
         val cleanedText = removeIncompatibleCharacters(text)
         val textChunks = splitTextByByteLength(cleanedText)
@@ -320,26 +308,18 @@ class AzureProvider : AbstractTtsProvider() {
 
         logInfo("Starting Microsoft TTS synthesis: textLength=${text.length}, chunks=${textChunks.size}")
 
-        // 会话代际：入口取消旧任务并捕获快照，回调出口校验——旧会话协程若不取消，
-        // beginStreamingSession 覆写监听器状态后旧协程永久挂起、管道与解码线程泄漏（P2-B14/P1-15）
         val session = beginSynthesisSession()
-        isCancelled = false
-
         synthesisJob?.cancel()
-        synthesisJob = providerScope.launch {
+        synthesisJob = providerScope.launch(synthesisCallbackDispatcher) {
+            if (!isSynthesisSessionActive(session)) return@launch
             try {
-                if (newApiUrl != currentApiUrl) {
-                    logInfo("API URL changed, closing old connection and will create new: $newApiUrl")
-                    currentApiUrl = newApiUrl
-                    closeConnection()
-                }
                 listener.onSynthesisStarted()
                 processChunks(textChunks, params, msConfig, listener, session)
-                if (!isCancelled && isSynthesisSessionActive(session)) {
-                    listener.onSynthesisCompleted()
-                }
+                if (finishSynthesisSession(session)) listener.onSynthesisCompleted()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (!isCancelled && e !is CancellationException && isSynthesisSessionActive(session)) {
+                if (finishSynthesisSession(session)) {
                     logError("Synthesis error", e)
                     listener.onError("合成失败：${e.message}")
                 }
@@ -367,113 +347,81 @@ class AzureProvider : AbstractTtsProvider() {
         listener: TtsSynthesisListener,
         session: Long
     ) {
-        val pipeClosed = AtomicBoolean(false)
         val pipedOutputStream = PipedOutputStream()
         val pipedInputStream = PipedInputStream(pipedOutputStream, PIPE_BUFFER_SIZE)
 
-        // 解码是 CPU 密集型操作，调度至 Default
-        val decodeJob = providerScope.launch(Dispatchers.Default) {
+        val requestIds = chunks.map { connectId() }
+        val stream = AzureStreamSession(requestIds, pipedOutputStream) { isSynthesisSessionActive(session) }
+        val decodeJob = providerScope.launch(synthesisCallbackDispatcher) {
             decodeMp3Stream(pipedInputStream, listener, session)
         }
+        var completed = false
         try {
-            // 1. 获取或复用持久化 WebSocket 连接
-            val (webSocket, wsListener) = getOrCreateConnection(pipedOutputStream, pipeClosed)
-
+            val endpoint = config.apiUrl.trim().ifBlank { DEFAULT_WSS_URL }
+            val socket = getOrCreateConnection(session, endpoint, stream)
             val voice = resolveRequestVoiceId(config.voiceId, params).ifEmpty { DEFAULT_VOICE }
             val rate = AzureParamMapper.convertRate(params.speechRate)
             val volume = AzureParamMapper.convertVolume(params.volume)
             val pitch = AzureParamMapper.convertPitch(params.pitch)
 
-            // 2. 为每个 chunk 生成唯一 RequestId 并创建完成信号
-            val requestIds = chunks.map { connectId() }
-            val deferreds = chunks.map { CompletableDeferred<Result<Unit>>() }
-
-            // 注册到监听器：第一个 chunk 为活跃（直接写管道），其余为预取（缓冲）
-            wsListener.beginStreamingSession(requestIds, deferreds, pipedOutputStream)
-
-            // 3. 流水线发送：预取窗口内的 chunk 立即发送
-            var nextToSend = 0
-            while (nextToSend < chunks.size && nextToSend < PREFETCH_WINDOW) {
-                if (isCancelled) break
-                logDebug("Pipelining: sending chunk ${nextToSend + 1}/${chunks.size} (requestId=${requestIds[nextToSend].take(8)}...)")
-                sendSsmlMessageWithId(webSocket, requestIds[nextToSend], voice, rate, volume, pitch, chunks[nextToSend])
-                nextToSend++
-            }
-
-            // 4. 按顺序等待每个 chunk 完成，完成一个就补发一个新的
-            for (i in chunks.indices) {
-                if (isCancelled) break
-
-                val result = deferreds[i].await()
-                result.getOrThrow()
-
-                logDebug("Chunk ${i + 1}/${chunks.size} completed")
-
-                // 补发下一个 chunk（滑动窗口）
-                if (nextToSend < chunks.size && !isCancelled) {
-                    logDebug("Pipelining: sending chunk ${nextToSend + 1}/${chunks.size} (requestId=${requestIds[nextToSend].take(8)}...)")
-                    sendSsmlMessageWithId(webSocket, requestIds[nextToSend], voice, rate, volume, pitch, chunks[nextToSend])
-                    nextToSend++
+            // 一次填满窗口，每消费一块补发一块。
+            var next = 0
+            for (index in chunks.indices) {
+                while (next < chunks.size && next - index < PREFETCH_WINDOW) {
+                    if (!isSynthesisSessionActive(session)) return
+                    sendSsmlMessageWithId(socket, session, requestIds[next], voice, rate, volume, pitch, chunks[next])
+                    next++
                 }
+                stream.await(index)
             }
-
-            // 5. 合成完成，标记连接空闲
-            wsListener.endStreamingSession()
-            lastUsedTimestamp = System.currentTimeMillis()
-            wsListener.detachPipe()
-            scheduleIdleTimeout()
-        } catch (e: Exception) {
-            closeConnection()
-            throw e
+            completed = true
         } finally {
-            // 非挂起关闭：协程被 stop() 取消时 withContext 会直接抛 CancellationException，
-            // 导致管道永不关闭、解码线程永久阻塞在 readFrame（线程/管道泄漏）
+            // 即使取消也要释放归本次朗读所有的连接绑定，不能清理后继请求的管道。
             try {
                 pipedOutputStream.close()
-            } catch (_: Exception) {
-                // 尽力关闭；后续以 pipeClosed 标记阻止新的写入
+            } catch (_: java.io.IOException) {
+                // 已断开的管道不应阻止连接解绑。
             }
-            pipeClosed.set(true)
-
-            decodeJob.join()
+            withContext(NonCancellable) {
+                connectionMutex.withLock {
+                    if (persistentListener?.binding?.detach(stream) == true) {
+                        if (completed) scheduleIdleTimeout() else closeConnectionInternal()
+                    }
+                }
+                decodeJob.join()
+            }
         }
     }
 
     // ==================== 持久化连接管理 ====================
 
-    /**
-     * 获取可复用的 WebSocket 连接，如果不存在或已失效则新建
-     */
     private suspend fun getOrCreateConnection(
-        pipedOutputStream: PipedOutputStream,
-        pipeClosed: AtomicBoolean
-    ): Pair<WebSocket, PersistentWebSocketListener> = connectionMutex.withLock {
-        // 取消空闲超时计时器（连接正在被使用）
+        session: Long,
+        endpoint: String,
+        stream: AzureStreamSession,
+    ): WebSocket = connectionMutex.withLock {
+        if (!isSynthesisSessionActive(session)) throw CancellationException()
         idleTimeoutJob?.cancel()
         idleTimeoutJob = null
 
-        val existingWs = persistentWebSocket
-        val existingListener = persistentListener
-
-        if (existingWs != null && existingListener != null && isConnectionAlive) {
-            logDebug("Reusing persistent WebSocket connection")
-            existingListener.attachPipe(pipedOutputStream, pipeClosed)
-            return@withLock Pair(existingWs, existingListener)
+        val existing = persistentWebSocket
+        if (existing != null && endpoint == currentApiUrl && persistentListener?.binding?.attach(stream) == true) {
+            return@withLock existing
         }
 
-        // 连接不存在或已失效，新建连接
-        logInfo("Creating new persistent WebSocket connection")
+        // 中断的合成可能还有大量响应在路上；仅复用已正常排空的连接。
         closeConnectionInternal()
-
-        val listener = PersistentWebSocketListener(pipedOutputStream, pipeClosed)
-        val webSocket = openWebSocket(listener)
-
-        persistentWebSocket = webSocket
+        currentApiUrl = endpoint
+        val listener = PersistentWebSocketListener()
+        check(listener.binding.attach(stream))
+        val socket = openWebSocket(listener)
+        if (!isSynthesisSessionActive(session)) {
+            socket.cancel()
+            throw CancellationException()
+        }
+        persistentWebSocket = socket
         persistentListener = listener
-        isConnectionAlive = true
-        lastUsedTimestamp = System.currentTimeMillis()
-
-        Pair(webSocket, listener)
+        socket
     }
 
     /**
@@ -503,357 +451,78 @@ class AzureProvider : AbstractTtsProvider() {
         }
     }
 
-    /**
-     * 安排空闲超时关闭连接
-     */
+    /** 仅在持有 connectionMutex 时登记。定时器醒来后必须重新核实所有权。 */
     private fun scheduleIdleTimeout() {
         idleTimeoutJob?.cancel()
         idleTimeoutJob = providerScope.launch {
             kotlinx.coroutines.delay(CONNECTION_IDLE_TIMEOUT_MS)
-            val elapsed = System.currentTimeMillis() - lastUsedTimestamp
-            if (elapsed >= CONNECTION_IDLE_TIMEOUT_MS) {
-                logInfo("WebSocket idle timeout reached, closing connection")
-                closeConnection()
+            val timer = coroutineContext[Job]
+            connectionMutex.withLock {
+                if (idleTimeoutJob === timer) closeConnectionInternal()
             }
         }
     }
 
-    /**
-     * 关闭当前持久化连接。
-     *
-     * 统一经 [connectionMutex] 互斥：连接复用（getOrCreateConnection）、空闲超时关闭
-     * 与合成失败清理共享同一把锁，避免「复用判活 → 另一线程关闭」的检查后失效竞态。
-     */
-    private suspend fun closeConnection() {
-        connectionMutex.withLock {
-            closeConnectionInternal()
-        }
-    }
-
-    /** 仅在已持有 [connectionMutex] 时调用 */
     private fun closeConnectionInternal() {
         idleTimeoutJob?.cancel()
         idleTimeoutJob = null
         persistentWebSocket?.close(1000, "Done")
         persistentWebSocket = null
         persistentListener = null
-        isConnectionAlive = false
     }
 
-    // ==================== 持久化 WebSocket 监听器（零间隔流式） ====================
-
-    /**
-     * 持久化 WebSocket 监听器，支持零间隔流式音频输出
-     *
-     * 核心机制：维护一个有序的 chunk 队列，队列头部为"活跃 chunk"。
-     * - 活跃 chunk 的音频数据在 OkHttp 回调线程上直接写入管道（零延迟）
-     * - 非活跃 chunk 的音频数据暂存到内存缓冲区
-     * - 当活跃 chunk 收到 turn.end 时，立即提升下一个 chunk 为活跃，
-     *   并在同一个回调中将其已缓冲的音频一次性 drain 到管道
-     *
-     * 这样 chunk 之间的间隔 = 0（纯内存操作，无网络/协程调度延迟）
-     */
-    inner class PersistentWebSocketListener(
-        pipedOutputStream: PipedOutputStream,
-        pipeClosed: AtomicBoolean
-    ) : WebSocketListener() {
-
+    private inner class PersistentWebSocketListener : WebSocketListener() {
+        val binding = AzureStreamBinding()
         private val connectionDeferred = CompletableDeferred<Result<WebSocket>>()
 
-        @Volatile
-        private var currentPipedOutputStream: PipedOutputStream? = pipedOutputStream
-
-        @Volatile
-        private var currentPipeClosed: AtomicBoolean = pipeClosed
-
-        // ---- 流式状态（所有字段通过 streamLock 同步） ----
-
-        private val streamLock = Any()
-
-        /** 有序的 RequestId 列表，索引即 chunk 顺序 */
-        private var orderedRequestIds: List<String> = emptyList()
-
-        /** 当前活跃 chunk 的索引（其音频直接写管道） */
-        private var activeChunkIndex = 0
-
-        /** RequestId → 音频缓冲队列（仅非活跃 chunk 使用） */
-        private val audioBuffers = ConcurrentHashMap<String, ConcurrentLinkedQueue<ByteArray>>()
-
-        /** RequestId → 完成信号 */
-        private val chunkDeferreds = ConcurrentHashMap<String, CompletableDeferred<Result<Unit>>>()
-
-        /** 用于直接写管道的输出流引用（在 streamLock 内访问） */
-        private var streamingPipe: PipedOutputStream? = null
-
-        /** 是否处于流式会话中 */
-        @Volatile
-        private var inSession = false
-
-        /**
-         * 开始流式会话
-         * @param requestIds 有序的 RequestId 列表
-         * @param deferreds 对应的完成信号列表
-         * @param pipe 音频输出管道
-         */
-        fun beginStreamingSession(
-            requestIds: List<String>,
-            deferreds: List<CompletableDeferred<Result<Unit>>>,
-            pipe: PipedOutputStream
-        ) {
-            synchronized(streamLock) {
-                audioBuffers.clear()
-                chunkDeferreds.clear()
-                orderedRequestIds = requestIds
-                activeChunkIndex = 0
-                streamingPipe = pipe
-                inSession = true
-
-                for (i in requestIds.indices) {
-                    chunkDeferreds[requestIds[i]] = deferreds[i]
-                    // 非活跃 chunk 需要缓冲区；活跃 chunk 直接写管道不需要
-                    if (i > 0) {
-                        audioBuffers[requestIds[i]] = ConcurrentLinkedQueue()
-                    }
-                }
-            }
-        }
-
-        /**
-         * 结束流式会话，清理状态
-         */
-        fun endStreamingSession() {
-            synchronized(streamLock) {
-                inSession = false
-                orderedRequestIds = emptyList()
-                activeChunkIndex = 0
-                audioBuffers.clear()
-                chunkDeferreds.clear()
-                streamingPipe = null
-            }
-        }
-
-        fun attachPipe(pipedOutputStream: PipedOutputStream, pipeClosed: AtomicBoolean) {
-            currentPipedOutputStream = pipedOutputStream
-            currentPipeClosed = pipeClosed
-        }
-
-        fun detachPipe() {
-            currentPipedOutputStream = null
-        }
-
-        suspend fun awaitConnection(): WebSocket {
-            return connectionDeferred.await().getOrThrow()
-        }
+        suspend fun awaitConnection(): WebSocket = connectionDeferred.await().getOrThrow()
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            logDebug("WebSocket connected (persistent)")
             try {
                 sendConfigMessage(webSocket)
                 connectionDeferred.complete(Result.success(webSocket))
             } catch (e: Exception) {
-                connectionDeferred.complete(Result.failure(e))
+                disconnected(e)
             }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            val closed = currentPipeClosed
-            if (closed.get() || isCancelled) return
-
-            try {
-                val buffer = bytes.asByteBuffer()
-                if (buffer.remaining() < 2) return
-
-                val headerLength = (buffer.get().toInt() and 0xFF) shl 8 or (buffer.get().toInt() and 0xFF)
-                if (buffer.remaining() < headerLength) return
-
-                val headerBytes = ByteArray(headerLength)
-                buffer.get(headerBytes)
-                val headerStr = String(headerBytes, Charsets.UTF_8)
-
-                if (!headerStr.contains("Path:audio") && !headerStr.contains("Path: audio")) return
-                if (buffer.remaining() <= 0) return
-
-                val audioData = ByteArray(buffer.remaining())
-                buffer.get(audioData)
-
-                routeAudioData(headerStr, audioData)
-            } catch (e: Exception) {
-                if (!closed.get()) {
-                    logError("Error processing audio message", e)
-                    handleConnectionFailure(e)
-                }
-            }
-        }
-
-        /**
-         * 路由音频数据：活跃 chunk 直接写管道，其余缓冲
-         * 在 streamLock 内执行，保证与 turn.end 的提升操作互斥
-         */
-        private fun routeAudioData(headerStr: String, audioData: ByteArray) {
-            synchronized(streamLock) {
-                if (!inSession) {
-                    // 非会话模式（不应该发生，但安全回退）
-                    currentPipedOutputStream?.write(audioData)
-                    return
-                }
-
-                val requestId = extractRequestId(headerStr)
-
-                if (requestId != null && activeChunkIndex < orderedRequestIds.size
-                    && requestId == orderedRequestIds[activeChunkIndex]
-                ) {
-                    // 活跃 chunk → 直接写管道，零延迟
-                    streamingPipe?.write(audioData)
-                } else if (requestId != null) {
-                    // 非活跃 chunk → 缓冲
-                    audioBuffers[requestId]?.add(audioData)
-                } else {
-                    // RequestId 解析失败，直接写管道
-                    streamingPipe?.write(audioData)
-                }
-            }
+            dispatch(webSocket) { it.onAudio(bytes) }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            val closed = currentPipeClosed
-            if (closed.get() || isCancelled) return
+            dispatch(webSocket) { it.onText(text) }
+        }
 
+        private inline fun dispatch(webSocket: WebSocket, handle: (AzureStreamSession) -> Unit) {
+            val stream = binding.current ?: return
             try {
-                if (text.contains("Path:turn.end") || text.contains("Path: turn.end")) {
-                    val requestId = extractRequestIdFromText(text)
-                    handleTurnEnd(requestId)
-                }
+                handle(stream)
             } catch (e: Exception) {
-                logError("Error processing text message", e)
-            }
-        }
-
-        /**
-         * 处理 turn.end：完成当前 chunk，提升下一个 chunk 为活跃并立即 drain 其缓冲
-         * 全部在 streamLock 内完成，保证与 routeAudioData 互斥
-         */
-        private fun handleTurnEnd(requestId: String?) {
-            synchronized(streamLock) {
-                if (!inSession || orderedRequestIds.isEmpty()) {
-                    // 非会话模式，按旧逻辑处理
-                    if (requestId != null) {
-                        chunkDeferreds[requestId]?.complete(Result.success(Unit))
-                    }
-                    return
-                }
-
-                // 确定是哪个 chunk 完成了
-                val completedId = requestId
-                    ?: if (activeChunkIndex < orderedRequestIds.size) orderedRequestIds[activeChunkIndex] else null
-
-                if (completedId != null) {
-                    chunkDeferreds[completedId]?.complete(Result.success(Unit))
-                }
-
-                // 提升下一个 chunk 为活跃
-                activeChunkIndex++
-
-                if (activeChunkIndex < orderedRequestIds.size) {
-                    val nextId = orderedRequestIds[activeChunkIndex]
-                    val pipe = streamingPipe
-
-                    // 立即 drain 已缓冲的音频数据到管道
-                    if (pipe != null) {
-                        val queue = audioBuffers.remove(nextId)
-                        if (queue != null) {
-                            var data = queue.poll()
-                            while (data != null) {
-                                pipe.write(data)
-                                data = queue.poll()
-                            }
-                        }
-                    }
-                    // 从此刻起，nextId 的后续音频会在 routeAudioData 中直接写管道
+                // 管道已关闭时不能让等待 turn.end 的协程永久挂起。
+                if (binding.current === stream) {
+                    disconnected(e)
+                    webSocket.cancel()
                 }
             }
         }
 
-        /**
-         * 从消息头中提取 X-RequestId
-         */
-        private fun extractRequestId(headerStr: String): String? {
-            val prefix = "X-RequestId:"
-            val startIdx = headerStr.indexOf(prefix)
-            if (startIdx < 0) return null
-            val valueStart = startIdx + prefix.length
-            val endIdx = headerStr.indexOf('\r', valueStart).let {
-                if (it < 0) headerStr.indexOf('\n', valueStart) else it
-            }
-            return if (endIdx > valueStart) headerStr.substring(valueStart, endIdx).trim()
-            else headerStr.substring(valueStart).trim().takeIf { it.isNotEmpty() }
-        }
-
-        private fun extractRequestIdFromText(text: String): String? {
-            return extractRequestId(text)
+        private fun disconnected(cause: Throwable) {
+            binding.close(cause)
+            connectionDeferred.complete(Result.failure(cause))
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            logDebug("WebSocket closing: code=$code, reason=$reason")
-            markConnectionDead()
-            completeAllPending(code, reason, null)
+            disconnected(java.io.IOException("WebSocket closing: $code, $reason"))
+            webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            logDebug("WebSocket closed: code=$code, reason=$reason")
-            markConnectionDead()
-            completeAllPending(code, reason, null)
+            disconnected(java.io.IOException("WebSocket closed: $code, $reason"))
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            logError("WebSocket failure", if (t is Exception) t else Exception(t))
-            markConnectionDead()
-            handleConnectionFailure(t)
-        }
-
-        private fun markConnectionDead() {
-            isConnectionAlive = false
-        }
-
-        private fun handleConnectionFailure(t: Throwable) {
-            markConnectionDead()
-            currentPipeClosed.set(true)
-            try { currentPipedOutputStream?.close() } catch (_: Exception) {}
-
-            val exception = if (t is Exception) t else Exception(t)
-
-            if (!connectionDeferred.isCompleted) {
-                connectionDeferred.complete(Result.failure(exception))
-            }
-
-            for (deferred in chunkDeferreds.values) {
-                if (!deferred.isCompleted) {
-                    deferred.complete(Result.failure(exception))
-                }
-            }
-        }
-
-        private fun completeAllPending(code: Int?, reason: String?, t: Throwable?) {
-            currentPipeClosed.set(true)
-            try { currentPipedOutputStream?.close() } catch (_: Exception) {}
-
-            val exception = t ?: Exception("WebSocket closed with code: $code, reason: $reason")
-
-            if (!connectionDeferred.isCompleted) {
-                connectionDeferred.complete(Result.failure(if (exception is Exception) exception else Exception(exception)))
-            }
-
-            // P2-B3：会话进行中收到 onClosing(1000) 是服务端提前关闭（音频截断），
-            // 不能把未完成块标成功；仅在空闲期（无活动流式会话）的正常关闭按成功收尾
-            val sessionActive = synchronized(streamLock) { inSession }
-            for (deferred in chunkDeferreds.values) {
-                if (!deferred.isCompleted) {
-                    if (code == 1000 && !sessionActive) {
-                        deferred.complete(Result.success(Unit))
-                    } else {
-                        deferred.complete(Result.failure(if (exception is Exception) exception else Exception(exception)))
-                    }
-                }
-            }
+            disconnected(t)
         }
     }
 
@@ -872,7 +541,7 @@ class AzureProvider : AbstractTtsProvider() {
     ) {
         Mp3StreamDecoder.decodeMp3Stream(
             inputStream,
-            isCancelled = { isCancelled }
+            isCancelled = { !isSynthesisSessionActive(session) }
         ) { pcmBytes, sampleRate, channelCount ->
             if (!isSynthesisSessionActive(session)) return@decodeMp3Stream
             listener.onAudioAvailable(
@@ -893,7 +562,7 @@ class AzureProvider : AbstractTtsProvider() {
                 "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{" +
                 "\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}," +
                 "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}"
-        webSocket.send(configMessage)
+        check(webSocket.send(configMessage)) { "WebSocket 已关闭" }
     }
 
     /**
@@ -901,6 +570,7 @@ class AzureProvider : AbstractTtsProvider() {
      */
     private fun sendSsmlMessageWithId(
         webSocket: WebSocket,
+        session: Long,
         requestId: String,
         voice: String,
         rate: String,
@@ -910,7 +580,10 @@ class AzureProvider : AbstractTtsProvider() {
     ) {
         val ssml = mkssml(voice, rate, volume, pitch, text)
         val message = ssmlHeadersPlusData(requestId, dateToString(), ssml)
-        webSocket.send(message)
+        synchronized(this) {
+            if (!isSynthesisSessionActive(session)) throw CancellationException()
+            check(webSocket.send(message)) { "WebSocket 已关闭" }
+        }
     }
 
     // ==================== 供应商元数据 ====================
@@ -921,56 +594,88 @@ class AzureProvider : AbstractTtsProvider() {
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = if (config is AzureConfig && isVoiceIdCorrect(voiceId)) {
+    ): VoiceOutputCapability = if (config is AzureConfig && voiceId.isNotBlank()) {
         VoiceOutputCapability.Negotiated
     } else {
         VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
     }
 
-    override fun getSupportedLanguages(): Set<String> {
-        return SUPPORTED_LANGUAGES.toSet()
-    }
+    override fun discoveryFor(config: BaseProviderConfig?): TtsVoiceDiscovery = discovery
 
-    override fun getSupportedVoices(): List<Voice> {
-        val voices = mutableListOf<Voice>()
-        for (langCode in getSupportedLanguages()) {
-            val locale = Locale.forLanguageTag(langCode)
-            voices.add(
-                Voice(
-                    DEFAULT_VOICE,
-                    locale,
-                    Voice.QUALITY_NORMAL,
-                    Voice.LATENCY_NORMAL,
-                    true,
-                    emptySet()
-                )
-            )
+    private val discovery = object : TtsVoiceDiscovery {
+        override fun getDefaultLanguage() = createDefaultLanguage()
+
+        private val catalog by lazy { loadVoiceCatalog(R.xml.microsoft_tts_voices) }
+        private val languages by lazy {
+            catalog.voices.mapTo(linkedSetOf()) { TtsLanguages.languageCode(it.language) }
+                .ifEmpty { setOf("zho") }
         }
-        return voices
-    }
 
-    override fun getDefaultVoiceId(lang: String?, country: String?, variant: String?, currentVoiceId: String?): String {
-        return currentVoiceId ?: DEFAULT_VOICE
-    }
+        override fun getSupportedLanguages(): Set<String> = languages
 
-    override fun isVoiceIdCorrect(voiceId: String?): Boolean {
-        return !voiceId.isNullOrBlank()
+        private val systemVoicesCache: List<Voice> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            if (catalog.voices.isEmpty()) {
+                listOf(
+                    Voice(
+                        DEFAULT_VOICE,
+                        Locale.SIMPLIFIED_CHINESE,
+                        Voice.QUALITY_NORMAL,
+                        Voice.LATENCY_NORMAL,
+                        true,
+                        emptySet()
+                    )
+                )
+            } else {
+                catalog.voices.map { entry ->
+                    val locale = Locale.forLanguageTag(entry.language)
+                    Voice(
+                        entry.voiceId,
+                        locale,
+                        Voice.QUALITY_NORMAL,
+                        Voice.LATENCY_NORMAL,
+                        true,
+                        emptySet()
+                    )
+                }
+            }
+        }
+
+        override fun getSupportedVoices(): List<Voice> = systemVoicesCache
+
+        /**
+         * 返回必须存在于 [getSupportedVoices] 中的默认声音名：
+         * 优先同语种的当前音色，再按目录顺序回退。查询不需实例化 Android Voice。
+         */
+        override fun getDefaultVoiceId(lang: String?, country: String?, variant: String?, currentVoiceId: String?): String {
+            val current = extractRealVoiceName(currentVoiceId)?.trim()?.let { catalog[it] }
+            val language = lang?.let(TtsLanguages::languageCode)
+            if (language in languages) {
+                if (current != null && TtsLanguages.languageCode(current.language) == language) return current.voiceId
+                catalog.voices.firstOrNull { TtsLanguages.languageCode(it.language) == language }
+                    ?.let { return it.voiceId }
+            }
+            return current?.voiceId ?: catalog.ids.firstOrNull() ?: DEFAULT_VOICE
+        }
+
+        override fun isVoiceIdCorrect(voiceId: String?): Boolean {
+            return voiceId != null && (catalog[voiceId] != null || (catalog.voices.isEmpty() && voiceId == DEFAULT_VOICE))
+        }
     }
 
     // ==================== 生命周期管理 ====================
 
+    @Synchronized
     override fun stop() {
         logInfo("Stopping synthesis")
-        isCancelled = true
         // 作废当前会话代际：停止后到达的残留回调被出口校验静默丢弃（P1-15）
         invalidateSynthesisSession()
         synthesisJob?.cancel()
         synthesisJob = null
     }
 
+    @Synchronized
     override fun release() {
         logInfo("Releasing provider")
-        isCancelled = true
         invalidateSynthesisSession()
         // 先取消在飞作业再关闭连接：合成协程可能挂起在 connectionMutex 上等待握手，
         // 取消使其立即释放锁，避免释放路径被阻塞到连接超时
@@ -988,16 +693,7 @@ class AzureProvider : AbstractTtsProvider() {
         // 此处锁等待有界，不构成 P2-B13 所避免的关闭帧等待
         runBlocking {
             connectionMutex.withLock {
-                try {
-                    persistentWebSocket?.close(1000, "Provider released")
-                } catch (_: Exception) {
-                    // 释放阶段连接关闭失败可忽略
-                }
-                persistentWebSocket = null
-                persistentListener = null
-                isConnectionAlive = false
-                idleTimeoutJob?.cancel()
-                idleTimeoutJob = null
+                closeConnectionInternal()
             }
         }
         client.connectionPool.evictAll()

@@ -82,6 +82,17 @@ object ImmersiveReadingRuntimeValidator {
             }
             return Result(staticIssues + ImmersiveReadingIssue(code, profile.id), null)
         }
+        // 配置字段校验与服务层预检同口径：非法端点/非数字 AppID/残缺代理等
+        // 必须在启动前拦住，否则界面校验通过后运行期才失败
+        if (provider.validateConfig(config) != null) {
+            return Result(
+                staticIssues + ImmersiveReadingIssue(
+                    ImmersiveReadingIssueCode.PROVIDER_NOT_CONFIGURED,
+                    profile.id,
+                ),
+                null,
+            )
+        }
 
         val issues = staticIssues.toMutableList()
         var negotiated = false

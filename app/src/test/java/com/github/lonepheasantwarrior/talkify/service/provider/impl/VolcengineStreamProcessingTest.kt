@@ -88,6 +88,28 @@ class VolcengineStreamProcessingTest {
     }
 
     @Test
+    fun `invalid frames and abnormal final cannot be masked by a valid close`() = runBlocking {
+        val provider = VolcengineProvider(Dispatchers.Unconfined)
+        val close = """{"event":"final","reason":"TTS_STREAM_FINAL_REASON_CLOSED"}"""
+        try {
+            for (bad in listOf(
+                "not-json", "{}", """{"event":"audio","audio":"!"}""",
+                """{"event":"final","reason":"failed"}""",
+                """{"event":"final","is_final":false,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}""",
+            )) {
+                val listener = RecordingListener()
+                val body = """{"event":"audio","audio":"AQI="}""" + "\n$bad\n$close"
+                assertFalse(provider.processStreamResponse(
+                    responseWithBody(body), 0, VolcengineConfig(apiKey = "k"), SynthesisParams(), listener,
+                ))
+                assertEquals(listOf<Byte>(1, 2), listener.audioChunks.single().toList())
+            }
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test
     fun `final event without audio returns true`() = runBlocking {
         val provider = VolcengineProvider(Dispatchers.Unconfined)
         val listener = RecordingListener()

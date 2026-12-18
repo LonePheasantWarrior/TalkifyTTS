@@ -210,8 +210,8 @@ class TencentCloudProviderTest {
 
         assertEquals("secret-id", session.credential.secretId)
         assertEquals(2, listener.audioChunks.size)
-        assertEquals(listOf<Byte>(1, 2, 3), listener.audioChunks[0].data.toList())
-        assertEquals(listOf<Byte>(4, 5), listener.audioChunks[1].data.toList())
+        assertEquals(listOf<Byte>(1, 2), listener.audioChunks[0].data.toList())
+        assertEquals(listOf<Byte>(3, 4), listener.audioChunks[1].data.toList())
         assertEquals(1, listener.audioChunks[0].channelCount)
 
         provider.release()
@@ -221,7 +221,10 @@ class TencentCloudProviderTest {
     fun `voice override is applied to request`() {
         val factory = FakeFactory()
         factory.configure = { session ->
-            session.onStop = { session.callbacks.onSynthesisEnd() }
+            session.onStop = {
+                session.callbacks.onAudioData(byteArrayOf(1, 2))
+                session.callbacks.onSynthesisEnd()
+            }
         }
         val provider = TencentCloudProvider(factory, 1000)
         val listener = RecordingListener()
@@ -244,7 +247,10 @@ class TencentCloudProviderTest {
         val factory = FakeFactory()
         factory.configure = { session ->
             session.onStart = { session.callbacks.onSynthesisStart() }
-            session.onStop = { session.callbacks.onSynthesisEnd() }
+            session.onStop = {
+                session.callbacks.onAudioData(byteArrayOf(1, 2))
+                session.callbacks.onSynthesisEnd()
+            }
         }
         val provider = TencentCloudProvider(factory, 1000)
         val listener = RecordingListener()
@@ -348,6 +354,66 @@ class TencentCloudProviderTest {
         assertEquals(0, listener.completedCount.get())
         assertFalse(listener.terminalLatch.await(150, TimeUnit.MILLISECONDS))
         provider.release()
+    }
+
+    @Test
+    fun `late audio cannot turn an empty stream into success`() {
+        val factory = FakeFactory()
+        factory.configure = { session ->
+            session.onStart = { session.callbacks.onSynthesisStart() }
+            session.onStop = {
+                session.callbacks.onSynthesisEnd()
+                // 终态之后 SDK 仍可能派发残留音频帧：不得越过已完成终态
+                session.callbacks.onAudioData(byteArrayOf(1, 2))
+            }
+        }
+        val provider = TencentCloudProvider(factory, 1000)
+        val listener = RecordingListener()
+
+        provider.synthesize("你好。", SynthesisParams(), config, listener)
+
+        assertTrue(listener.awaitTerminal())
+        assertEquals(0, listener.completedCount.get())
+        assertEquals(1, listener.errors.size)
+        assertTrue(listener.audioChunks.isEmpty())
+        provider.release()
+    }
+
+    @Test
+    fun `replacement interrupts a blocked handshake and ignores old callbacks`() {
+        val factory = FakeFactory()
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        factory.configure = { session ->
+            if (factory.sessions.isEmpty()) {
+                session.onStart = {
+                    entered.countDown()
+                    unblock.await(10, TimeUnit.SECONDS)
+                }
+            } else {
+                session.onStop = {
+                    session.callbacks.onAudioData(byteArrayOf(1, 2))
+                    session.callbacks.onSynthesisEnd()
+                }
+            }
+        }
+        val provider = TencentCloudProvider(factory, 30000)
+        val first = RecordingListener()
+        val second = RecordingListener()
+        try {
+            provider.synthesize("旧", SynthesisParams(), config, first)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            provider.synthesize("新", SynthesisParams(), config, second)
+            assertTrue(second.awaitTerminal())
+            factory.sessions.first().callbacks.onSynthesisFail(50000, "late")
+            assertTrue(first.errors.isEmpty())
+            assertEquals(0, first.completedCount.get())
+            assertEquals(1, second.startedCount.get())
+            assertEquals(1, second.completedCount.get())
+        } finally {
+            unblock.countDown()
+            provider.release()
+        }
     }
 
     @Test

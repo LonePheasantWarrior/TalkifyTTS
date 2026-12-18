@@ -172,6 +172,12 @@ class NuiStreamTtsEngineTest {
             null,
             null,
         )
+        // NativeNui 通过当前回调转交旧 sessionId，不能只依赖回调闭包捕获的 token。
+        fake.startCallback!!.onStreamInputTtsEventCallback(
+            INativeStreamInputTtsCallback.StreamInputTtsEvent.STREAM_INPUT_TTS_EVENT_TASK_FAILED,
+            "task-1", "s1", 240080, "old session", null, null,
+        )
+        assertTrue(callbacks.events.isEmpty())
         // 新任务仍可继续发送
         assertEquals(0, engine.send(2L, "still alive"))
         assertEquals(listOf("still alive"), fake.sentTexts.toList())

@@ -26,6 +26,7 @@ import com.github.lonepheasantwarrior.talkify.domain.immersive.ParsedReading
 import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingUpdateResult
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
@@ -37,6 +38,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import com.github.lonepheasantwarrior.talkify.domain.immersive.AnalyzedSegment
 import com.github.lonepheasantwarrior.talkify.domain.immersive.SpeechPlanBuilder
 import com.github.lonepheasantwarrior.talkify.domain.immersive.Casting
@@ -221,16 +223,6 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
             it.copy(voices = it.voices + (providerId to current.copy(loading = true)))
         }
         val provider = TtsProviderRegistry.getProvider(providerId)
-        val voices = try {
-            val repository = TtsProviderFactory.createVoiceRepository(providerId, app)
-            if (provider == null || repository == null) mutableListOf()
-            else repository.getVoicesForProvider(provider).filterTo(mutableListOf()) { it.voiceId.isNotBlank() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            TtsLogger.e("Failed to load voices for $providerId", e, logTag)
-            mutableListOf<VoiceInfo>()
-        }
         val providerConfig = try {
             TtsProviderFactory.createConfigRepository(providerId, app)?.getConfig(providerId)
         } catch (e: CancellationException) {
@@ -238,6 +230,17 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
         } catch (e: Exception) {
             TtsLogger.e("Failed to load voice preferences for $providerId", e, logTag)
             null
+        }
+        val voices = try {
+            val repository = TtsProviderFactory.createVoiceRepository(providerId, app)
+            if (provider == null || repository == null) mutableListOf()
+            else repository.voicesFor(provider, providerConfig?.modelId.orEmpty())
+                .filterTo(mutableListOf()) { it.voiceId.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TtsLogger.e("Failed to load voices for $providerId", e, logTag)
+            mutableListOf<VoiceInfo>()
         }
         if (providerConfig is OpenAIConfig) {
             val custom = providerConfig.customVoiceId.trim()
@@ -811,6 +814,9 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 stopPreview()
                 return@launch
             }
+            // loadPreviewConfig 返回与建播放器之间取消可能刚到达：协作式取消须显式检查，
+            // 否则 stopPreview 已执行却仍会创建播放器并开始合成
+            ensureActive()
             val player = previewPlayer ?: ImmersiveReadingPreviewPlayer().also { created ->
                 created.setStateListener { stateCode, message ->
                     _uiState.update {
@@ -884,6 +890,7 @@ class ImmersiveReadingViewModel(application: Application) : AndroidViewModel(app
                 stopVoicePreview()
                 return@launch
             }
+            ensureActive()
             val player = TtsPreviewPlayer(providerId)
             voicePreviewPlayer = player
             player.setStateListener { state, _ ->

@@ -15,7 +15,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.modelId
  * @param speechRate 语速，范围 [0, 200]，100 为默认值（正常语速），值越大语速越快
  * @param volume 音量，范围 [0.0, 1.0]，1.0 为默认值（最大音量）
  * @param audioFormat 音频格式（如 AudioFormat.ENCODING_PCM_16BIT）
- * @param language 语言类型（如 "Chinese", "English" 等，null 表示使用供应商默认值）
+ * @param language Android 请求语言标签（如 zh-HK、zho-HKG、eng；null 表示使用供应商默认值）
  * @param voiceOverride 请求级音色覆盖：null 表示既有单音色解析逻辑；非空表示本段
  *   必须使用指定声音，不得读取或修改持久配置。沉浸式朗读计划逐段设置该值。
  */
@@ -154,10 +154,10 @@ interface TtsVoiceDiscovery {
     /** 获取供应商支持的声音 */
     fun getSupportedVoices(): List<Voice>
 
-    /** 获取供应商的默认声音 ID */
+    /** 获取 Android 发现列表中的默认 Voice 名称，区别于合成接口使用的原始音色 ID */
     fun getDefaultVoiceId(lang: String?, country: String?, variant: String?, currentVoiceId: String?): String
 
-    /** 检查供应商是否支持目标声音 ID（声音 ID 是否合法） */
+    /** 校验 Android 声音名称；自定义音色的请求能力由 getVoiceOutputCapability 判定 */
     fun isVoiceIdCorrect(voiceId: String?): Boolean
 }
 
@@ -199,7 +199,10 @@ interface TtsProviderDefinition {
  * 新调用方应按需依赖窄接口（[TtsSynthesisCapability] / [TtsVoiceDiscovery] /
  * [TtsProviderDefinition]），而不是继续往这个门面上堆方法。
  */
-interface TtsProviderApi : TtsSynthesisCapability, TtsVoiceDiscovery, TtsProviderDefinition
+interface TtsProviderApi : TtsSynthesisCapability, TtsProviderDefinition {
+    /** 唯一发现入口；只读视图与请求配置绑定，不能修改共享供应商状态。 */
+    fun discoveryFor(config: BaseProviderConfig?): TtsVoiceDiscovery
+}
 
 /**
  * 具体音色的输出能力。固定格式预检，显式支持流式协商的供应商则以真实 PCM 首包为准。
@@ -226,10 +229,14 @@ enum class VoiceCapabilityReason {
     PROVIDER_UNSUPPORTED,
 }
 
+/** 流式音频消费者可能阻塞等待播放器，不能占用主线程或 CPU 解码线程池。 */
+internal val synthesisCallbackDispatcher = kotlinx.coroutines.Dispatchers.IO
+
 /**
  * TTS 合成结果监听器
  *
- * 用于接收语音合成的结果状态和音频数据
+ * 同一请求顺序交付，不能假设主线程或固定线程。网络流在后台派发；
+ * 入口校验失败、空文本等无流结果可同步返回。UI 更新由消费端切换至主线程。
  */
 interface TtsSynthesisListener {
 

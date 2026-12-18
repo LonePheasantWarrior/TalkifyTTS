@@ -4,6 +4,31 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /**
+ * 归一 Android / 供应商语言标签为基础语种子标签（小写）。
+ *
+ * 系统 TTS 请求带地区后缀（如 `zh-CN`、`en-US`、`zho_CN`），按语言选默认音色
+ * 的映射必须只看基础语种，否则 `en-US` 会落空回退中文默认音色。
+ */
+internal fun baseLanguageTag(language: String?): String? {
+    val normalized = language?.trim()?.lowercase(java.util.Locale.ROOT) ?: return null
+    return normalized.substringBefore('-').substringBefore('_').ifEmpty { null }
+}
+
+/** 同时兼容 Android 三字母地区码和带脚本标签的 BCP-47 请求。 */
+internal fun isCantoneseTag(language: String): Boolean {
+    val tag = language.trim().lowercase(java.util.Locale.ROOT).replace('_', '-')
+    return when (tag.substringBefore('-')) {
+        "yue" -> true
+        "zh", "zho", "chi", "cmn" -> {
+            val region = tag.substringAfter('-', "").removePrefix("hant-").removePrefix("hans-")
+                .substringBefore('-')
+            region == "hk" || region == "hkg" || region == "mo" || region == "mac" || region == "yue"
+        }
+        else -> false
+    }
+}
+
+/**
  * Android TTS 合成参数到各供应商 API 参数的映射。
  *
  * Android 侧参数范围：
@@ -223,18 +248,10 @@ internal object AliyunParamMapper {
             "zho", "chi", "cmn" -> "zh"
             else -> rawBase
         }
-        val rawRegion = normalized.substringAfter('-', "").substringBefore('-')
-        val region = normalizeRegion(rawRegion)
-        val canonical = if (region.isEmpty()) base else "$base-$region"
-        // 粤语：ISO 639-3 yue 或常见地区标签 zh-HK / zh-MO（兼容 zho-HKG / zho-MAC）
-        if (base == "yue" || canonical == "zh-hk" || canonical.startsWith("zh-hk-") ||
-            canonical == "zh-mo" || canonical.startsWith("zh-mo-")
-        ) {
-            return "zh-yue"
-        }
-        // 其余方言代号原样透传（按完整代号或 "-" 边界匹配，避免 zh-sh 误伤 zh-shan）
-        DIALECT_HINTS.firstOrNull { canonical == it || canonical.startsWith("$it-") }?.let { dialect ->
-            return dialect
+        if (isCantoneseTag(normalized)) return "zh-yue"
+        if (base == "zh") {
+            val dialect = "zh-" + normalized.substringAfter('-', "").substringBefore('-')
+            if (dialect in DIALECT_HINTS) return dialect
         }
         return when (base) {
             "zh" -> "zh"
@@ -255,15 +272,6 @@ internal object AliyunParamMapper {
             "ar", "ara" -> "ar"
             else -> null
         }
-    }
-
-    /** 地区代码归一：兼容 ISO 3166-1 alpha-3（Android 偶尔会传 CHN/HKG/MAC） */
-    private fun normalizeRegion(region: String): String = when (region) {
-        "chn", "cn" -> "cn"
-        "hkg", "hk" -> "hk"
-        "mac", "mo" -> "mo"
-        "twn", "tw" -> "tw"
-        else -> region
     }
 
     private fun roundTo2(value: Float): Float = (value * 100f).roundToInt() / 100f

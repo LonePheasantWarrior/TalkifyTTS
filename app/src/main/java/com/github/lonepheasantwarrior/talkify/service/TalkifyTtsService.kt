@@ -280,7 +280,9 @@ class TalkifyTtsService : TextToSpeechService() {
         val provider: TtsProviderApi,
         val config: BaseProviderConfig?,
         val profile: ReadingProfile?,
-    )
+    ) {
+        val discovery get() = provider.discoveryFor(config)
+    }
 
     private fun notifyFallbackOnce(fallback: TtsRoutingPolicy.Fallback) {
         val key = "fallback_${fallback.reason.name}"
@@ -320,7 +322,7 @@ class TalkifyTtsService : TextToSpeechService() {
     private fun isLanguageSupported(lang: String): Boolean {
         var supported = false
         withDiscoveryTarget { target ->
-            supported = target.provider.getSupportedLanguages().contains(TtsLanguages.languageCode(lang))
+            supported = target.discovery.getSupportedLanguages().contains(TtsLanguages.languageCode(lang))
         }
         return supported
     }
@@ -385,7 +387,7 @@ class TalkifyTtsService : TextToSpeechService() {
         withDiscoveryTarget { target ->
             val config = target.config
             if (config != null && target.provider.isConfigured(config)) {
-                result = target.provider.getDefaultLanguage()
+                result = target.discovery.getDefaultLanguage()
             }
         }
         return result
@@ -394,7 +396,7 @@ class TalkifyTtsService : TextToSpeechService() {
     override fun onGetVoices(): List<Voice> {
         var voices: List<Voice> = emptyList()
         withDiscoveryTarget { target ->
-            voices = target.provider.getSupportedVoices()
+            voices = target.discovery.getSupportedVoices()
         }
         return voices
     }
@@ -404,12 +406,13 @@ class TalkifyTtsService : TextToSpeechService() {
         country: String?,
         variant: String?,
     ): String? {
+        val languageCode = lang?.let(TtsLanguages::languageCode) ?: return null
         var voiceName: String? = null
         withDiscoveryTarget { target ->
             val currentVoiceId = target.profile?.narratorVoice?.voiceId
                 ?: target.config?.voiceId?.takeIf { it.isNotBlank() }
-            voiceName = target.provider.getDefaultVoiceId(
-                lang?.let(TtsLanguages::languageCode), country, variant, currentVoiceId
+            voiceName = target.discovery.getDefaultVoiceId(
+                languageCode, country, variant, currentVoiceId
             )
         }
         return voiceName
@@ -418,7 +421,7 @@ class TalkifyTtsService : TextToSpeechService() {
     private fun isVoiceIdCorrect(voiceId: String?): Int {
         var correct = false
         withDiscoveryTarget { target ->
-            correct = target.provider.isVoiceIdCorrect(voiceId)
+            correct = target.discovery.isVoiceIdCorrect(voiceId)
         }
         return if (correct) TextToSpeech.SUCCESS else TextToSpeech.ERROR
     }
@@ -555,9 +558,10 @@ class TalkifyTtsService : TextToSpeechService() {
                 // 沉浸式朗读没有单一“生效音色”；不伪装成某个角色声音
                 TelemetryIds.immersiveReadingVoice()
             } else {
+                val discovery = providerInstance.discoveryFor(config)
                 TelemetryIds.voice(
                     providerInstance.getEffectiveVoiceId(config),
-                    providerInstance::isVoiceIdCorrect,
+                    discovery::isVoiceIdCorrect,
                 )
             }
             attempt.updateMetadata(model, voice)

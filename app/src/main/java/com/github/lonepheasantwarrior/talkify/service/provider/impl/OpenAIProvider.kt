@@ -88,7 +88,7 @@ class OpenAIProvider : HttpStreamingTtsProvider() {
     override val fallbackVoiceId: String = FALLBACK_VOICE_ID
 
     override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.openai_tts_voices)
+        loadVoiceCatalog(R.xml.openai_tts_voices).ids
     }
 
     override fun getProviderId(): String = ProviderIds.OpenAI.providerId
@@ -222,7 +222,7 @@ class OpenAIProvider : HttpStreamingTtsProvider() {
         try {
             body.byteStream().use { input ->
                 val buffer = ByteArray(READ_BUFFER_SIZE_BYTES)
-                while (!isCancelled) {
+                while (listener.isStreamSessionActive()) {
                     val read = input.read(buffer)
                     if (read == -1) break
                     if (read == 0) continue

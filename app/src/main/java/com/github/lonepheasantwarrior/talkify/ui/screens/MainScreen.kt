@@ -85,6 +85,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
@@ -291,19 +292,20 @@ fun MainScreen(
     // 本地模型下载确认对话框状态
     var pendingLocalModelConfig by remember { mutableStateOf<LocalModelConfig?>(null) }
 
-    LaunchedEffect(currentProvider) {
-        savedConfig = getConfigRepository(currentProvider.id).getConfig(currentProvider.id)
-        val voices = getVoiceRepository(currentProvider.id).getVoicesForProvider(currentProvider)
+    LaunchedEffect(currentProvider, configVersion) {
+        val freshConfig = getConfigRepository(currentProvider.id).getConfig(currentProvider.id)
+        savedConfig = freshConfig
+        val voices = getVoiceRepository(currentProvider.id)
+            .voicesFor(currentProvider, freshConfig.modelId)
         availableVoices = voices
-        selectedVoice = availableVoices.find { it.voiceId == savedConfig.voiceId } ?: voices.firstOrNull()
+        selectedVoice = voices.find { it.voiceId == freshConfig.voiceId } ?: voices.firstOrNull()
     }
 
     // 根据用户自定义模型 ID 计算当前供应商的展示信息（模型名称自适应）
     val displayProvider = remember(savedConfig, currentProvider, configVersion) {
         val effectiveModelId = savedConfig.modelId.ifBlank {
             // 用户未自定义模型 ID 时，使用供应商默认模型 ID（若支持），否则保持原始展示
-            val provider = TtsProviderFactory.createProvider(currentProvider.id)
-            provider?.getDefaultModelId()?.ifBlank { currentProvider.subtitle } ?: currentProvider.subtitle
+            defaultModelIdOf(currentProvider.id).ifBlank { currentProvider.subtitle }
         }
         currentProvider.copy(subtitle = effectiveModelId)
     }
@@ -313,8 +315,7 @@ fun MainScreen(
         availableProviders.map { provider ->
             val config = getConfigRepository(provider.id).getConfig(provider.id)
             val effectiveModelId = config.modelId.ifBlank {
-                val p = TtsProviderFactory.createProvider(provider.id)
-                p?.getDefaultModelId()?.ifBlank { provider.subtitle } ?: provider.subtitle
+                defaultModelIdOf(provider.id).ifBlank { provider.subtitle }
             }
             provider.copy(subtitle = effectiveModelId)
         }
@@ -1042,3 +1043,7 @@ fun AboutPageHintBanner(
         }
     }
 }
+
+/** 供应商默认模型 ID 直接取自静态元数据，不为展示创建临时 Provider 实例 */
+private fun defaultModelIdOf(providerId: String): String =
+    ProviderIds.entries.firstOrNull { it.providerId == providerId }?.defaultModelId.orEmpty()
