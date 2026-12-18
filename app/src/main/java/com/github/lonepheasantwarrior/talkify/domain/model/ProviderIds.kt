@@ -30,7 +30,7 @@ sealed class ProviderIds {
 
         /** 流式文本语音合成由音色 ID 决定模型，无独立模型字段 */
         override val defaultModelId: String = ""
-        override val subtitle: String = "流式文本语音合成"
+        override val subtitle: String = "语音合成"
         override val provider: String = "腾讯云"
     }
 
