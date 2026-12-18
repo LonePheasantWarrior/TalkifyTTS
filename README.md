@@ -78,7 +78,7 @@
 - **分层清晰**：MVVM + Clean Architecture，`domain / service / infrastructure / ui` 单向依赖；云端供应商与本地引擎统一封装为标准 `TextToSpeechService`，扩展新供应商无需改动调用方。
 - **现代技术栈**：Kotlin 2.5 · Jetpack Compose + Material 3 · OkHttp 4.12 · DataStore · sherpa-onnx 1.13.1（静态链接 ONNX Runtime）。
 - **稳定可靠**：长文本分块流式合成与预取、前台服务保活、统一的系统通知与应用内提示体系、完整的权限与启动引导。
-- **质量保障**：616 项纯 JVM 单元测试覆盖解析、存储、通知与合成链路；R8 混淆与资源压缩；发布前执行 16 KB 原生库页对齐检查；CI 自动构建并发布多 ABI APK。
+- **质量保障**：R8 混淆与资源压缩；16 KB 原生库页对齐检查。
 - **兼容范围**：Android 7.0（API 24）至 Android 17（API 37）。
 
 ## 文档
