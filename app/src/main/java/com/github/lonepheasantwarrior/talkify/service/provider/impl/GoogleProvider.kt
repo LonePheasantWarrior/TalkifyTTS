@@ -37,7 +37,7 @@ import org.json.JSONObject
  * - [GoogleGenerateContentApi]：`POST /v1beta/models/{model}:streamGenerateContent?alt=sse`
  *
  * 音频输出：两套规范均显式指定 headerless raw PCM 16bit 小端 24kHz 单声道
- * （与 [AudioConfig.GEMINI_TTS] 一致），与系统 TTS 管道零转换对接。
+ * （与 [AudioConfig.PCM_16BIT_24K_MONO] 一致），与系统 TTS 管道零转换对接。
  *
  * 风格控制：`text` 为逐字稿，语体/情感/语速等持续风格通过 `speech_metadata.style`
  * 自然语言描述（对应配置项"风格指令"）；系统语速明显偏离默认时自动附加
@@ -51,7 +51,6 @@ import org.json.JSONObject
  * 供应商 ID：google
  * 供应商：Google
  * API 模型：gemini-3.8-flash-lite-tts
- * API 文档：doc/provider/google-tts-generateContentAPI.md（generateContent 规范）
  */
 class GoogleProvider : HttpStreamingTtsProvider() {
 
@@ -86,12 +85,12 @@ class GoogleProvider : HttpStreamingTtsProvider() {
 
     override fun getDefaultModelId(): String = ProviderIds.Google.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.GEMINI_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.GEMINI_TTS)
+    ): VoiceOutputCapability = knownPcmCapability(config, voiceId)
 
     override fun validateConfig(config: BaseProviderConfig): String? {
         if (config !is GoogleConfig) {
@@ -138,7 +137,7 @@ class GoogleProvider : HttpStreamingTtsProvider() {
             text = text,
             voiceId = voiceId,
             style = style,
-            sampleRate = getAudioConfig().sampleRate
+            sampleRate = defaultAudioConfig.sampleRate
         )
 
         val body = requestBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType())

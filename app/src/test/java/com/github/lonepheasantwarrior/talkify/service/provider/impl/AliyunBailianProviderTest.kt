@@ -5,6 +5,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
+import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -489,8 +490,41 @@ class AliyunBailianProviderTest {
     }
 
     @Test
+    fun `complete event with non zero code reports error instead of success`() {
+        val engine = RecordingEngine()
+        engine.onStart = { call ->
+            call.callbacks.onEvent(AliyunStreamEvent.SYNTHESIS_COMPLETE, 144008, "stream broken", null, null)
+            0
+        }
+        val provider = newProvider(engine)
+        val listener = RecordingListener()
+
+        provider.synthesize("你好", SynthesisParams(), config, listener)
+
+        assertTrue(listener.awaitTerminal())
+        assertEquals(listOf("网络连接失败，请检查网络连接"), listener.errors.toList())
+        assertEquals(0, listener.completedCount.get())
+        assertEquals(1, engine.cancels.size)
+        assertEquals(0, engine.completes.size)
+        provider.release()
+    }
+
+    @Test
+    fun `capability accepts non builtin custom voice with fixed pcm format`() {
+        val provider = newProvider(RecordingEngine())
+        val capability = provider.getVoiceOutputCapability(config, "custom-clone-voice")
+        assertTrue(capability is VoiceOutputCapability.Known)
+        assertEquals(AudioConfig.PCM_16BIT_24K_MONO, (capability as VoiceOutputCapability.Known).audioConfig)
+        assertTrue(
+            provider.getVoiceOutputCapability(config, " ")
+                is VoiceOutputCapability.Unsupported
+        )
+        provider.release()
+    }
+
+    @Test
     fun `parameters omit language hints when language is auto or unknown`() {
-        val audioConfig = AudioConfig.QWEN_AUDIO_TTS
+        val audioConfig = AudioConfig.PCM_16BIT_24K_MONO
         val auto = AliyunBailianRequestBuilder.buildParameters(
             "qwen-audio-3.1-tts-flash",
             "longanhuan_v3.1",

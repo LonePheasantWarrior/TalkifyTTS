@@ -5,6 +5,8 @@ import com.github.lonepheasantwarrior.talkify.TalkifyAppHolder
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceSampleRateParser
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlEntry
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlParser
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
@@ -25,7 +27,6 @@ import com.tencent.cloud.stream.tts.core.exception.SynthesizerException
 import com.tencent.cloud.stream.tts.core.ws.Credential
 import com.tencent.cloud.stream.tts.core.ws.SpeechClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,11 +35,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 腾讯云语音合成供应商实现
@@ -79,7 +78,10 @@ class TencentCloudProvider internal constructor(
         /** 会话空闲超时：握手或等待回调/音频超过该时长未刷新活动时间视为协议挂起 */
         internal const val SESSION_IDLE_TIMEOUT_MS = 30_000L
 
-        internal const val TIMEOUT_ERROR_MESSAGE = "语音合成失败: 合成超时，请检查网络连接"
+        /** 音色 XML 缺失 sampleRate 或未知音色时的兜底采样率（与 SDK 默认采样率一致） */
+        internal const val DEFAULT_SAMPLE_RATE = 16_000
+
+        internal const val TIMEOUT_ERROR_MESSAGE = "语音合成超时，请检查网络连接"
     }
 
     private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -97,8 +99,13 @@ class TencentCloudProvider internal constructor(
     @Volatile
     private var currentSynthesizer: TencentSynthesizer? = null
 
+    /** 音色 XML 只解析一次：provider 的音色列表与采样率映射共用同一份条目 */
+    private val voiceEntries: List<VoiceXmlEntry> by lazy {
+        loadVoiceEntriesFromResource()
+    }
+
     override val voiceIds: List<String> by lazy {
-        loadVoiceIdsFromXml(R.xml.tencent_tts_voices)
+        voiceEntries.map { it.id }
     }
 
     override val fallbackVoiceId: String = DEFAULT_VOICE_ID.toString()
@@ -111,7 +118,39 @@ class TencentCloudProvider internal constructor(
         "secret_key" to R.string.tencent_secret_key_label
     )
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.TENCENT_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_16K_MONO
+
+    /**
+     * 腾讯云音色的采样率由 XML 的 "8k/16k/24k" 档位决定；请求级 [voiceId] 优先于
+     * [config] 中配置的音色，未知/自定义数字音色回落 SDK 默认 16 kHz。
+     */
+    override fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String?): AudioConfig {
+        val configured = extractRealVoiceName((config as? TencentCloudConfig)?.voiceId)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val requested = extractRealVoiceName(voiceId)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: configured
+            ?: voiceIds.firstOrNull()
+            ?: DEFAULT_VOICE_ID.toString()
+        val numericVoiceId = requested.toIntOrNull()?.toString() ?: DEFAULT_VOICE_ID.toString()
+        return AudioConfig.createStandard(sampleRate = getSampleRateForVoice(numericVoiceId))
+    }
+
+    override fun validateConfig(config: BaseProviderConfig): String? {
+        val tencentConfig = config as? TencentCloudConfig
+            ?: return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        if (tencentConfig.appId.isBlank() ||
+            tencentConfig.secretId.isBlank() ||
+            tencentConfig.secretKey.isBlank()
+        ) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        }
+        // SDK 内部以 Integer.valueOf(appId) 解析 AppId，非纯数字会直接抛 NumberFormatException
+        if (tencentConfig.appId.trim().toIntOrNull() == null) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED, "App ID 必须为纯数字")
+        }
+        return null
+    }
 
     /**
      * 腾讯云音色的采样率由 XML 的 "8k/16k/24k" 档位决定；沉浸式朗读要求所有选中
@@ -121,56 +160,37 @@ class TencentCloudProvider internal constructor(
         config: BaseProviderConfig,
         voiceId: String,
     ): VoiceOutputCapability {
-        val realVoiceId = extractRealVoiceName(voiceId) ?: voiceId
-        if (realVoiceId.isBlank() || !isVoiceIdCorrect(realVoiceId)) {
-            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
-        }
+        val numericVoiceId = extractRealVoiceName(voiceId)?.trim()?.toIntOrNull()
+            ?: return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+        // 输出固定 PCM 16-bit 单声道；复刻/自定义音色同样支持请求级覆盖，采样率按音色元数据兜底
         return VoiceOutputCapability.Known(
-            AudioConfig.createStandard(sampleRate = getSampleRateForVoice(realVoiceId))
+            resolveAudioConfig(config, numericVoiceId.toString())
         )
     }
 
     private val voiceSampleRateMap: Map<String, Int> by lazy {
-        loadVoiceSampleRatesFromResource()
-    }
-
-    private fun loadVoiceSampleRatesFromResource(): Map<String, Int> {
-        val context = TalkifyAppHolder.getContext()
-        return if (context != null) {
-            try {
-                val entries = VoiceXmlParser.parse(context, R.xml.tencent_tts_voices)
-                val map = mutableMapOf<String, Int>()
-                for (entry in entries) {
-                    val rate = parseSampleRate(entry.sampleRate)
-                    map[entry.id] = rate
-                }
-                map
-            } catch (e: Exception) {
-                TtsLogger.e("Failed to load voice sample rates from resource", throwable = e)
-                emptyMap()
-            }
-        } else {
-            TtsLogger.w("Context not available, voice sample rates will be empty")
-            emptyMap()
+        voiceEntries.associate { entry ->
+            entry.id to (VoiceSampleRateParser.parseMaxHz(entry.sampleRate) ?: DEFAULT_SAMPLE_RATE)
         }
     }
 
-    private fun parseSampleRate(sampleRateStr: String): Int {
-        // 以整段 "数字+k" 精确匹配（如 8k/16k/24k），取最高支持档位
-        return try {
-            val rates = sampleRateStr.split("/")
-                .mapNotNull { rateStr ->
-                    Regex("(\\d+)k").find(rateStr.trim().lowercase())
-                        ?.groupValues?.get(1)?.toIntOrNull()?.times(1000)
-                }
-            rates.maxOrNull() ?: 16000
-        } catch (_: Exception) {
-            16000
+    private fun loadVoiceEntriesFromResource(): List<VoiceXmlEntry> {
+        val context = TalkifyAppHolder.getContext()
+        return if (context != null) {
+            try {
+                VoiceXmlParser.parse(context, R.xml.tencent_tts_voices)
+            } catch (e: Exception) {
+                TtsLogger.e("Failed to load voice metadata from resource", throwable = e)
+                emptyList()
+            }
+        } else {
+            TtsLogger.w("Context not available, voice metadata will be empty")
+            emptyList()
         }
     }
 
     private fun getSampleRateForVoice(voiceId: String): Int {
-        return voiceSampleRateMap[voiceId] ?: 16000
+        return voiceSampleRateMap[voiceId] ?: DEFAULT_SAMPLE_RATE
     }
 
     override fun getProviderId(): String = ProviderIds.TencentCloud.providerId
@@ -191,30 +211,13 @@ class TencentCloudProvider internal constructor(
     ) {
         checkNotReleased()
 
-        val tencentConfig = config as? TencentCloudConfig
-        if (tencentConfig == null) {
-            logError("Invalid config type, expected TencentCloudConfig")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
+        val validationError = validateConfig(config)
+        if (validationError != null) {
+            logError("Config validation failed: $validationError")
+            listener.onError(validationError)
             return
         }
-
-        if (tencentConfig.appId.isBlank() ||
-            tencentConfig.secretId.isBlank() ||
-            tencentConfig.secretKey.isBlank()
-        ) {
-            logError("AppID or SecretID or SecretKey is not configured")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
-            return
-        }
-
-        // SDK 内部以 Integer.valueOf(appId) 解析 AppId，非纯数字会直接抛 NumberFormatException
-        if (tencentConfig.appId.trim().toIntOrNull() == null) {
-            logError("AppID is not a valid integer: '${tencentConfig.appId}'")
-            listener.onError(
-                TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED, "App ID 必须为纯数字")
-            )
-            return
-        }
+        val tencentConfig = config as TencentCloudConfig
 
         if (text.isEmpty()) {
             logWarning("待朗读文本内容为空")
@@ -228,11 +231,20 @@ class TencentCloudProvider internal constructor(
             return
         }
 
-        val configuredVoice = extractRealVoiceName(tencentConfig.voiceId)?.takeIf { it.isNotBlank() }
+        val configuredVoice = extractRealVoiceName(tencentConfig.voiceId)?.trim()
+            ?.takeIf { it.isNotEmpty() }
             ?: voiceIds.firstOrNull() ?: DEFAULT_VOICE_ID.toString()
-        val requestedVoiceId = resolveRequestVoiceId(configuredVoice, params)
-        // SDK voiceType 为整型：无法解析时请求会回退默认音色，采样率必须与真实请求音色一致
-        val realVoiceId = requestedVoiceId.toIntOrNull()?.toString() ?: DEFAULT_VOICE_ID.toString()
+        val requestedVoiceId = resolveRequestVoiceId(configuredVoice, params).trim()
+        // SDK voiceType 为整型：非法音色必须显式报错，不能静默回落到默认音色假装成功
+        val requestedVoiceNumber = requestedVoiceId.toIntOrNull()
+        if (requestedVoiceNumber == null) {
+            logError("Voice ID is not a valid integer: '$requestedVoiceId'")
+            listener.onError(
+                TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED, "音色 ID 必须为纯数字")
+            )
+            return
+        }
+        val realVoiceId = requestedVoiceNumber.toString()
         val sampleRate = getSampleRateForVoice(realVoiceId)
 
         logInfo("Starting synthesis: textLength=${text.length}, voiceId=$realVoiceId, sampleRate=$sampleRate, pitch=${params.pitch}, speechRate=${params.speechRate}")
@@ -289,12 +301,12 @@ class TencentCloudProvider internal constructor(
                         startedNotified = startedNotified,
                     )
                     when (result) {
-                        TencentSessionResult.Completed -> Unit
-                        is TencentSessionResult.Failed -> {
+                        SdkSessionResult.Completed -> Unit
+                        is SdkSessionResult.Failed -> {
                             failureMessage = result.message
                             break
                         }
-                        TencentSessionResult.Cancelled -> return
+                        SdkSessionResult.Cancelled -> return
                     }
                 }
 
@@ -327,7 +339,7 @@ class TencentCloudProvider internal constructor(
     /**
      * 在单个 WebSocket 会话内完成一段文本的流式合成。
      *
-     * 返回 [TencentSessionResult.Cancelled] 表示会话已被取消/作废（调用方静默退出），
+     * 返回 [SdkSessionResult.Cancelled] 表示会话已被取消/作废（调用方静默退出），
      * 失败原因由调用方统一通过 [reportError] 上报，保证单终态。
      */
     private suspend fun synthesizeSession(
@@ -339,7 +351,7 @@ class TencentCloudProvider internal constructor(
         listener: TtsSynthesisListener,
         session: Long,
         startedNotified: AtomicBoolean,
-    ): TencentSessionResult {
+    ): SdkSessionResult {
         val request = TencentRequestBuilder.buildRequest(
             params = params,
             voiceId = voiceId.toIntOrNull() ?: DEFAULT_VOICE_ID,
@@ -347,7 +359,7 @@ class TencentCloudProvider internal constructor(
         )
         logDebug("Session request: voice=${request.voiceType}, sampleRate=${request.sampleRate}, speed=${request.speed}, volume=${request.volume}")
 
-        val gate = TencentSessionGate()
+        val gate = SdkSessionGate()
         val callbacks = object : TencentSynthesisCallbacks {
             override fun onSynthesisStart() {
                 gate.touch()
@@ -364,35 +376,35 @@ class TencentCloudProvider internal constructor(
                 listener.onAudioAvailable(
                     data,
                     sampleRate,
-                    getAudioConfig().audioFormat,
-                    getAudioConfig().channelCount
+                    defaultAudioConfig.audioFormat,
+                    defaultAudioConfig.channelCount
                 )
             }
 
             override fun onSynthesisEnd() {
                 gate.touch()
                 logDebug("onSynthesisEnd: sessionId=${request.sessionId}")
-                gate.complete(TencentSessionOutcome.Completed)
+                gate.complete(SdkTerminalOutcome.Completed)
             }
 
             override fun onSynthesisFail(code: Int?, message: String?) {
                 gate.touch()
                 logError("onSynthesisFail: $message, code=$code")
                 gate.complete(
-                    TencentSessionOutcome.Failed(TencentErrorParser.friendlyErrorMessage(code, message))
+                    SdkTerminalOutcome.Failed(TencentErrorParser.friendlyErrorMessage(code, message))
                 )
             }
 
             override fun onSynthesisCancel() {
                 gate.touch()
                 logDebug("onSynthesisCancel: sessionId=${request.sessionId}")
-                gate.complete(TencentSessionOutcome.Failed("语音合成失败: 合成已取消"))
+                gate.complete(SdkTerminalOutcome.Failed("语音合成失败: 合成已取消"))
             }
 
             override fun onConnectionClosed(code: Int, reason: String?) {
                 gate.touch()
                 logWarning("SDK connection closed: code=$code, reason=$reason")
-                gate.complete(TencentSessionOutcome.Failed("语音合成失败: 连接已断开"))
+                gate.complete(SdkTerminalOutcome.Failed("语音合成失败: 连接已断开"))
             }
         }
 
@@ -408,12 +420,12 @@ class TencentCloudProvider internal constructor(
             throw e
         } catch (e: Exception) {
             logError("Failed to create synthesizer", e)
-            return TencentSessionResult.Failed(mapSdkException(e))
+            return SdkSessionResult.Failed(mapSdkException(e))
         }
 
         if (!isSynthesisSessionActive(session)) {
             cancelQuietly(synthesizer)
-            return TencentSessionResult.Cancelled
+            return SdkSessionResult.Cancelled
         }
 
         currentSynthesizer = synthesizer
@@ -421,41 +433,41 @@ class TencentCloudProvider internal constructor(
         if (!isSynthesisSessionActive(session)) {
             cancelQuietly(synthesizer)
             if (currentSynthesizer === synthesizer) currentSynthesizer = null
-            return TencentSessionResult.Cancelled
+            return SdkSessionResult.Cancelled
         }
         var completedNormally = false
         try {
             // start(long) 阻塞至 READY/失败/超时；服务端拒绝握手时 SDK 先回调 onSynthesisFail 再释放等待，
             // 握手等待上限与会话空闲超时保持一致（SDK 无参 start() 默认等待 60 s）
             synthesizer.start(sessionIdleTimeoutMs)
-            gate.failureMessage()?.let { return TencentSessionResult.Failed(it) }
-            if (!isSynthesisSessionActive(session)) return TencentSessionResult.Cancelled
+            gate.failureMessage?.let { return SdkSessionResult.Failed(it) }
+            if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
 
             // 同一会话内持续发送文本：服务端缓存并按标点切句，边合成边回传音频
             for (chunk in TextChunkSplitter.split(sessionText, MAX_SEND_CHUNK_LENGTH)) {
-                if (!isSynthesisSessionActive(session)) return TencentSessionResult.Cancelled
-                gate.failureMessage()?.let { return TencentSessionResult.Failed(it) }
+                if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
+                gate.failureMessage?.let { return SdkSessionResult.Failed(it) }
                 synthesizer.process(chunk)
             }
 
             gate.touch()
-            gate.failureMessage()?.let { return TencentSessionResult.Failed(it) }
+            gate.failureMessage?.let { return SdkSessionResult.Failed(it) }
             synthesizer.stop()
 
-            val outcome = awaitSessionOutcome(gate)
+            val outcome = awaitSessionOutcome(gate, session) ?: return SdkSessionResult.Cancelled
             return when (outcome) {
-                TencentSessionOutcome.Completed -> {
+                SdkTerminalOutcome.Completed -> {
                     completedNormally = true
-                    TencentSessionResult.Completed
+                    SdkSessionResult.Completed
                 }
-                is TencentSessionOutcome.Failed -> TencentSessionResult.Failed(outcome.message)
+                is SdkTerminalOutcome.Failed -> SdkSessionResult.Failed(outcome.message)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logError("Synthesis session failed", e)
-            val recorded = gate.failureMessage()
-            return TencentSessionResult.Failed(recorded ?: mapSdkException(e))
+            val recorded = gate.failureMessage
+            return SdkSessionResult.Failed(recorded ?: mapSdkException(e))
         } finally {
             if (!completedNormally) {
                 // 取消本会话连接（同实例会话串行，此时不会影响其他活动会话）
@@ -467,21 +479,18 @@ class TencentCloudProvider internal constructor(
         }
     }
 
-    private suspend fun awaitSessionOutcome(gate: TencentSessionGate): TencentSessionOutcome {
-        val timeoutNanos = sessionIdleTimeoutMs * 1_000_000L
-        while (true) {
-            gate.currentOutcome?.let { return it }
-            // 单调时钟计算空闲时长，避免系统时间被校调时误判超时或永久等待
-            val elapsedSinceActivity = System.nanoTime() - gate.lastActivityNanos
-            val remainingNanos = timeoutNanos - elapsedSinceActivity
-            if (remainingNanos <= 0) {
+    private suspend fun awaitSessionOutcome(
+        gate: SdkSessionGate,
+        session: Long,
+    ): SdkTerminalOutcome? {
+        return gate.awaitWithIdleTimeout(
+            timeoutMs = sessionIdleTimeoutMs,
+            isActive = { isSynthesisSessionActive(session) },
+            timeoutMessage = TIMEOUT_ERROR_MESSAGE,
+            onTimeout = {
                 logError("Session timed out after ${sessionIdleTimeoutMs}ms without activity")
-                return TencentSessionOutcome.Failed(TIMEOUT_ERROR_MESSAGE)
-            }
-            val remainingMs = (remainingNanos + 999_999L) / 1_000_000L
-            val outcome = withTimeoutOrNull(remainingMs) { gate.await() }
-            if (outcome != null) return outcome
-        }
+            },
+        )
     }
 
     private fun cancelQuietly(synthesizer: TencentSynthesizer) {
@@ -650,46 +659,5 @@ internal object TencentRequestBuilder {
         request.speed = TencentParamMapper.convertSpeechRate(params.speechRate)
         request.volume = TencentParamMapper.convertVolume(params.volume)
         return request
-    }
-}
-
-private sealed interface TencentSessionResult {
-    data object Completed : TencentSessionResult
-    data class Failed(val message: String) : TencentSessionResult
-    data object Cancelled : TencentSessionResult
-}
-
-private sealed interface TencentSessionOutcome {
-    data object Completed : TencentSessionOutcome
-    data class Failed(val message: String) : TencentSessionOutcome
-}
-
-/** 会话终态闸门：回调线程写入终态，协程等待；所有回调刷新活动时间用于空闲超时判定 */
-private class TencentSessionGate {
-    private val terminal = CompletableDeferred<Unit>()
-    private val outcomeRef = AtomicReference<TencentSessionOutcome?>(null)
-
-    @Volatile
-    var lastActivityNanos: Long = System.nanoTime()
-        private set
-
-    val currentOutcome: TencentSessionOutcome?
-        get() = outcomeRef.get()
-
-    fun touch() {
-        lastActivityNanos = System.nanoTime()
-    }
-
-    fun complete(outcome: TencentSessionOutcome) {
-        if (outcomeRef.compareAndSet(null, outcome)) {
-            terminal.complete(Unit)
-        }
-    }
-
-    fun failureMessage(): String? = (currentOutcome as? TencentSessionOutcome.Failed)?.message
-
-    suspend fun await(): TencentSessionOutcome {
-        terminal.await()
-        return outcomeRef.get() ?: TencentSessionOutcome.Failed("语音合成失败: 会话状态异常")
     }
 }

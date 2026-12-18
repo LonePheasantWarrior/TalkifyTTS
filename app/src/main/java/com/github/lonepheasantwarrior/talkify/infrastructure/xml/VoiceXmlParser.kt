@@ -7,9 +7,15 @@ import org.xmlpull.v1.XmlPullParser
 
 object VoiceXmlParser {
 
+    /**
+     * 同一 XML 资源的解析结果只读且稳定：按资源 ID 缓存，避免 provider 与
+     * VoiceRepository 以及多个 provider 实例重复解析（音色表动辄上百条）。
+     */
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, List<VoiceXmlEntry>>()
+
     fun parse(context: Context, @XmlRes xmlResId: Int): List<VoiceXmlEntry> {
-        val parser = context.resources.getXml(xmlResId)
-        return parse(parser)
+        cache[xmlResId]?.let { return it }
+        return parse(context.resources.getXml(xmlResId)).also { cache.putIfAbsent(xmlResId, it) }
     }
 
     fun parse(parser: XmlResourceParser): List<VoiceXmlEntry> {

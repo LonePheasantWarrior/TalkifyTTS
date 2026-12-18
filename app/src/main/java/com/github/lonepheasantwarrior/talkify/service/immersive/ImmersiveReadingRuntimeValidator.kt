@@ -10,6 +10,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingProf
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ReadingMode
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
@@ -64,7 +65,7 @@ object ImmersiveReadingRuntimeValidator {
 
     fun validateWithProvider(
         profile: ReadingProfile,
-        provider: TtsProviderApi,
+        provider: TtsSynthesisCapability,
         config: BaseProviderConfig?,
         staticIssues: List<ImmersiveReadingIssue> = ImmersiveReadingValidator.validateProfile(
             profile, listOf(profile)

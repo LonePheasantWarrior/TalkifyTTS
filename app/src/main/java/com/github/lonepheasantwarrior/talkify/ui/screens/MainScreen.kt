@@ -80,6 +80,8 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
@@ -301,9 +303,9 @@ fun MainScreen(
         val effectiveModelId = savedConfig.modelId.ifBlank {
             // 用户未自定义模型 ID 时，使用供应商默认模型 ID（若支持），否则保持原始展示
             val provider = TtsProviderFactory.createProvider(currentProvider.id)
-            provider?.getDefaultModelId()?.ifBlank { currentProvider.defaultModelId } ?: currentProvider.defaultModelId
+            provider?.getDefaultModelId()?.ifBlank { currentProvider.subtitle } ?: currentProvider.subtitle
         }
-        currentProvider.copy(defaultModelId = effectiveModelId)
+        currentProvider.copy(subtitle = effectiveModelId)
     }
 
     // 供应商列表展示也自适应各供应商的自定义模型 ID
@@ -312,9 +314,9 @@ fun MainScreen(
             val config = getConfigRepository(provider.id).getConfig(provider.id)
             val effectiveModelId = config.modelId.ifBlank {
                 val p = TtsProviderFactory.createProvider(provider.id)
-                p?.getDefaultModelId()?.ifBlank { provider.defaultModelId } ?: provider.defaultModelId
+                p?.getDefaultModelId()?.ifBlank { provider.subtitle } ?: provider.subtitle
             }
-            provider.copy(defaultModelId = effectiveModelId)
+            provider.copy(subtitle = effectiveModelId)
         }
     }
 

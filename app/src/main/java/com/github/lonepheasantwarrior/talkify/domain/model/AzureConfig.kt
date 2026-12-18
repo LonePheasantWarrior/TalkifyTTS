@@ -23,4 +23,4 @@ package com.github.lonepheasantwarrior.talkify.domain.model
 data class AzureConfig(
     override val voiceId: String = "",
     override val apiUrl: String = ""
-) : BaseProviderConfig(voiceId, apiUrl, "")
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable

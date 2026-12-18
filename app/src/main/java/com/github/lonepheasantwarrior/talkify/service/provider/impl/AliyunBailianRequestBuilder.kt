@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
+import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.service.provider.AliyunParamMapper
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
@@ -21,8 +22,8 @@ internal object AliyunBailianRequestBuilder {
     /** 百炼 WebSocket 流式合成默认服务地址 */
     const val DEFAULT_API_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 
-    /** 默认模型：Qwen-Audio-TTS 3.1 Flash（文档推荐模型） */
-    const val DEFAULT_MODEL_ID = "qwen-audio-3.1-tts-flash"
+    /** 默认模型：Qwen-Audio-TTS 3.1 Flash（与 ProviderIds 单一来源对齐） */
+    val DEFAULT_MODEL_ID: String = ProviderIds.AliyunBailian.defaultModelId
 
     /** 默认音色：龙安欢_v3.1（多语种/方言旗舰音色，文档示例音色） */
     const val DEFAULT_VOICE_ID = "longanhuan_v3.1"

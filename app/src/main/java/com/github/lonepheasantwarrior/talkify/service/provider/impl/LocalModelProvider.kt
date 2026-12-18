@@ -182,10 +182,13 @@ class LocalModelProvider : AbstractTtsProvider() {
     // ==================== 音频配置 ====================
 
     /**
-     * 获取当前引擎的音频配置，根据模型动态确定采样率
+     * 本地模型采样率随模型变化：优先使用 [config] 指定的模型，其次当前已加载模型
      */
-    override fun getAudioConfig(): AudioConfig {
-        val modelInfo = resolveModelInfo(currentModelId ?: "")
+    override fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String?): AudioConfig {
+        val modelId = (config as? LocalModelConfig)?.modelId?.takeIf { it.isNotBlank() }
+            ?: currentModelId
+            ?: ""
+        val modelInfo = resolveModelInfo(modelId)
         return AudioConfig.createStandard(sampleRate = modelInfo.sampleRate)
     }
 
@@ -202,9 +205,7 @@ class LocalModelProvider : AbstractTtsProvider() {
         if (realVoice.isBlank() || voices.none { it.voiceId == realVoice }) {
             return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
         }
-        return VoiceOutputCapability.Known(
-            AudioConfig.createStandard(sampleRate = modelInfo.sampleRate)
-        )
+        return VoiceOutputCapability.Known(resolveAudioConfig(config, voiceId))
     }
 
     // ==================== 配置检查 ====================

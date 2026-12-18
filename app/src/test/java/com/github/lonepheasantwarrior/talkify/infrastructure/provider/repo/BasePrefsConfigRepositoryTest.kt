@@ -26,7 +26,8 @@ class BasePrefsConfigRepositoryTest {
         override val apiUrl: String = "",
         override val modelId: String = "",
         val optional: String = ""
-    ) : BaseProviderConfig()
+    ) : BaseProviderConfig(voiceId), com.github.lonepheasantwarrior.talkify.domain.model.ApiUrlConfigurable,
+        com.github.lonepheasantwarrior.talkify.domain.model.ModelIdConfigurable
 
     /** 内存键值存储：edit 语义对齐 SharedPreferences（transform 返回后原子应用） */
     private class InMemoryKeyValueStore : KeyValueStore {

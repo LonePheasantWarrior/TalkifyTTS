@@ -3,6 +3,7 @@ package com.github.lonepheasantwarrior.talkify.service.provider
 import android.media.AudioFormat
 import android.speech.tts.Voice
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 
 /**
  * TTS 合成参数
@@ -28,27 +29,12 @@ data class SynthesisParams(
 )
 
 /**
- * TTS 供应商 API 接口
+ * 合成能力：配置校验、请求生命周期、输出格式与遥测元信息。
  *
- * 定义语音合成供应商必须实现的核心方法
- * 采用接口设计，解耦供应商实现与调用方逻辑
- * 支持多供应商接入，每种供应商实现此接口即可
+ * 只做合成的调用方（如 SpeechPlanExecutor、沉浸式方案校验）只依赖此接口，
+ * 不必感知 Android 声音发现与配置 UI 细节。
  */
-interface TtsProviderApi {
-
-    /**
-     * 获取供应商 ID
-     *
-     * @return 供应商唯一标识符
-     */
-    fun getProviderId(): String
-
-    /**
-     * 获取供应商显示名称
-     *
-     * @return 供应商显示名称
-     */
-    fun getProviderName(): String
+interface TtsSynthesisCapability {
 
     /**
      * 检查供应商是否已配置（API Key 等）
@@ -57,6 +43,13 @@ interface TtsProviderApi {
      * @return 是否已配置
      */
     fun isConfigured(config: BaseProviderConfig?): Boolean
+
+    /**
+     * 校验配置是否可发起合成；返回用户可读错误消息，null 表示通过。
+     *
+     * 服务层预检与供应商合成入口共用同一校验口径，避免两边各写一套条件与文案。
+     */
+    fun validateConfig(config: BaseProviderConfig): String? = null
 
     /**
      * 合成语音
@@ -73,61 +66,31 @@ interface TtsProviderApi {
         listener: TtsSynthesisListener
     )
 
-    /**
-     * 停止当前合成
-     */
+    /** 停止当前合成 */
     fun stop()
 
-    /**
-     * 释放供应商资源
-     */
+    /** 释放供应商资源 */
     fun release()
 
     /**
-     * 获取供应商音频配置
+     * 解析指定配置与音色下的输出 PCM 格式（采样率、编码、声道数）。
      *
-     * @return 音频配置，包含采样率、格式、通道数等
+     * 这是输出格式的唯一事实来源：固定格式供应商直接返回常量；按音色变化的供应商
+     * （如腾讯云按 XML 采样率档位、本地模型按模型配置）覆写此方法。请求级 [voiceId]
+     * 为空时按 [config] 中的音色解析。
      */
-    fun getAudioConfig(): AudioConfig
+    fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String? = null): AudioConfig
 
     /**
-     * 获取供应商支持的语言
+     * 查询「具体配置 + 具体音色」可靠的输出 PCM 格式与请求级覆盖能力。
      *
-     * @return 支持的语言代码集合
+     * 默认 `Unknown`：未知即不参与沉浸式朗读，禁止把 [resolveAudioConfig] 的默认值
+     * 当作某个具体音色的保证。供应商完成真实请求/解码验证后可返回 `Known`。
      */
-    fun getSupportedLanguages(): Set<String>
-
-    /**
-     * 获取默认语言三元组 [language, country, variant]
-     *
-     * 对齐 Android `TextToSpeechService#onGetLanguage` 契约，返回值为三元组数组。
-     */
-    fun getDefaultLanguage(): Array<String>
-
-    /**
-     * 获取供应商支持的声音
-     */
-    fun getSupportedVoices(): List<Voice>
-
-    /**
-     * 获取供应商的默认声音ID
-     */
-    fun getDefaultVoiceId(lang: String?, country: String?, variant: String?, currentVoiceId: String?): String
-
-    /**
-     * 检查供应商是否支持目标声音ID（声音 ID 是否合法）
-     */
-    fun isVoiceIdCorrect(voiceId: String?): Boolean
-
-    /**
-     * 创建供应商的默认配置实例
-     *
-     * 用于创建该供应商类型的空配置对象
-     * 供配置编辑界面动态创建正确的配置类型
-     *
-     * @return 供应商默认配置实例
-     */
-    fun createDefaultConfig(): BaseProviderConfig
+    fun getVoiceOutputCapability(
+        config: BaseProviderConfig,
+        voiceId: String,
+    ): VoiceOutputCapability = VoiceOutputCapability.Unknown
 
     /**
      * 获取供应商默认 API 地址
@@ -170,20 +133,52 @@ interface TtsProviderApi {
     ): String = voiceOverride?.takeIf { it.isNotBlank() } ?: config.voiceId
 
     /**
-     * 查询「具体配置 + 具体音色」可靠的输出 PCM 格式与请求级覆盖能力。
-     *
-     * 默认 `Unknown`：未知即不参与沉浸式朗读，禁止把 [getAudioConfig] 的默认值
-     * 当作某个具体音色的保证。供应商完成真实请求/解码验证后可返回 `Known`。
-     */
-    fun getVoiceOutputCapability(
-        config: BaseProviderConfig,
-        voiceId: String,
-    ): VoiceOutputCapability = VoiceOutputCapability.Unknown
-
-    /**
      * 供应商内置模型 ID 白名单（用于遥测分类；空表示除默认模型外均视为自定义）
      */
     fun getKnownModelIds(): Set<String> = emptySet()
+}
+
+/** 声音发现能力：向 Android TTS 框架暴露语言与音色元数据。 */
+interface TtsVoiceDiscovery {
+
+    /** 获取供应商支持的语言（ISO 639-2/T 三字母代码集合） */
+    fun getSupportedLanguages(): Set<String>
+
+    /**
+     * 获取默认语言三元组 [language, country, variant]
+     *
+     * 对齐 Android `TextToSpeechService#onGetLanguage` 契约，返回值为三元组数组。
+     */
+    fun getDefaultLanguage(): Array<String>
+
+    /** 获取供应商支持的声音 */
+    fun getSupportedVoices(): List<Voice>
+
+    /** 获取供应商的默认声音 ID */
+    fun getDefaultVoiceId(lang: String?, country: String?, variant: String?, currentVoiceId: String?): String
+
+    /** 检查供应商是否支持目标声音 ID（声音 ID 是否合法） */
+    fun isVoiceIdCorrect(voiceId: String?): Boolean
+}
+
+/** 供应商定义与配置呈现能力：工厂注册、默认配置与配置项本地化标签。 */
+interface TtsProviderDefinition {
+
+    /** 获取供应商唯一标识符 */
+    fun getProviderId(): String
+
+    /** 获取供应商显示名称 */
+    fun getProviderName(): String
+
+    /**
+     * 创建供应商的默认配置实例
+     *
+     * 用于创建该供应商类型的空配置对象
+     * 供配置编辑界面动态创建正确的配置类型
+     *
+     * @return 供应商默认配置实例
+     */
+    fun createDefaultConfig(): BaseProviderConfig
 
     /**
      * 获取配置项标签
@@ -197,6 +192,14 @@ interface TtsProviderApi {
      */
     fun getConfigLabel(configKey: String, context: android.content.Context): String?
 }
+
+/**
+ * TTS 供应商完整门面：组合合成、声音发现、配置呈现三组能力。
+ *
+ * 新调用方应按需依赖窄接口（[TtsSynthesisCapability] / [TtsVoiceDiscovery] /
+ * [TtsProviderDefinition]），而不是继续往这个门面上堆方法。
+ */
+interface TtsProviderApi : TtsSynthesisCapability, TtsVoiceDiscovery, TtsProviderDefinition
 
 /**
  * 具体音色的输出能力。固定格式预检，显式支持流式协商的供应商则以真实 PCM 首包为准。

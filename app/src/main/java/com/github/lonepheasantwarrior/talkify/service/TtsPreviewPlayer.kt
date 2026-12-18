@@ -7,6 +7,7 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppAc
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
 import com.github.lonepheasantwarrior.talkify.service.TtsPreviewPlayer.Companion.WAVE_POLL_INTERVAL_MS
 import com.github.lonepheasantwarrior.talkify.service.TtsPreviewPlayer.Companion.WAVE_WINDOW_MS
+import com.github.lonepheasantwarrior.talkify.service.provider.PcmFrameAssembler
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
@@ -195,6 +196,9 @@ class TtsPreviewPlayer(
         // 捕获创建时的场次代数：上一场次的滞后回调（取消前已在飞）一律丢弃，
         // 防止旧场次向新场次的播放器写入音频或触发状态收尾
         val generation = sessionGeneration
+        // 供应商回调块边界可能切断 PCM 采样帧（如阿里云 NUI / 腾讯云 SDK）：
+        // 试听链路此前没有尾字节缓存，直接写 AudioTrack 会让后续样本错位
+        var frameAssembler: PcmFrameAssembler? = null
         return object : TtsSynthesisListener {
             override fun onSynthesisStarted() {
                 TtsLogger.d("Synthesis started")
@@ -213,11 +217,18 @@ class TtsPreviewPlayer(
 
                 playbackAttempt?.markFirstAudio(sampleRate)
 
+                val frameSize = bytesPerSample(audioFormat) * channelCount
+                if (frameSize <= 0) return
+                val alignedData = (frameAssembler ?: PcmFrameAssembler(frameSize).also {
+                    frameAssembler = it
+                }).feed(audioData)
+                if (alignedData.isEmpty()) return
+
                 try {
                     var player = audioPlayer
                     if (player == null) {
                         waveAudioFormat = audioFormat
-                        waveBytesPerFrame = bytesPerSample(audioFormat) * channelCount
+                        waveBytesPerFrame = frameSize
                         waveWindowFrames =
                             (sampleRate.toLong() * WAVE_WINDOW_MS / 1000L).toInt().coerceAtLeast(1)
                         val created = TalkifyAudioPlayer(
@@ -246,8 +257,8 @@ class TtsPreviewPlayer(
                         }
                         player = created
                     }
-                    appendWaveEnvelope(audioData)
-                    player.play(audioData)
+                    appendWaveEnvelope(alignedData)
+                    player.play(alignedData)
                     ensureWavePoller()
                 } catch (e: Exception) {
                     TtsLogger.e("Audio playback error: ${e.message}", e)
@@ -257,6 +268,9 @@ class TtsPreviewPlayer(
             override fun onSynthesisCompleted() {
                 if (generation != sessionGeneration) return
                 TtsLogger.d("Synthesis completed")
+                if (frameAssembler?.hasPendingBytes == true) {
+                    TtsLogger.w("Preview stream ended with unaligned PCM tail bytes")
+                }
                 // 合成完成 ≠ 播放完成：AudioTrack 缓冲中还有尾段未播的音频，
                 // 直接 stop/release 会把结尾截掉（表现为"戛然而止"），
                 // 先等缓冲排空（用户主动停止时经 shouldStop 立即退出）。

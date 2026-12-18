@@ -509,6 +509,13 @@ class TalkifyTtsService : TextToSpeechService() {
                 blockedByConfiguration = true
                 return
             }
+            val validationError = providerInstance.validateConfig(config)
+            if (validationError != null) {
+                attempt.markError("invalid_config", TtsTelemetryTracker.STAGE_PREPARATION)
+                notifyOnce("invalid_config", validationError)
+                blockedByConfiguration = true
+                return
+            }
 
             val profile = target.profile
             val plan = if (profile != null) {
@@ -558,7 +565,8 @@ class TalkifyTtsService : TextToSpeechService() {
             val params = SynthesisParams(
                 pitch = request.pitch.toFloat(),
                 speechRate = request.speechRate.toFloat(),
-                language = request.language,
+                // 带上地区信息，供阿里云方言/粤语 language_hints 等按地区判定的映射使用
+                language = TtsLanguages.requestTag(request.language, request.country),
             )
             val expectedAudioConfig = target.audioConfig
 

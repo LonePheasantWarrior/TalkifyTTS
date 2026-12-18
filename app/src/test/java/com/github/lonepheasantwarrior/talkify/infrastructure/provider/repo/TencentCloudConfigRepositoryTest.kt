@@ -98,8 +98,6 @@ class TencentCloudConfigRepositoryTest {
 
         val repo = TencentCloudConfigRepository(store)
         val loaded = repo.getConfig(providerId) as TencentCloudConfig
-        assertEquals("", loaded.apiUrl)
-        assertEquals("", loaded.modelId)
         assertEquals("402000", loaded.voiceId)
 
         repo.saveConfig(providerId, loaded)

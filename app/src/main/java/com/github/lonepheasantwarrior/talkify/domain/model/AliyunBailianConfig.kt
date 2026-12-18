@@ -22,4 +22,4 @@ data class AliyunBailianConfig(
     override val apiUrl: String = "",
     override val modelId: String = "",
     val apiKey: String = ""
-) : BaseProviderConfig(voiceId, apiUrl, modelId)
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable

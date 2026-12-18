@@ -24,4 +24,4 @@ data class VolcengineConfig(
     override val modelId: String = "",
     val apiKey: String = "",
     val styleInstruction: String = ""
-) : BaseProviderConfig(voiceId, apiUrl, modelId)
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable

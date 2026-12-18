@@ -22,84 +22,22 @@ data class AudioConfig(
         const val DEFAULT_AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         const val DEFAULT_CHANNEL_COUNT = 1
 
-        /**
-         * 通义千问 Qwen-Audio-TTS 默认配置
-         * 百炼流式语音合成请求 pcm 格式，输出 PCM 16-bit 24 kHz 单声道
-         */
-        val QWEN_AUDIO_TTS = AudioConfig(
+        /** 标准 PCM 16-bit 24 kHz 单声道（多数供应商的统一输出格式） */
+        val PCM_16BIT_24K_MONO = AudioConfig(
             sampleRate = 24000,
             audioFormat = AudioFormat.ENCODING_PCM_16BIT,
             channelCount = 1
         )
 
-        /**
-         * 豆包语音合成 3.0 默认配置
-         * 参考火山引擎文档，输出 PCM 16-bit 24 kHz 单声道
-         */
-        val SEED_TTS3 = AudioConfig(
-            sampleRate = 24000,
+        /** 标准 PCM 16-bit 16 kHz 单声道（腾讯云音色缺失采样率时的 SDK 默认档位） */
+        val PCM_16BIT_16K_MONO = AudioConfig(
+            sampleRate = 16000,
             audioFormat = AudioFormat.ENCODING_PCM_16BIT,
             channelCount = 1
         )
 
-        /**
-         * 腾讯云流式文本语音合成默认配置
-         * 参考腾讯云文档，PCM 16-bit 单声道；实际请求采样率按音色 XML 的最高支持档位
-         * （8k/16k/24k）确定，此处 24000Hz 仅作元数据兜底
-         */
-        val TENCENT_TTS = AudioConfig(
-            sampleRate = 24000,
-            audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-            channelCount = 1
-        )
-
-        /**
-         * 微软语音合成默认配置
-         * 参考 edge-tts 文档，音频输出格式为 24kHz MP3
-         */
-        val MICROSOFT_TTS = AudioConfig(
-            sampleRate = 24000,
-            audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-            channelCount = 1
-        )
-
-        /**
-         * 小米 MiMo 语音合成默认配置
-         * 参考小米 MiMo API 文档，音频输出格式为 PCM 16bit 24kHz
-         */
-        val XIAOMI_MIMO_TTS = AudioConfig(
-            sampleRate = 24000,
-            audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-            channelCount = 1
-        )
-
-        /**
-         * Google Gemini TTS 默认配置
-         * 参考 Gemini API 文档，流式合成默认输出 headerless raw PCM 16bit 24kHz
-         */
-        val GEMINI_TTS = AudioConfig(
-            sampleRate = 24000,
-            audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-            channelCount = 1
-        )
-
-        /**
-         * OpenAI 语音合成默认配置
-         * 参考 OpenAI Audio API 文档，response_format=pcm 输出
-         * headerless raw PCM 16bit 24kHz（16-bit signed, low-endian）
-         */
-        val OPENAI_TTS = AudioConfig(
-            sampleRate = 24000,
-            audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-            channelCount = 1
-        )
-
-        /**
-         * MiniMax 语音合成默认配置
-         * 参考 MiniMax API 文档，音频输出格式为 PCM 16bit 32kHz
-         * MiniMax 返回的是 hex 编码的 PCM 数据
-         */
-        val MINIMAX_TTS = AudioConfig(
+        /** 标准 PCM 16-bit 32 kHz 单声道（MiniMax 输出格式） */
+        val PCM_16BIT_32K_MONO = AudioConfig(
             sampleRate = 32000,
             audioFormat = AudioFormat.ENCODING_PCM_16BIT,
             channelCount = 1

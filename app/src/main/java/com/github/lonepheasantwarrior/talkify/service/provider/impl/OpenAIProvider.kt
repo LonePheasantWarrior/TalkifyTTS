@@ -30,7 +30,7 @@ import org.json.JSONObject
  * `POST /v1/audio/speech` 接口。分块调度、取消、错误分类等通用逻辑由基类提供。
  *
  * 音频输出：显式指定 `response_format = pcm`（headerless raw PCM 16bit
- * 小端 24kHz 单声道，与 [AudioConfig.OPENAI_TTS] 一致），响应体为纯音频
+ * 小端 24kHz 单声道，与 [AudioConfig.PCM_16BIT_24K_MONO] 一致），响应体为纯音频
  * 字节流（chunk transfer encoding），无需解码即可对接系统 TTS 管道，
  * 也是 OpenAI 文档推荐的首包延迟最优格式。
  *
@@ -47,7 +47,6 @@ import org.json.JSONObject
  * 供应商 ID：openAI
  * 供应商：OpenAI
  * API 模型：gpt-4o-mini-tts
- * API 文档：doc/provider/openAI-tts.md（Text to speech）
  */
 class OpenAIProvider : HttpStreamingTtsProvider() {
 
@@ -120,10 +119,10 @@ class OpenAIProvider : HttpStreamingTtsProvider() {
         if (voiceId.isBlank()) {
             return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
         }
-        return VoiceOutputCapability.Known(AudioConfig.OPENAI_TTS)
+        return VoiceOutputCapability.Known(defaultAudioConfig)
     }
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.OPENAI_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
     override fun validateConfig(config: BaseProviderConfig): String? {
         if (config !is OpenAIConfig) {

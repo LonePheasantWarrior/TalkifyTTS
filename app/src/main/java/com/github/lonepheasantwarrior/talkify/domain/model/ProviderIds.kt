@@ -7,7 +7,9 @@ package com.github.lonepheasantwarrior.talkify.domain.model
  *
  * 字段语义：
  * - [providerId]：供应商唯一标识符，如 "aliyunBailian"、"volcengine"，用于内部路由与持久化
- * - [defaultModelId]：该供应商的默认模型标识符，如 "qwen-audio-3.1-tts-flash"、"doubao-seed-tts-3.0"
+ * - [defaultModelId]：该供应商的默认模型标识符，如 "qwen-audio-3.1-tts-flash"、"doubao-seed-tts-3.0"；
+ *   无模型概念的供应商（腾讯云，由音色决定模型）为空字符串
+ * - [subtitle]：UI 供应商副标题，默认等于 [defaultModelId]；无模型概念的供应商可给出服务名称展示
  * - [provider]：供应商展示名称，如 "阿里云百炼"、"火山引擎"
  */
 sealed class ProviderIds {
@@ -25,7 +27,10 @@ sealed class ProviderIds {
      */
     data object TencentCloud : ProviderIds() {
         override val providerId: String = "tencentCloud"
-        override val defaultModelId: String = "流式文本语音合成"
+
+        /** 流式文本语音合成由音色 ID 决定模型，无独立模型字段 */
+        override val defaultModelId: String = ""
+        override val subtitle: String = "流式文本语音合成"
         override val provider: String = "腾讯云"
     }
 
@@ -102,8 +107,15 @@ sealed class ProviderIds {
 
     /**
      * 该供应商的默认模型标识符（如 "qwen-audio-3.1-tts-flash"、"doubao-seed-tts-3.0"）。
+     * 无模型概念的供应商为空字符串。
      */
     abstract val defaultModelId: String
+
+    /**
+     * 供应商副标题（UI 次展示项），默认取 [defaultModelId]。
+     */
+    open val subtitle: String
+        get() = defaultModelId
 
     /**
      * 供应商展示名称，用于 UI 呈现。
@@ -126,7 +138,7 @@ sealed class ProviderIds {
  * 字段映射：
  * - [TtsProvider.id] ← [ProviderIds.providerId]（内部路由与持久化用）
  * - [TtsProvider.name] ← [ProviderIds.provider]（UI 主展示名）
- * - [TtsProvider.defaultModelId] ← [ProviderIds.defaultModelId]（UI 次展示模型标识）
+ * - [TtsProvider.subtitle] ← [ProviderIds.subtitle]（UI 副标题：默认模型标识或服务名称）
  *
  * @return TtsProvider 实例
  */
@@ -134,6 +146,6 @@ fun ProviderIds.toTtsProvider(): TtsProvider {
     return TtsProvider(
         id = this.providerId,
         name = this.provider,
-        defaultModelId = this.defaultModelId
+        subtitle = this.subtitle
     )
 }

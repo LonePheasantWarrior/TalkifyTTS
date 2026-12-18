@@ -127,7 +127,7 @@ class ProviderErrorParsersTest {
     @Test
     fun `tencent maps streaming server error codes`() {
         assertEquals(
-            "语音合成失败: 鉴权失败，请检查 App ID、Secret ID 与 Secret Key (错误码: 10003)",
+            "语音合成失败: 认证失败，请检查 App ID、Secret ID 与 Secret Key (错误码: 10003)",
             TencentErrorParser.friendlyErrorMessage(10003, "raw")
         )
         assertEquals(

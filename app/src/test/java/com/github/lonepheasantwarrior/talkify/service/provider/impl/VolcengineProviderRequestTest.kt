@@ -98,7 +98,7 @@ class VolcengineProviderRequestTest {
             provider.getDefaultApiUrl()
         )
         assertEquals("doubao-seed-tts-3.0", provider.getDefaultModelId())
-        assertEquals(AudioConfig.SEED_TTS3, provider.getAudioConfig())
+        assertEquals(AudioConfig.PCM_16BIT_24K_MONO, provider.resolveAudioConfig(VolcengineConfig(apiKey = "k"), null))
         assertFalse(provider.isConfigured(VolcengineConfig(apiKey = "  ")))
         assertTrue(provider.isConfigured(VolcengineConfig(apiKey = "k")))
     }
@@ -187,6 +187,29 @@ class VolcengineProviderRequestTest {
                 "multi_female_tuanzi_v3_uranus_bigtts"
             )
         )
+        // 官方完整端点形态必须原位替换 voice 段，保证配置音色与请求级覆盖生效
+        assertEquals(
+            "https://proxy.example.com/api/v3/text-to-speech/role%20voice/streaming",
+            VolcengineRequestBuilder.buildEndpoint(
+                "https://proxy.example.com/api/v3/text-to-speech/old_voice/streaming",
+                "role voice"
+            )
+        )
+    }
+
+    @Test
+    fun `capability accepts custom voice with fixed pcm format`() {
+        val provider = VolcengineProvider()
+        val capability = provider.getVoiceOutputCapability(
+            VolcengineConfig(apiKey = "k"),
+            "custom-clone-voice",
+        )
+        assertTrue(capability is com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability.Known)
+        assertTrue(
+            provider.getVoiceOutputCapability(VolcengineConfig(apiKey = "k"), " ")
+                is com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability.Unsupported
+        )
+        provider.release()
     }
 
     @Test
@@ -203,11 +226,11 @@ class VolcengineProviderRequestTest {
             text = "hello",
             modelId = "doubao-seed-tts-3.0",
             languageCode = null,
-            audioConfig = AudioConfig.SEED_TTS3,
+            audioConfig = AudioConfig.PCM_16BIT_24K_MONO,
             params = SynthesisParams(),
             styleInstruction = "",
         )
         assertEquals("pcm", body.getJSONObject("output_format").getString("format"))
-        assertEquals(AudioConfig.SEED_TTS3.sampleRate, body.getJSONObject("output_format").getInt("sample_rate"))
+        assertEquals(AudioConfig.PCM_16BIT_24K_MONO.sampleRate, body.getJSONObject("output_format").getInt("sample_rate"))
     }
 }

@@ -63,12 +63,12 @@ class XiaomiProvider : HttpStreamingTtsProvider() {
 
     override fun getDefaultModelId(): String = ProviderIds.Xiaomi.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.XIAOMI_MIMO_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.XIAOMI_MIMO_TTS)
+    ): VoiceOutputCapability = knownPcmCapability(config, voiceId)
 
     override fun validateConfig(config: BaseProviderConfig): String? {
         if (config !is XiaomiConfig) {

@@ -24,4 +24,4 @@ data class XiaomiConfig(
     override val modelId: String = "",
     val apiKey: String = "",
     val styleInstruction: String = ""
-) : BaseProviderConfig(voiceId, apiUrl, modelId)
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable

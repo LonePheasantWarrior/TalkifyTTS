@@ -201,7 +201,7 @@ internal object TencentErrorParser {
         // 流式语音合成服务端错误码（10001 ~ 10009 / 20000 ~ 20003）
         10001 to "参数不合法，请检查音色与合成参数",
         10002 to "账号当前调用并发超限，请稍后重试",
-        10003 to "鉴权失败，请检查 App ID、Secret ID 与 Secret Key",
+        10003 to "认证失败，请检查 App ID、Secret ID 与 Secret Key",
         10004 to "客户端数据上传超时",
         10005 to "客户端连接已断开",
         10006 to "输入文本包含不支持的 SSML 标记",

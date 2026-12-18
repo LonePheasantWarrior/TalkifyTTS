@@ -7,7 +7,7 @@ import com.github.lonepheasantwarrior.talkify.service.delivery.SynthesisDelivery
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.PcmFrameAssembler
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
-import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class SpeechPlanExecutor(private val scope: CoroutineScope) {
 
     data class Config(
-        val provider: TtsProviderApi,
+        val provider: TtsSynthesisCapability,
         val providerConfig: com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig,
         val params: SynthesisParams,
         val plan: SpeechPlan,

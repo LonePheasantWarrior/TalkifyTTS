@@ -123,7 +123,7 @@ class HttpStreamingTtsProviderAlignmentTest {
 
         override fun createDefaultConfig(): BaseProviderConfig = TestConfig()
 
-        override fun getAudioConfig(): AudioConfig = AudioConfig.OPENAI_TTS
+        override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
         override fun validateConfig(config: BaseProviderConfig): String? = null
 

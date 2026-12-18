@@ -4,6 +4,7 @@ import android.content.Context
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceSampleRateParser
 import com.github.lonepheasantwarrior.talkify.infrastructure.xml.VoiceXmlEntry
 
 class TencentCloudVoiceRepository(
@@ -20,21 +21,6 @@ class TencentCloudVoiceRepository(
             displayName = displayName,
             group = group,
             language = language,
-            sampleRate = parseSampleRate(sampleRate)
+            sampleRate = VoiceSampleRateParser.parseMaxHz(sampleRate)
         )
-
-    private fun parseSampleRate(sampleRateStr: String): Int? {
-        if (sampleRateStr.isBlank()) return null
-        return try {
-            // 以整段 "数字+k" 精确匹配（如 8k/16k/24k），取最高支持档位
-            val rates = sampleRateStr.split("/")
-                .mapNotNull { rateStr ->
-                    Regex("(\\d+)k").find(rateStr.trim().lowercase())
-                        ?.groupValues?.get(1)?.toIntOrNull()?.times(1000)
-                }
-            rates.maxOrNull()
-        } catch (_: Exception) {
-            null
-        }
-    }
 }

@@ -915,7 +915,7 @@ class AzureProvider : AbstractTtsProvider() {
 
     // ==================== 供应商元数据 ====================
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.MICROSOFT_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
     /** 请求指定单声道 MP3，但只相信解码器随每包 PCM 给出的实际格式。 */
     override fun getVoiceOutputCapability(

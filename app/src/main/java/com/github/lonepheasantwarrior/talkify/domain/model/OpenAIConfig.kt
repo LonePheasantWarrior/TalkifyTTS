@@ -35,7 +35,7 @@ data class OpenAIConfig(
     val proxyProtocol: String = PROTOCOL_NONE,
     val proxyHost: String = "",
     val proxyPort: String = ""
-) : BaseProviderConfig(voiceId, apiUrl, modelId) {
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable {
 
     companion object {
         const val PROTOCOL_NONE = "none"

@@ -111,7 +111,7 @@ fun ProviderSelector(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = currentProvider.defaultModelId,
+                    text = currentProvider.subtitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -249,7 +249,7 @@ fun ProviderSelector(
                                 }
                             )
                             Text(
-                                text = provider.defaultModelId,
+                                text = provider.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)

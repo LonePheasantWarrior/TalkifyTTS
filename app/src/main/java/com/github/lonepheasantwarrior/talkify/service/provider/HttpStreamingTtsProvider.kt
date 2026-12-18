@@ -39,20 +39,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - [buildHttpRequest]：单块请求构建
  * - [processStreamResponse]：流式响应解析（经 [emitAudio] 回传音频）
  * - [mapHttpError]：HTTP 错误响应体 → 用户可读消息
- * - [chunkMaxLength] / [getAudioConfig] 等元数据
+ * - [chunkMaxLength] / [defaultAudioConfig] 等元数据
  *
  * @param callbackDispatcher 监听器回调的派发器，默认主线程；
  *   JVM 测试可注入 [Dispatchers.Unconfined] 以避免依赖 Android 主线程
  */
 abstract class HttpStreamingTtsProvider(
-    private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main
+    protected val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main
 ) : AbstractTtsProvider() {
 
     /** 单块文本最大字符数 */
     protected abstract val chunkMaxLength: Int
 
     /** 校验配置是否可发起合成；返回错误消息，null 表示通过 */
-    protected abstract fun validateConfig(config: BaseProviderConfig): String?
+    abstract override fun validateConfig(config: BaseProviderConfig): String?
 
     /** 构建单块文本的流式 HTTP 请求 */
     protected abstract fun buildHttpRequest(
@@ -66,7 +66,7 @@ abstract class HttpStreamingTtsProvider(
      * 音频数据必须通过 [emitAudio] 回传：流水线模式下它会写入块缓冲并
      * 由流水线按序 flush，保证跨块音频顺序。
      */
-    protected abstract suspend fun processStreamResponse(
+    abstract suspend fun processStreamResponse(
         response: Response,
         chunkIndex: Int,
         config: BaseProviderConfig,
@@ -170,7 +170,7 @@ abstract class HttpStreamingTtsProvider(
         }
 
         logInfo("Starting synthesis: textLength=${text.length}, pitch=${params.pitch}, speechRate=${params.speechRate}")
-        logDebug("Audio config: ${getAudioConfig().getFormatDescription()}")
+        logDebug("Audio config: ${defaultAudioConfig.getFormatDescription()}")
 
         // 会话代际：入口自增并捕获快照，全部回调出口校验（P1-15）
         val session = beginSynthesisSession()
@@ -247,7 +247,7 @@ abstract class HttpStreamingTtsProvider(
             isFirstChunk = false
             listener.onSynthesisStarted()
         }
-        val audioConfig = getAudioConfig()
+        val audioConfig = defaultAudioConfig
         listener.onAudioAvailable(
             aligned,
             audioConfig.sampleRate,
@@ -312,7 +312,7 @@ abstract class HttpStreamingTtsProvider(
                             sink(data)
                             hasAudio = true
                         } +
-                        PcmAlignmentElement(PcmFrameAssembler(getAudioConfig().frameSizeBytes))
+                        PcmAlignmentElement(PcmFrameAssembler(defaultAudioConfig.frameSizeBytes))
                 ) {
                     val success = fetchChunk(chunks[index], index, config, params, listener, listener.session)
                     // 其他块已有音频不能证明本块成功。纯标点尾块允许静音。
@@ -327,7 +327,7 @@ abstract class HttpStreamingTtsProvider(
                         isFirstChunk = false
                         listener.onSynthesisStarted()
                     }
-                    val audioConfig = getAudioConfig()
+                    val audioConfig = defaultAudioConfig
                     listener.onAudioAvailable(
                         data,
                         audioConfig.sampleRate,

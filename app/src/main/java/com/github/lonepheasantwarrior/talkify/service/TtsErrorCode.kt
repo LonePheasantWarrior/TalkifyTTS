@@ -130,6 +130,7 @@ object TtsErrorCode {
         return when {
             errorMessage.contains("API Key", ignoreCase = true) ||
                     errorMessage.contains("认证", ignoreCase = true) ||
+                    errorMessage.contains("鉴权", ignoreCase = true) ||
                     errorMessage.contains("auth", ignoreCase = true) -> {
                 ERROR_API_AUTH_FAILED
             }

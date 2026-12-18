@@ -1,6 +1,5 @@
 package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
-import android.speech.tts.Voice
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
@@ -13,16 +12,15 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TextChunkSplitter
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VOICE_NAME_SEPARATOR
+import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -62,7 +60,7 @@ class AliyunBailianProvider internal constructor(
 
     companion object {
         const val DEFAULT_API_URL = AliyunBailianRequestBuilder.DEFAULT_API_URL
-        const val DEFAULT_MODEL_ID = AliyunBailianRequestBuilder.DEFAULT_MODEL_ID
+        val DEFAULT_MODEL_ID: String = AliyunBailianRequestBuilder.DEFAULT_MODEL_ID
         const val DEFAULT_VOICE_ID = AliyunBailianRequestBuilder.DEFAULT_VOICE_ID
 
         /** 服务端限制：单次 send 文本最多 20,000 字符 */
@@ -98,27 +96,6 @@ class AliyunBailianProvider internal constructor(
         loadVoiceIdsFromXml(R.xml.bailian_qwen_audio_tts_voices)
     }
 
-    /** 发现入口会反复调用 onGetVoices：缓存 音色 × 语言 的 Voice 列表，避免重复构造 */
-    private val supportedVoicesCache: List<Voice> by lazy {
-        val voices = mutableListOf<Voice>()
-        for (langCode in supportedLanguages) {
-            val locale = Locale.forLanguageTag(langCode)
-            for (voiceId in voiceIds) {
-                voices.add(
-                    Voice(
-                        "$voiceId$VOICE_NAME_SEPARATOR$langCode",
-                        locale,
-                        Voice.QUALITY_NORMAL,
-                        Voice.LATENCY_NORMAL,
-                        true,
-                        emptySet()
-                    )
-                )
-            }
-        }
-        voices
-    }
-
     private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -126,6 +103,9 @@ class AliyunBailianProvider internal constructor(
 
     @Volatile
     private var engineInstance: AliyunStreamTtsEngine? = null
+
+    /** 匿名设备标识（ticket.device_id）：只生成一次，避免每个任务重复读取系统 Android ID 并哈希 */
+    private val deviceId: String by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { deviceIdProvider() }
 
     /** 当前正在执行的 SDK 任务 token（每轮任务唯一），stop()/release() 用于定向取消活动任务 */
     @Volatile
@@ -142,17 +122,35 @@ class AliyunBailianProvider internal constructor(
 
     override fun getDefaultModelId(): String = ProviderIds.AliyunBailian.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.QWEN_AUDIO_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
+
+    override fun validateConfig(config: BaseProviderConfig): String? {
+        val aliyunConfig = config as? AliyunBailianConfig
+            ?: return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        if (aliyunConfig.apiKey.isBlank()) {
+            return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
+        }
+        val apiUrl = AliyunBailianRequestBuilder.resolveApiUrl(aliyunConfig.apiUrl)
+        if (!AliyunBailianRequestBuilder.isValidEndpoint(apiUrl)) {
+            return INVALID_ENDPOINT_MESSAGE
+        }
+        return null
+    }
 
     override fun getEffectiveModelId(config: BaseProviderConfig): String =
-        AliyunBailianRequestBuilder.resolveModelId(config.modelId)
+        AliyunBailianRequestBuilder.resolveModelId((config as? AliyunBailianConfig)?.modelId.orEmpty())
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.QWEN_AUDIO_TTS)
-
-    override fun getSupportedVoices(): List<Voice> = supportedVoicesCache
+    ): VoiceOutputCapability {
+        val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
+        if (realVoiceId.isEmpty()) {
+            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+        }
+        // 输出格式固定为 PCM 16-bit 24 kHz；复刻/声音设计等非内置音色同样支持请求级覆盖
+        return VoiceOutputCapability.Known(defaultAudioConfig)
+    }
 
     override fun synthesize(
         text: String,
@@ -162,18 +160,13 @@ class AliyunBailianProvider internal constructor(
     ) {
         checkNotReleased()
 
-        val aliyunConfig = config as? AliyunBailianConfig
-        if (aliyunConfig == null) {
-            logError("Invalid config type, expected AliyunBailianConfig")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
+        val validationError = validateConfig(config)
+        if (validationError != null) {
+            logError("Config validation failed: $validationError")
+            listener.onError(validationError)
             return
         }
-
-        if (aliyunConfig.apiKey.isBlank()) {
-            logError("API Key is not configured")
-            listener.onError(TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED))
-            return
-        }
+        val aliyunConfig = config as AliyunBailianConfig
 
         if (text.isEmpty()) {
             logWarning("待朗读文本内容为空")
@@ -187,11 +180,6 @@ class AliyunBailianProvider internal constructor(
         }
 
         val apiUrl = AliyunBailianRequestBuilder.resolveApiUrl(aliyunConfig.apiUrl)
-        if (!AliyunBailianRequestBuilder.isValidEndpoint(apiUrl)) {
-            logError("Invalid WebSocket endpoint: $apiUrl")
-            listener.onError(INVALID_ENDPOINT_MESSAGE)
-            return
-        }
 
         val modelId = AliyunBailianRequestBuilder.resolveModelId(aliyunConfig.modelId)
         val voiceId = AliyunBailianRequestBuilder.resolveVoiceId(
@@ -204,7 +192,7 @@ class AliyunBailianProvider internal constructor(
             "Starting streaming synthesis: textLength=${text.length}, model=$modelId, " +
                 "voice=$voiceId, pitch=${params.pitch}, speechRate=${params.speechRate}"
         )
-        logDebug("Audio config: ${getAudioConfig().getFormatDescription()}")
+        logDebug("Audio config: ${defaultAudioConfig.getFormatDescription()}")
 
         val engine = getOrCreateEngine()
         // 会话代际：入口取消旧任务并捕获快照，全部回调出口校验（P1-15）
@@ -266,12 +254,12 @@ class AliyunBailianProvider internal constructor(
                         startedNotified = startedNotified,
                     )
                 ) {
-                    TaskResult.Completed -> Unit
-                    TaskResult.Cancelled -> {
+                    SdkSessionResult.Completed -> Unit
+                    SdkSessionResult.Cancelled -> {
                         cancelled = true
                     }
 
-                    is TaskResult.Failed -> failureMessage = result.message
+                    is SdkSessionResult.Failed -> failureMessage = result.message
                 }
                 if (cancelled || failureMessage != null) break
             }
@@ -303,7 +291,7 @@ class AliyunBailianProvider internal constructor(
     /**
      * 在单个 NUI 流式任务内完成一段文本的合成。
      *
-     * 返回 [TaskResult.Cancelled] 表示会话已被取消/作废（调用方静默退出），
+     * 返回 [SdkSessionResult.Cancelled] 表示会话已被取消/作废（调用方静默退出），
      * 失败原因由调用方统一通过 [reportError] 上报，保证单终态。
      */
     private suspend fun synthesizeTask(
@@ -317,14 +305,14 @@ class AliyunBailianProvider internal constructor(
         listener: TtsSynthesisListener,
         session: Long,
         startedNotified: AtomicBoolean,
-    ): TaskResult {
-        if (!isSynthesisSessionActive(session)) return TaskResult.Cancelled
-        val audioConfig = getAudioConfig()
+    ): SdkSessionResult {
+        if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
+        val audioConfig = defaultAudioConfig
         val taskId = UUID.randomUUID().toString()
         val ticket = AliyunBailianRequestBuilder.buildTicket(
             apiKey = config.apiKey,
             apiUrl = apiUrl,
-            deviceId = deviceIdProvider(),
+            deviceId = deviceId,
         )
         val parameters = AliyunBailianRequestBuilder.buildParameters(
             modelId = modelId,
@@ -339,7 +327,7 @@ class AliyunBailianProvider internal constructor(
         val taskToken = engineTokenSeq.incrementAndGet()
         activeEngineToken = taskToken
 
-        val gate = AliyunSessionGate()
+        val gate = SdkSessionGate()
         // SDK 包装层在正常完成后仍会持有回调对象直到下一轮 start/cancel：
         // 回调内只弱引用当前监听器，任务收尾即置空，避免保留上一场次的交付桥/监听器
         val listenerRef = AtomicReference<TtsSynthesisListener?>(listener)
@@ -364,8 +352,15 @@ class AliyunBailianProvider internal constructor(
                     AliyunStreamEvent.SENTENCE_END -> Unit
 
                     AliyunStreamEvent.SYNTHESIS_COMPLETE -> {
-                        logDebug("Synthesis task complete: $taskId")
-                        gate.complete(TaskOutcome.Completed)
+                        if (retCode != 0) {
+                            // 官方约定：整个任务以 SYNTHESIS_COMPLETE 且 code == 0 为成功终态
+                            val message = AliyunErrorParser.fromTaskFailure(retCode, errorMessage, allResponse)
+                            logError("Synthesis task completed with error: code=$retCode, message=$message")
+                            gate.complete(SdkTerminalOutcome.Failed(message))
+                        } else {
+                            logDebug("Synthesis task complete: $taskId")
+                            gate.complete(SdkTerminalOutcome.Completed)
+                        }
                     }
 
                     AliyunStreamEvent.TASK_FAILED -> {
@@ -375,7 +370,7 @@ class AliyunBailianProvider internal constructor(
                             allResponse,
                         )
                         logError("Synthesis task failed: code=$retCode, message=$message")
-                        gate.complete(TaskOutcome.Failed(message))
+                        gate.complete(SdkTerminalOutcome.Failed(message))
                     }
 
                     AliyunStreamEvent.UNKNOWN -> {
@@ -399,7 +394,7 @@ class AliyunBailianProvider internal constructor(
             }
         }
 
-        var finalResult: TaskResult = TaskResult.Cancelled
+        var finalResult: SdkSessionResult = SdkSessionResult.Cancelled
         try {
             val startCode = engine.start(
                 token = taskToken,
@@ -413,18 +408,18 @@ class AliyunBailianProvider internal constructor(
                 finalResult = failureResultFor(startCode, gate)
                 return finalResult
             }
-            if (!isSynthesisSessionActive(session)) return TaskResult.Cancelled
+            if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
             gate.currentOutcome?.let {
-                finalResult = it.toTaskResult()
+                finalResult = it.toSessionResult()
                 return finalResult
             }
             notifyStarted(listenerRef, session, startedNotified)
 
             val sendChunks = TextChunkSplitter.split(taskText, MAX_SEND_TEXT_CHARS)
             for (chunk in sendChunks) {
-                if (!isSynthesisSessionActive(session)) return TaskResult.Cancelled
+                if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
                 gate.currentOutcome?.let {
-                    finalResult = it.toTaskResult()
+                    finalResult = it.toSessionResult()
                     return finalResult
                 }
                 val sendCode = engine.send(taskToken, chunk)
@@ -435,9 +430,9 @@ class AliyunBailianProvider internal constructor(
                 }
             }
 
-            if (!isSynthesisSessionActive(session)) return TaskResult.Cancelled
+            if (!isSynthesisSessionActive(session)) return SdkSessionResult.Cancelled
             gate.currentOutcome?.let {
-                finalResult = it.toTaskResult()
+                finalResult = it.toSessionResult()
                 return finalResult
             }
             val stopCode = engine.asyncStop(taskToken)
@@ -450,11 +445,11 @@ class AliyunBailianProvider internal constructor(
             finalResult = awaitOutcome(gate, session)
             return finalResult
         } catch (e: CancellationException) {
-            finalResult = TaskResult.Cancelled
+            finalResult = SdkSessionResult.Cancelled
             throw e
         } catch (e: Exception) {
             logError("Synthesis task failed unexpectedly", e)
-            finalResult = TaskResult.Failed(
+            finalResult = SdkSessionResult.Failed(
                 TtsErrorCode.getErrorMessage(
                     TtsErrorCode.ERROR_SYNTHESIS_FAILED,
                     e.message ?: "未知错误"
@@ -464,7 +459,7 @@ class AliyunBailianProvider internal constructor(
         } finally {
             listenerRef.set(null)
             // 终态清理异步化：取消/完成均通过引擎串行执行器落位，不阻塞本协程退出
-            if (finalResult is TaskResult.Completed) {
+            if (finalResult is SdkSessionResult.Completed) {
                 engine.complete(taskToken)
             } else {
                 engine.cancel(taskToken)
@@ -477,30 +472,24 @@ class AliyunBailianProvider internal constructor(
      * 非 0 SDK 返回码统一收敛：若回调已先一步落定终态（TASK_FAILED/COMPLETED），
      * 以回调终态为准（可保留服务端 header 错误详情），否则再按本地错误码映射。
      */
-    private fun failureResultFor(code: Int, gate: AliyunSessionGate): TaskResult {
-        return gate.currentOutcome?.toTaskResult()
-            ?: TaskResult.Failed(AliyunErrorParser.friendlyMessage(code))
+    private fun failureResultFor(code: Int, gate: SdkSessionGate): SdkSessionResult {
+        return gate.currentOutcome?.toSessionResult()
+            ?: SdkSessionResult.Failed(AliyunErrorParser.friendlyMessage(code))
     }
 
     private suspend fun awaitOutcome(
-        gate: AliyunSessionGate,
+        gate: SdkSessionGate,
         session: Long,
-    ): TaskResult {
-        val timeoutNanos = sessionIdleTimeoutMs * 1_000_000L
-        while (true) {
-            gate.currentOutcome?.let { return it.toTaskResult() }
-            if (!isSynthesisSessionActive(session)) return TaskResult.Cancelled
-            // 单调时钟计算空闲时长，避免系统时间校调造成误判
-            val elapsedSinceActivity = System.nanoTime() - gate.lastActivityNanos
-            val remainingNanos = timeoutNanos - elapsedSinceActivity
-            if (remainingNanos <= 0) {
+    ): SdkSessionResult {
+        val outcome = gate.awaitWithIdleTimeout(
+            timeoutMs = sessionIdleTimeoutMs,
+            isActive = { isSynthesisSessionActive(session) },
+            timeoutMessage = TIMEOUT_ERROR_MESSAGE,
+            onTimeout = {
                 logError("Synthesis task timed out after ${sessionIdleTimeoutMs}ms without activity")
-                return TaskResult.Failed(TIMEOUT_ERROR_MESSAGE)
-            }
-            val remainingMs = (remainingNanos + 999_999L) / 1_000_000L
-            val outcome = withTimeoutOrNull(remainingMs) { gate.await() }
-            if (outcome != null) return outcome.toTaskResult()
-        }
+            },
+        ) ?: return SdkSessionResult.Cancelled
+        return outcome.toSessionResult()
     }
 
     private fun notifyStarted(
@@ -562,54 +551,4 @@ class AliyunBailianProvider internal constructor(
     override fun createDefaultConfig(): BaseProviderConfig {
         return AliyunBailianConfig()
     }
-}
-
-private sealed interface TaskOutcome {
-    data object Completed : TaskOutcome
-    data class Failed(val message: String) : TaskOutcome
-}
-
-private sealed interface TaskResult {
-    data object Completed : TaskResult
-    data class Failed(val message: String) : TaskResult
-    data object Cancelled : TaskResult
-}
-
-private fun TaskOutcome.toTaskResult(): TaskResult = when (this) {
-    TaskOutcome.Completed -> TaskResult.Completed
-    is TaskOutcome.Failed -> TaskResult.Failed(message)
-}
-
-/**
- * 会话终态闸门：SDK 回调线程写入终态，会话协程等待；
- * 所有回调刷新活动时间用于空闲超时判定。
- */
-private class AliyunSessionGate {
-    private val terminal = CompletableDeferred<TaskOutcome>()
-    private val outcomeRef = AtomicReference<TaskOutcome?>(null)
-
-    @Volatile
-    var lastActivityNanos: Long = System.nanoTime()
-        private set
-
-    val currentOutcome: TaskOutcome?
-        get() = outcomeRef.get()
-
-    val isTerminal: Boolean
-        get() = outcomeRef.get() != null
-
-    val failureMessage: String?
-        get() = (outcomeRef.get() as? TaskOutcome.Failed)?.message
-
-    fun touch() {
-        lastActivityNanos = System.nanoTime()
-    }
-
-    fun complete(outcome: TaskOutcome) {
-        if (outcomeRef.compareAndSet(null, outcome)) {
-            terminal.complete(outcome)
-        }
-    }
-
-    suspend fun await(): TaskOutcome = terminal.await()
 }

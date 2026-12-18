@@ -21,7 +21,6 @@
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
-| 阿里云百炼 NUI SDK 官方资料 | `doc/provider/aliyun/V2.7.7-039-20261217_Android_TLS` | 阿里云版权物，仅作接入参考 |
 | 腾讯云流式 TTS Android Demo | `examples/QCloudTTS_*` | 腾讯云版权物，仅作接入参考，计划移出主仓库 |
 | Umami 官方脚本 | `doc/umami/*.js` | Umami Software GmbH，MIT；版权与许可声明保留于文件头部 |
 

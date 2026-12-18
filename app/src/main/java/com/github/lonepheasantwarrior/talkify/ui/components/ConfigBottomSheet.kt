@@ -30,6 +30,8 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
+import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.model.ConfigItem
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LanguageBoost
@@ -887,9 +889,7 @@ private fun buildConfigFromItems(
                 appId = appId,
                 secretId = secretId,
                 secretKey = secretKey,
-                voiceId = voiceId,
-                apiUrl = apiUrl,
-                modelId = modelId
+                voiceId = voiceId
             )
         }
         is AzureConfig -> {
@@ -974,7 +974,6 @@ private fun buildConfigFromItems(
         is LocalModelConfig -> {
             LocalModelConfig(
                 voiceId = voiceId,
-                apiUrl = "",
                 modelId = modelId
             )
         }

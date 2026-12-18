@@ -59,6 +59,8 @@
     <string name="custom_voice_id_placeholder">第三方平台的自定义音色 ID</string>
     <string name="voice_custom_display">自定义</string>
     <string name="voice_select_placeholder">请选择声音</string>
+    <string name="voice_search_placeholder">搜索音色名称、分组或语言</string>
+    <string name="voice_search_empty">没有匹配的音色</string>
 
     <!-- 接口规范（Google 供应商） -->
     <string name="label_api_spec">接口规范</string>

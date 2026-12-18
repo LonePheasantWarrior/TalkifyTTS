@@ -109,12 +109,12 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
     override fun getDefaultModelId(): String = ProviderIds.MiniMax.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.MINIMAX_TTS
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_32K_MONO
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.MINIMAX_TTS)
+    ): VoiceOutputCapability = knownPcmCapability(config, voiceId)
 
     override fun synthesize(
         text: String,
@@ -545,10 +545,10 @@ class MiniMaxProvider : AbstractTtsProvider() {
                     put("pitch", pitch)
                 })
                 put("audio_setting", JSONObject().apply {
-                    put("sample_rate", getAudioConfig().sampleRate)
+                    put("sample_rate", defaultAudioConfig.sampleRate)
                     put("bitrate", 128000)
                     put("format", "mp3")
-                    put("channel", getAudioConfig().channelCount)
+                    put("channel", defaultAudioConfig.channelCount)
                 })
                 if (config.languageBoost != LanguageBoost.OFF) {
                     put("language_boost", config.languageBoost.apiValue)

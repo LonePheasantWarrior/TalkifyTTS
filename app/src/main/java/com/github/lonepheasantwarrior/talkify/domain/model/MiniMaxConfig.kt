@@ -43,4 +43,4 @@ data class MiniMaxConfig(
     val continuousSound: Boolean? = null, // null=默认(不传参数), true=更自然韵律, false=更快速度
     val languageBoost: LanguageBoost = LanguageBoost.OFF,
     val englishNormalization: Boolean = false
-) : BaseProviderConfig(voiceId, apiUrl, modelId)
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable

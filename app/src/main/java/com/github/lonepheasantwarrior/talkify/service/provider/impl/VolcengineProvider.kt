@@ -12,9 +12,11 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineErrorParser
 import com.github.lonepheasantwarrior.talkify.service.provider.VolcengineParamMapper
+import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,7 +41,7 @@ import java.util.UUID
  * 请求要点：
  * - 认证：`X-Api-Key` 请求头；`X-Request-Id` 随机 UUID 便于排查
  * - 模型：请求体 `model_id`，默认 [DEFAULT_MODEL_ID]
- * - 输出：PCM 16-bit 24 kHz 单声道（[AudioConfig.SEED_TTS3]），与系统 TTS 管道零转换对接
+ * - 输出：PCM 16-bit 24 kHz 单声道（[AudioConfig.PCM_16BIT_24K_MONO]），与系统 TTS 管道零转换对接
  * - 表达：`voice_settings` 的 speed / volume / pitch / instructions（风格指令）
  * - 阅读场景关闭 Markdown 解析与行内语音标签，按原文逐字朗读
  *
@@ -48,15 +50,20 @@ import java.util.UUID
  * API 模型：doubao-seed-tts-3.0
  * API 文档：https://docs.volcengine.com/docs/zh/doubao-voice/seed-tts-3-0-http-streaming
  */
-class VolcengineProvider : HttpStreamingTtsProvider() {
+class VolcengineProvider internal constructor(
+    callbackDispatcher: CoroutineDispatcher,
+) : HttpStreamingTtsProvider(callbackDispatcher) {
+
+    constructor() : this(Dispatchers.Main)
 
     companion object {
         const val DEFAULT_API_URL = VolcengineRequestBuilder.DEFAULT_API_URL
-        const val DEFAULT_MODEL_ID = VolcengineRequestBuilder.DEFAULT_MODEL_ID
+        val DEFAULT_MODEL_ID: String = VolcengineRequestBuilder.DEFAULT_MODEL_ID
         const val FALLBACK_VOICE_ID = "multi_female_tuanzi_v3_uranus_bigtts"
     }
 
-    override val chunkMaxLength: Int = 300
+    /** 豆包语音 3.0 HTTP 单向流式接口单次请求最大可合成 10000 字符（官方文档限制） */
+    override val chunkMaxLength: Int = 10_000
 
     override val configLabels: Map<String, Int> = mapOf(
         "api_key" to R.string.api_key_label,
@@ -79,12 +86,19 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
 
     override fun getDefaultModelId(): String = ProviderIds.Volcengine.defaultModelId
 
-    override fun getAudioConfig(): AudioConfig = AudioConfig.SEED_TTS3
+    override val defaultAudioConfig: AudioConfig get() = AudioConfig.PCM_16BIT_24K_MONO
 
     override fun getVoiceOutputCapability(
         config: BaseProviderConfig,
         voiceId: String,
-    ): VoiceOutputCapability = knownPcmCapability(voiceId, AudioConfig.SEED_TTS3)
+    ): VoiceOutputCapability {
+        val realVoiceId = extractRealVoiceName(voiceId)?.trim().orEmpty()
+        if (realVoiceId.isEmpty()) {
+            return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
+        }
+        // 3.0 输出固定为 PCM 16-bit 24 kHz；自定义/复刻音色同样支持请求级覆盖
+        return VoiceOutputCapability.Known(defaultAudioConfig)
+    }
 
     override fun getEffectiveModelId(config: BaseProviderConfig): String {
         val configured = (config as? VolcengineConfig)?.modelId.orEmpty()
@@ -116,7 +130,7 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
             text = text,
             modelId = effectiveModel,
             languageCode = VolcengineRequestBuilder.languageCode(params.language),
-            audioConfig = getAudioConfig(),
+            audioConfig = defaultAudioConfig,
             params = params,
             styleInstruction = volcConfig.styleInstruction
         )
@@ -164,7 +178,8 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
                     if (line.isBlank()) continue
 
                     when (val event = VolcengineStreamParser.parse(line)) {
-                        null -> logError("Failed to parse JSON: $line")
+                        // 原文可能包含用户文本/服务端回显：release 也会输出 ERROR 日志，只记录长度
+                        null -> logError("Failed to parse JSON line (length=${line.length})")
 
                         is VolcengineStreamParser.Event.Ready -> {
                             logDebug("Stream ready: session_id=${event.sessionId}")
@@ -196,7 +211,7 @@ class VolcengineProvider : HttpStreamingTtsProvider() {
                         is VolcengineStreamParser.Event.Error -> {
                             logError("API error: code=${event.code}, type=${event.type}, message=${event.message}")
                             hasError = true
-                            withContext(Dispatchers.Main) {
+                            withContext(callbackDispatcher) {
                                 listener.onError(event.message)
                             }
                             break
@@ -262,16 +277,23 @@ internal object VolcengineRequestBuilder {
 
     const val DEFAULT_API_URL = "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming"
 
-    const val DEFAULT_MODEL_ID = "doubao-seed-tts-3.0"
+    /** 默认模型：豆包语音 3.0（与 ProviderIds 单一来源对齐） */
+    val DEFAULT_MODEL_ID: String = ProviderIds.Volcengine.defaultModelId
 
     private const val VOICE_ID_PLACEHOLDER = "{voice_id}"
+
+    /** 官方完整端点形态 `.../text-to-speech/{voice_id}/streaming`：替换其中已有的 voice 段 */
+    private val OFFICIAL_STREAMING_ENDPOINT =
+        Regex("(?i)(/text-to-speech/)([^/]+)(/streaming(?:\\?.*)?)$")
 
     /**
      * 构建请求端点。
      *
      * 自定义地址支持三种写法：
      * - 含 `{voice_id}` 占位符：按路径段编码替换（默认模板即此形式）
-     * - 已以 `/streaming` 结尾：视为完整端点直接使用
+     * - 已以 `/streaming` 结尾：视为完整端点；若为官方
+     *   `/text-to-speech/{已配置音色}/streaming` 形态，则原位替换 voice 段，
+     *   保证配置音色与沉浸式请求级音色覆盖生效
      * - 其他基础地址：追加 `/{voice_id}/streaming`
      */
     fun buildEndpoint(apiUrl: String, voiceId: String): String {
@@ -279,7 +301,9 @@ internal object VolcengineRequestBuilder {
         val encodedVoiceId = URLEncoder.encode(voiceId, StandardCharsets.UTF_8.name()).replace("+", "%20")
         return when {
             template.contains(VOICE_ID_PLACEHOLDER) -> template.replace(VOICE_ID_PLACEHOLDER, encodedVoiceId)
-            template.endsWith("/streaming") -> template
+            template.endsWith("/streaming") -> OFFICIAL_STREAMING_ENDPOINT.replace(template) { match ->
+                "${match.groupValues[1]}$encodedVoiceId${match.groupValues[3]}"
+            }
             else -> "${template.trimEnd('/')}/$encodedVoiceId/streaming"
         }
     }

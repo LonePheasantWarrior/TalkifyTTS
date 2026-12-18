@@ -2,6 +2,7 @@ package com.github.lonepheasantwarrior.talkify.service.provider.impl
 
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
+import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.tencent.cloud.stream.tts.FlowingSpeechSynthesizerRequest
 import com.tencent.cloud.stream.tts.core.exception.SynthesizerException
@@ -284,7 +285,7 @@ class TencentCloudProviderTest {
         assertTrue(listener.awaitTerminal())
         assertEquals(1, listener.errors.size)
         assertEquals(
-            "语音合成失败: 鉴权失败，请检查 App ID、Secret ID 与 Secret Key (错误码: 10003)",
+            "语音合成失败: 认证失败，请检查 App ID、Secret ID 与 Secret Key (错误码: 10003)",
             listener.errors.single(),
         )
         assertEquals(0, listener.completedCount.get())
@@ -394,6 +395,43 @@ class TencentCloudProviderTest {
         assertTrue(session.cancelCalled)
         assertFalse(session.stopCalled)
         assertTrue(session.processed.isEmpty())
+        provider.release()
+    }
+
+    @Test
+    fun `invalid non numeric voice fails before creating synthesizer`() {
+        val factory = FakeFactory()
+        val provider = TencentCloudProvider(factory, 1000)
+        val listener = RecordingListener()
+
+        provider.synthesize(
+            "你好。",
+            SynthesisParams(voiceOverride = "not-a-number"),
+            config,
+            listener,
+        )
+
+        assertTrue(listener.awaitTerminal())
+        assertEquals(1, listener.errors.size)
+        assertTrue(listener.errors.single().contains("音色 ID 必须为纯数字"))
+        assertEquals(0, listener.completedCount.get())
+        assertTrue(factory.sessions.isEmpty())
+        provider.release()
+    }
+
+    @Test
+    fun `capability accepts custom numeric voice with fallback sample rate`() {
+        val provider = TencentCloudProvider(FakeFactory(), 1000)
+        val capability = provider.getVoiceOutputCapability(config, "200000400")
+        assertTrue(capability is VoiceOutputCapability.Known)
+        assertEquals(
+            TencentCloudProvider.DEFAULT_SAMPLE_RATE,
+            (capability as VoiceOutputCapability.Known).audioConfig.sampleRate,
+        )
+        assertTrue(
+            provider.getVoiceOutputCapability(config, "custom-not-number")
+                is VoiceOutputCapability.Unsupported
+        )
         provider.release()
     }
 

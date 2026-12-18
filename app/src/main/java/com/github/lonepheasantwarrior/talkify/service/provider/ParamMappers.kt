@@ -217,19 +217,27 @@ internal object AliyunParamMapper {
         val tag = language?.trim()?.lowercase(java.util.Locale.ROOT) ?: return null
         if (tag.isEmpty() || tag == "auto") return null
         val normalized = tag.replace('_', '-')
-        val base = normalized.substringBefore('-')
-        // 粤语：ISO 639-3 yue 或常见地区标签 zh-HK / zh-MO
-        if (base == "yue" || normalized == "zh-hk" || normalized.startsWith("zh-hk-") ||
-            normalized == "zh-mo" || normalized.startsWith("zh-mo-")
+        val rawBase = normalized.substringBefore('-')
+        // Android 上游可能传 ISO 639-2 三字母代码（zho/chi/cmn），统一规范为 zh
+        val base = when (rawBase) {
+            "zho", "chi", "cmn" -> "zh"
+            else -> rawBase
+        }
+        val rawRegion = normalized.substringAfter('-', "").substringBefore('-')
+        val region = normalizeRegion(rawRegion)
+        val canonical = if (region.isEmpty()) base else "$base-$region"
+        // 粤语：ISO 639-3 yue 或常见地区标签 zh-HK / zh-MO（兼容 zho-HKG / zho-MAC）
+        if (base == "yue" || canonical == "zh-hk" || canonical.startsWith("zh-hk-") ||
+            canonical == "zh-mo" || canonical.startsWith("zh-mo-")
         ) {
             return "zh-yue"
         }
         // 其余方言代号原样透传（按完整代号或 "-" 边界匹配，避免 zh-sh 误伤 zh-shan）
-        DIALECT_HINTS.firstOrNull { normalized == it || normalized.startsWith("$it-") }?.let { dialect ->
+        DIALECT_HINTS.firstOrNull { canonical == it || canonical.startsWith("$it-") }?.let { dialect ->
             return dialect
         }
         return when (base) {
-            "zh", "zho", "chi", "cmn" -> "zh"
+            "zh" -> "zh"
             "en", "eng" -> "en"
             "ja", "jpn" -> "ja"
             "ko", "kor" -> "ko"
@@ -247,6 +255,15 @@ internal object AliyunParamMapper {
             "ar", "ara" -> "ar"
             else -> null
         }
+    }
+
+    /** 地区代码归一：兼容 ISO 3166-1 alpha-3（Android 偶尔会传 CHN/HKG/MAC） */
+    private fun normalizeRegion(region: String): String = when (region) {
+        "chn", "cn" -> "cn"
+        "hkg", "hk" -> "hk"
+        "mac", "mo" -> "mo"
+        "twn", "tw" -> "tw"
+        else -> region
     }
 
     private fun roundTo2(value: Float): Float = (value * 100f).roundToInt() / 100f

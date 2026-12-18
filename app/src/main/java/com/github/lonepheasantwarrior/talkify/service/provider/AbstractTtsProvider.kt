@@ -86,7 +86,11 @@ abstract class AbstractTtsProvider : TtsProviderApi {
         return createDefaultLanguage()
     }
 
-    override fun getSupportedVoices(): List<Voice> {
+    /**
+     * 系统发现入口会反复调用 onGetVoices：缓存 音色 × 语言 的 Voice 列表，
+     * 避免每次重复构造（阿里云 153 音色 × 17 语言规模下尤其明显）。
+     */
+    private val supportedVoicesCache: List<Voice> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val voices = mutableListOf<Voice>()
         for (langCode in supportedLanguages) {
             for (voiceId in voiceIds) {
@@ -102,8 +106,10 @@ abstract class AbstractTtsProvider : TtsProviderApi {
                 )
             }
         }
-        return voices
+        voices
     }
+
+    override fun getSupportedVoices(): List<Voice> = supportedVoicesCache
 
     override fun getDefaultVoiceId(
         lang: String?,
@@ -161,17 +167,21 @@ abstract class AbstractTtsProvider : TtsProviderApi {
         invalidateSynthesisSession()
     }
 
-    override fun getAudioConfig(): AudioConfig {
-        return AudioConfig()
-    }
+    /** 固定输出格式供应商的默认 PCM 配置；按音色/模型变化的供应商覆写 [resolveAudioConfig] */
+    protected open val defaultAudioConfig: AudioConfig
+        get() = AudioConfig()
+
+    override fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String?): AudioConfig =
+        defaultAudioConfig
 
     /**
      * 为「具体配置 + 音色」构造已知输出格式能力。
      * 子类仅在真实请求路径会尊重 `voiceOverride` 且输出格式可靠时调用。
      */
     protected fun knownPcmCapability(
+        config: BaseProviderConfig,
         voiceId: String,
-        audioConfig: AudioConfig,
+        audioConfig: AudioConfig = resolveAudioConfig(config, voiceId),
     ): VoiceOutputCapability {
         if (voiceId.isBlank() || !isVoiceIdCorrect(voiceId)) {
             return VoiceOutputCapability.Unsupported(VoiceCapabilityReason.VOICE_UNSUPPORTED)
@@ -186,6 +196,7 @@ abstract class AbstractTtsProvider : TtsProviderApi {
     ): String {
         val override = params.voiceOverride
             ?.let { extractRealVoiceName(it) ?: it }
+            ?.trim()
             ?.takeIf { it.isNotBlank() }
         return override ?: configuredVoiceId
     }

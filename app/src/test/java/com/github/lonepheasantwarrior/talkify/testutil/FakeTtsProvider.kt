@@ -63,7 +63,8 @@ class FakeTtsProvider(
         released = true
     }
 
-    override fun getAudioConfig(): AudioConfig = reportedAudioConfig
+    override fun resolveAudioConfig(config: BaseProviderConfig, voiceId: String?): AudioConfig =
+        reportedAudioConfig
     override fun getSupportedLanguages(): Set<String> = setOf("zho", "eng")
     override fun getDefaultLanguage(): Array<String> = arrayOf("zh", "CN", "")
     override fun getSupportedVoices(): List<Voice> = emptyList()

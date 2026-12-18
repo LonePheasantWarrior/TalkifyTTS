@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voices>
+    <!-- 多语种与方言音色（4 个旗舰音色，支持中英文、多语种及上海话/广东话等方言） -->
+    <voice id="longanhuan_v3.1" displayName="龙安欢_v3.1" description="女 · 支持中文、英文、多语种与方言" language="多语种与方言" scenario="多语种/方言" group="多语种与方言音色" model="qwen-audio-3.1-tts-flash、qwen-audio-3.1-tts-plus" />
+    <voice id="longanlingxin_v3.1" displayName="龙安灵心_v3.1" description="女 · 支持中文、英文、多语种与方言" language="多语种与方言" scenario="多语种/方言" group="多语种与方言音色" model="qwen-audio-3.1-tts-flash、qwen-audio-3.1-tts-plus" />
+    <voice id="longanfengyue_v3.1" displayName="龙安风悦_v3.1" description="女 · 支持中文、英文、多语种与方言" language="多语种与方言" scenario="多语种/方言" group="多语种与方言音色" model="qwen-audio-3.1-tts-flash、qwen-audio-3.1-tts-plus" />
+    <voice id="xunanchuan_v3.1" displayName="许南川" description="男 · 支持中文、英文、多语种与方言" language="多语种与方言" scenario="多语种/方言" group="多语种与方言音色" model="qwen-audio-3.1-tts-flash、qwen-audio-3.1-tts-plus" />
+
+    <!-- 精品中文音色（仅 qwen-audio-3.1-tts-flash；Bella 支持中英双语） -->
+    <voice id="yuxiaoyun_v3.1" displayName="于小云" description="元气、亲切、自然（女）；适用：广告营销、广播、客服助手、旁白" language="中文" scenario="广告营销、广播、客服助手、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qiaoxiaojiao_v3.1" displayName="乔小娇" description="俏丽、可爱（女）；适用：广告营销、客服助手、有声书" language="中文" scenario="广告营销、客服助手、有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xiaxiaochen_v3.1" displayName="夏小晨" description="元气、明亮（女）；适用：广告营销、有声书" language="中文" scenario="广告营销、有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="anmingyuan_v3.1" displayName="安明远" description="清亮、自然（男）；适用：广告营销、有声书、旁白" language="中文" scenario="广告营销、有声书、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="wenhuaiqing_v3.1" displayName="温怀清" description="清亮、柔和（女）；适用：儿童故事、客服助手、广告营销、新闻播报" language="中文" scenario="儿童故事、客服助手、广告营销、新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="anxiaolan_v3.1" displayName="安小岚" description="清甜、纯净（女）；适用：有声书、客服助手、旁白、新闻播报、广告营销" language="中文" scenario="有声书、客服助手、旁白、新闻播报、广告营销" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xieshurou_v3.1" displayName="谢舒柔" description="柔和、自然、知性（女）；适用：有声书、客服助手、旁白" language="中文" scenario="有声书、客服助手、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="baiqinglan_v3.1" displayName="白清岚" description="明亮、清纯（女）；适用：语音助手、客服助手" language="中文" scenario="语音助手、客服助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xuyuyuan_v3.1" displayName="许玉远" description="知性、成熟、质感（女）；适用：广告营销、新闻播报、旁白、客服助手、有声书" language="中文" scenario="广告营销、新闻播报、旁白、客服助手、有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="anruorou_v3.1" displayName="安若柔" description="气声、知性（女）；适用：旁白、语音助手" language="中文" scenario="旁白、语音助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="wenhuaizhi_v3.1" displayName="闻怀之" description="稳重、成熟（女）；适用：有声书、新闻播报、广告营销、客服助手、旁白" language="中文" scenario="有声书、新闻播报、广告营销、客服助手、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xiaoxingzhi_v3.1" displayName="萧行之" description="端庄、贵气（女）；适用：新闻播报、有声书、旁白、客服助手" language="中文" scenario="新闻播报、有声书、旁白、客服助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="guyunshu_v3.1" displayName="顾云舒" description="成熟、稳重（女）；适用：音乐电台、客服助手、有声书、旁白" language="中文" scenario="音乐电台、客服助手、有声书、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="huozhuoshi_v3.1" displayName="霍拙石" description="清亮（男）；适用：有声书、广告营销、旁白" language="中文" scenario="有声书、广告营销、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="yeqinghe_v3.1" displayName="叶清禾" description="亲切、温柔（女）；适用：有声书、广告营销、旁白、客服助手" language="中文" scenario="有声书、广告营销、旁白、客服助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="yunhuanhuan_v3.1" displayName="云欢欢" description="高亢、热情（女）；适用：有声书、旁白、客服助手" language="中文" scenario="有声书、旁白、客服助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xuxiaoqiao_v3.1" displayName="徐小俏" description="自然、俏皮（女）；适用：有声书、旁白、客服助手" language="中文" scenario="有声书、旁白、客服助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="baianran_v3.1" displayName="白安然" description="低沉、浑厚、气声（女）；适用：配音讲解、有声书、旁白" language="中文" scenario="配音讲解、有声书、旁白" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="xuyanchu_v3.1" displayName="许言初" description="沉稳、磁性（女）；适用：新闻播报、有声书" language="中文" scenario="新闻播报、有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="yezhiqing_v3.1" displayName="叶知晴" description="轻快、自然（女）；适用：儿童故事、客服助手、语音助手" language="中文" scenario="儿童故事、客服助手、语音助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="andi_v3.1" displayName="安迪" description="ABC口音（男）；适用：语音助手" language="中文" scenario="语音助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="anyuqing_v3.1" displayName="安语晴" description="甜妹（女）；适用：语音助手、旁白、新闻播报" language="中文" scenario="语音助手、旁白、新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="linxiaoling_v3.1" displayName="林小灵" description="甜妹（女）；适用：语音助手" language="中文" scenario="语音助手" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longfeifei_v3.1" displayName="龙菲菲_v3.1" description="甜妹（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longjing_v3.1" displayName="龙婧_v3.1" description="质感、沉稳（女）；适用：新闻播报" language="中文" scenario="新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longqiang_v3.1" displayName="龙嫱_v3.1" description="浪漫、风情（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longyan_v3.1" displayName="龙颜_v3.1" description="温暖、自然、亲切（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longxiaobai_v3.1" displayName="龙小白_v3.1" description="磁性、质感（女）；适用：新闻播报" language="中文" scenario="新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longyue_v3.1" displayName="龙悦_v3.1" description="温暖、磁性（女）；适用：有声书" language="中文" scenario="有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longcheng_v3.1" displayName="龙橙_v3.1" description="智慧、磁性（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longlaotie_v3.1" displayName="龙老铁_v3.1" description="东北、直率（男）；适用：方言" language="中文" scenario="方言" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longshao_v3.1" displayName="龙邵_v3.1" description="积极、元气（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longshu_v3.1" displayName="龙书_v3.1" description="沉稳、磁性（男）；适用：新闻播报" language="中文" scenario="新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longze_v3.1" displayName="龙泽_v3.1" description="温暖、元气、自然（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longhao_v3.1" displayName="龙浩_v3.1" description="多情、忧郁（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longjin_v3.1" displayName="龙津_v3.1" description="优雅、温润（男）；适用：诗词朗诵" language="中文" scenario="诗词朗诵" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longnan_v3.1" displayName="龙楠_v3.1" description="睿智（男）；适用：有声书" language="中文" scenario="有声书" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longshuo_v3.1" displayName="龙硕_v3.1" description="博才、干练（男）；适用：新闻播报" language="中文" scenario="新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longtian_v3.1" displayName="龙天_v3.1" description="磁性、理智（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longxiaocheng_v3.1" displayName="龙小诚_v3.1" description="磁性、低音（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longke_v3.1" displayName="龙可_v3.1" description="懵懂（儿童）；适用：童声" language="中文" scenario="童声" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="loongbella_v3.1" displayName="Bella_v3.1" description="干练、磁性、知性（女）；适用：英文、新闻播报" language="中英文" scenario="英文、新闻播报" group="精品中文音色" model="qwen-audio-3.1-tts-flash" />
+
+    <!-- 精品英文音色（仅支持英文） -->
+    <voice id="Emily_v3.1" displayName="Emily" description="英式女声（女）" language="英文" scenario="英式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Luna_v3.1" displayName="Luna" description="英式女声（女）" language="英文" scenario="英式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Eric_v3.1" displayName="Eric" description="英式男声（男）" language="英文" scenario="英式男声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Luca_v3.1" displayName="Luca" description="英式男声（男）" language="英文" scenario="英式男声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Abby_v3.1" displayName="Abby" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Annie_v3.1" displayName="Annie" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Ava_v3.1" displayName="Ava" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Beth_v3.1" displayName="Beth" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Betty_v3.1" displayName="Betty" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Cally_v3.1" displayName="Cally" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Cindy_v3.1" displayName="Cindy" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Donna_v3.1" displayName="Donna" description="美式女声（女）" language="英文" scenario="美式女声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Andy_v3.1" displayName="Andy" description="美式男声（男）" language="英文" scenario="美式男声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="Brian_v3.1" displayName="Brian" description="美式男声（男）" language="英文" scenario="美式男声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="David_v3.1" displayName="David" description="美式男声（男）" language="英文" scenario="美式男声" group="精品英文音色" model="qwen-audio-3.1-tts-flash" />
+
+    <!-- 其他系统音色（仅支持中文，仅北京地域） -->
+    <voice id="longanyuanfei_v3.1" displayName="龙安元妃_v3.1" description="高傲妃子音（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longjielidou_v3.1" displayName="龙杰力豆_v3.1" description="天真男童音（男）；适用：儿童陪伴" language="中文" scenario="儿童陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanlingxi_v3.1" displayName="龙安灵希_v3.1" description="可爱甜美音（女）；适用：社交陪伴（精品中文）" language="中文" scenario="社交陪伴（精品中文）" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longhuohuo_v3.1" displayName="龙火火_v3.1" description="顽皮少年音（男）；适用：角色音" language="中文" scenario="角色音" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longyingtao_v3.1" displayName="龙应桃_v3.1" description="温柔淡定女（女）；适用：客服" language="中文" scenario="客服" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanya_v3.1" displayName="龙安雅_v3.1" description="高雅气质女（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longwan_v3.1" displayName="龙婉_v3.1" description="细腻柔声女（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longxing_v3.1" displayName="龙星_v3.1" description="温婉邻家女（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longhua_v3.1" displayName="龙华_v3.1" description="元气甜美女（女）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longhan_v3.1" displayName="龙寒_v3.1" description="温暖痴情男（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanzhi_v3.1" displayName="龙安智_v3.1" description="睿智轻熟男（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longzhe_v3.1" displayName="龙哲_v3.1" description="呆板大暖男（男）；适用：社交陪伴" language="中文" scenario="社交陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanyang_v3.1" displayName="龙安洋_v3.1" description="阳光大男孩（男）；适用：社交陪伴（标杆音色）" language="中文" scenario="社交陪伴（标杆音色）" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="libai_v3.1" displayName="李白_v3.1" description="古代诗仙男（男）；适用：诗词朗诵" language="中文" scenario="诗词朗诵" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longling_v3.1" displayName="龙铃_v3.1" description="稚气呆板女（女）；适用：童声" language="中文" scenario="童声" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longniuniu_v3.1" displayName="龙牛牛_v3.1" description="阳光男童声（男）；适用：消费电子-儿童有声书" language="中文" scenario="消费电子-儿童有声书" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longshanshan_v3.1" displayName="龙闪闪_v3.1" description="戏剧化童声（男）；适用：消费电子-儿童有声书" language="中文" scenario="消费电子-儿童有声书" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longpaopao_v3.1" displayName="龙泡泡_v3.1" description="飞天泡泡音（女）；适用：消费电子-儿童陪伴" language="中文" scenario="消费电子-儿童陪伴" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="loongstella_v3.1" displayName="loongstella_v3.1" description="飒爽利落女（女）；适用：新闻播报" language="中文" scenario="新闻播报" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longyuan_v3.1" displayName="龙媛_v3.1" description="温暖治愈女（女）；适用：有声书" language="中文" scenario="有声书" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longmiao_v3.1" displayName="龙妙_v3.1" description="抑扬顿挫女（女）；适用：有声书" language="中文" scenario="有声书" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longsanshu_v3.1" displayName="龙三叔_v3.1" description="沉稳质感男（男）；适用：有声书" language="中文" scenario="有声书" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanli_v3.1" displayName="龙安莉_v3.1" description="利落从容女（女）；适用：语音助手" language="中文" scenario="语音助手" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanwen_v3.1" displayName="龙安温_v3.1" description="优雅知性女（女）；适用：语音助手" language="中文" scenario="语音助手" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanlang_v3.1" displayName="龙安朗_v3.1" description="清爽利落男（男）；适用：语音助手" language="中文" scenario="语音助手" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longxiaoxia_v3.1" displayName="龙小夏_v3.1" description="沉稳权威女（女）；适用：语音助手" language="中文" scenario="语音助手" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="longanchong_v3.1" displayName="龙安冲_v3.1" description="激情推销男（男）；适用：直播带货" language="中文" scenario="直播带货" group="其他系统音色" model="qwen-audio-3.1-tts-flash" />
+
+    <!-- 小语种音色（qwen-audio-3.1-tts-flash-* 命名；未列出的语种可传 language_hints=["other"]） -->
+    <voice id="qwen-audio-3.1-tts-flash-zora_bg" displayName="Zora" description="本地名称：Зора（男）" language="保加利亚语" scenario="保加利亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-linde_nl" displayName="Linde" description="男" language="荷兰语" scenario="荷兰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-hajnal_hu" displayName="Hajnal" description="女" language="匈牙利语" scenario="匈牙利语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-senin_ro" displayName="Senin" description="男" language="罗马尼亚语" scenario="罗马尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-birk_da" displayName="Birk" description="男" language="丹麦语" scenario="丹麦语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-lipa_hr" displayName="Lipa" description="男" language="克罗地亚语" scenario="克罗地亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-avgi_el" displayName="Avgi" description="本地名称：Αυγή（男）" language="希腊语" scenario="希腊语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-jitrenka_cs" displayName="Jitrenka" description="本地名称：Jitřenka（男）" language="捷克语" scenario="捷克语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-solglimt_nn" displayName="Solglimt" description="男" language="挪威语" scenario="挪威语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-glimma_sv" displayName="Glimma" description="女" language="瑞典语" scenario="瑞典语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-svar_hi" displayName="Svar" description="本地名称：स्वर（男）" language="印地语" scenario="印地语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-iskra_sk" displayName="Iskra" description="女" language="斯洛伐克语" scenario="斯洛伐克语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-aava_fi" displayName="Aava" description="男" language="芬兰语" scenario="芬兰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-sahar_ur" displayName="Sahar" description="本地名称：سحر（男）" language="乌尔都语" scenario="乌尔都语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-jasna_sr" displayName="Jasna" description="本地名称：Јасна（男）" language="塞尔维亚语" scenario="塞尔维亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-brisa_es_mx" displayName="Brisa" description="女" language="墨西哥西班牙语" scenario="墨西哥西班牙语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-ausra_lt" displayName="Ausra" description="本地名称：Aušra（男）" language="立陶宛语" scenario="立陶宛语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-rasa_lv" displayName="Rasa" description="女" language="拉脱维亚语" scenario="拉脱维亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-deniz_tr" displayName="Deniz" description="男" language="土耳其语" scenario="土耳其语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-ava_fa" displayName="Ava" description="本地名称：آوا（男）" language="波斯语" scenario="波斯语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-or_he" displayName="Or" description="本地名称：אור（男）" language="希伯来语" scenario="希伯来语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-ayalguu_mn" displayName="Ayalguu" description="本地名称：Аялгуу（男）" language="蒙古语" scenario="蒙古语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zarja_sl" displayName="Zarja" description="男" language="斯洛文尼亚语" scenario="斯洛文尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-ishiq_az" displayName="Ishiq" description="本地名称：İşıq（男）" language="阿塞拜疆语" scenario="阿塞拜疆语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zorza_pl" displayName="Zorza" description="男" language="波兰语" scenario="波兰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-alba_ca" displayName="Alba" description="男" language="加泰罗尼亚语" scenario="加泰罗尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-romduol_km" displayName="Romduol" description="本地名称：រំដួល（男）" language="高棉语" scenario="高棉语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-aurora_pt_br" displayName="Aurora" description="男" language="巴西葡萄牙语" scenario="巴西葡萄牙语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-dao_lo" displayName="Dao" description="本地名称：ດາວ（男）" language="老挝语" scenario="老挝语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-tsiskari_ka" displayName="Tsiskari" description="本地名称：ცისკარი（男）" language="格鲁吉亚语" scenario="格鲁吉亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-lente_af" displayName="Lente" description="女" language="南非荷兰语" scenario="南非荷兰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-kiran_ne" displayName="Kiran" description="本地名称：किरण（男）" language="尼泊尔语" scenario="尼泊尔语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zorka_be" displayName="Zorka" description="本地名称：Зорка（女）" language="白俄罗斯语" scenario="白俄罗斯语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-nilaav_ml" displayName="Nilaav" description="本地名称：നിലാവ്（女）" language="马拉雅拉姆语" scenario="马拉雅拉姆语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-staer_lb" displayName="Staer" description="本地名称：Stär（女）" language="卢森堡语" scenario="卢森堡语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-drita_sq" displayName="Drita" description="男" language="阿尔巴尼亚语" scenario="阿尔巴尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-nila_ta" displayName="Nila" description="本地名称：நிலா（女）" language="泰米尔语" scenario="泰米尔语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-aruna_si" displayName="Aruna" description="本地名称：අරුණ（男）" language="僧伽罗语" scenario="僧伽罗语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-vennela_te" displayName="Vennela" description="本地名称：వెన్నెల（男）" language="泰卢固语" scenario="泰卢固语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-sade_et" displayName="Sade" description="本地名称：Säde（女）" language="爱沙尼亚语" scenario="爱沙尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-bituon_ceb" displayName="Bituon" description="男" language="宿务语" scenario="宿务语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-vedrina_bs" displayName="Vedrina" description="女" language="波斯尼亚语" scenario="波斯尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-layaung_my" displayName="LaYaung" description="本地名称：လရောင်（男）" language="缅甸语" scenario="缅甸语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-luys_hy" displayName="Luys" description="本地名称：Լույս（女）" language="亚美尼亚语" scenario="亚美尼亚语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-lumen_la" displayName="Lumen" description="男" language="拉丁语" scenario="拉丁语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-birta_is" displayName="Birta" description="男" language="冰岛语" scenario="冰岛语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zerniq_mt" displayName="Zerniq" description="本地名称：Żerniq（女）" language="马耳他语" scenario="马耳他语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-nuru_sw" displayName="Nuru" description="女" language="斯瓦希里语" scenario="斯瓦希里语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-arai_kk" displayName="Arai" description="本地名称：Арай（男）" language="哈萨克语" scenario="哈萨克语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zetwal_crs" displayName="Zetwal" description="女" language="塞舌尔克里奥尔语" scenario="塞舌尔克里奥尔语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-zoria_uk" displayName="Zoria" description="本地名称：Зоря（男）" language="乌克兰语" scenario="乌克兰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-nagi_ja" displayName="Nagi" description="本地名称：凪（男）" language="日语" scenario="日语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-haneul_ko" displayName="Haneul" description="本地名称：하늘（男）" language="韩语" scenario="韩语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-aube_fr" displayName="Aube" description="女" language="法语" scenario="法语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-lerche_de" displayName="Lerche" description="女" language="德语" scenario="德语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-veter_ru" displayName="Veter" description="本地名称：Ветер（男）" language="俄语" scenario="俄语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-rugiada_it" displayName="Rugiada" description="女" language="意大利语" scenario="意大利语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-albor_es" displayName="Albor" description="男" language="西班牙语" scenario="西班牙语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-farol_pt" displayName="Farol" description="男" language="葡萄牙语" scenario="葡萄牙语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-naseem_ar" displayName="Naseem" description="本地名称：نسيم（男）" language="阿拉伯语" scenario="阿拉伯语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-embun_id" displayName="Embun" description="男" language="印尼语" scenario="印尼语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-may_vi" displayName="May" description="本地名称：Mây（男）" language="越南语" scenario="越南语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-bayu_ms" displayName="Bayu" description="男" language="马来语" scenario="马来语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-sailom_th" displayName="Sailom" description="本地名称：สายลม（男）" language="泰语" scenario="泰语" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+    <voice id="qwen-audio-3.1-tts-flash-hiraya_tl" displayName="Hiraya" description="女" language="菲律宾语（他加禄语）" scenario="菲律宾语（他加禄语）" group="小语种音色" model="qwen-audio-3.1-tts-flash" />
+</voices>

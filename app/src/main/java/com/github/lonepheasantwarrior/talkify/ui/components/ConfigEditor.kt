@@ -360,11 +360,15 @@ private fun ConfigItemEditor(
 ) {
     if (item.isVoiceSelector && availableVoices.isNotEmpty()) {
         var expanded by remember { mutableStateOf(false) }
+        var query by remember { mutableStateOf("") }
         val selectedVoice = availableVoices.find { it.voiceId == item.value }
 
         ExposedDropdownMenuBox(
             expanded = expanded,
-            onExpandedChange = { expanded = it },
+            onExpandedChange = {
+                expanded = it
+                if (!it) query = ""
+            },
             modifier = modifier
         ) {
             OutlinedTextField(
@@ -383,17 +387,58 @@ private fun ConfigItemEditor(
 
             ExposedDropdownMenu(
                 expanded = expanded,
-                onDismissRequest = { expanded = false }
+                onDismissRequest = {
+                    expanded = false
+                    query = ""
+                }
             ) {
-                availableVoices.forEach { voice ->
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.voice_search_placeholder)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                )
+                val keyword = query.trim()
+                val filteredVoices = if (keyword.isEmpty()) {
+                    availableVoices
+                } else {
+                    availableVoices.filter { voice ->
+                        voice.displayName.contains(keyword, ignoreCase = true) ||
+                            voice.voiceId.contains(keyword, ignoreCase = true) ||
+                            voice.group?.contains(keyword, ignoreCase = true) == true ||
+                            voice.language.contains(keyword, ignoreCase = true)
+                    }
+                }
+                if (filteredVoices.isEmpty()) {
                     DropdownMenuItem(
-                        text = { Text(voice.displayName) },
-                        onClick = {
-                            onValueChange(voice.voiceId)
-                            onVoiceSelected(voice)
-                            expanded = false
-                        }
+                        text = { Text(stringResource(R.string.voice_search_empty)) },
+                        onClick = {},
+                        enabled = false
                     )
+                } else {
+                    filteredVoices.forEach { voice ->
+                        val label = voice.group?.takeIf { it.isNotBlank() }
+                            ?.let { "$it · ${voice.displayName}" }
+                            ?: voice.displayName
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                onValueChange(voice.voiceId)
+                                onVoiceSelected(voice)
+                                query = ""
+                                expanded = false
+                            }
+                        )
+                    }
                 }
             }
         }
