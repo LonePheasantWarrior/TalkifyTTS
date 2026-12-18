@@ -6,7 +6,7 @@
 
 <p><strong>把大模型声音装进你的阅读软件</strong></p>
 
-<p>一款 Android 系统级 TTS 引擎。安装一次，即可在 Legado（开源阅读）、Google Play 图书等任意支持 TTS 的应用中，使用 9 家云端语音服务与本地离线音色朗读。</p>
+<p>一款 Android 系统级 TTS 引擎。安装一次，即可在 Legado（开源阅读）、Google Play 图书等任意支持 TTS 的应用中，使用 10 家云端语音服务与本地离线音色朗读。</p>
 
 <p>
   <a href="https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-4F6BFF?style=for-the-badge&logo=android&logoColor=white" alt="下载最新版本" /></a>
@@ -40,7 +40,7 @@
 | 能力 | 说明 |
 |:---|:---|
 | **开箱即用** | Azure 43 种音色无需 API Key；本地模型下载后断网可用。 |
-| **9 家云端语音服务** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI、Fish Audio，随时切换。 |
+| **10 家云端语音服务** | 阿里云百炼、火山引擎、腾讯云、微软 Azure、MiniMax、小米 MiMo、Google Gemini、OpenAI、Fish Audio、ElevenLabs，随时切换。 |
 | **本地离线合成** | ZipVoice-Distill（sherpa-onnx）内置 12 个中文音色，约 200 MB 按需下载，合成不上传、无调用费用。 |
 | **沉浸式朗读** | 自动区分旁白、对白、应答，按角色分配音色，支持小说与对话稿。 |
 | **流式低延迟** | 边合成边播放，长文分块预取；前台服务与权限引导保障后台连续朗读。 |
@@ -59,6 +59,7 @@
 | [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |
 | [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
 | [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
+| [ElevenLabs](https://elevenlabs.io/app/developers/api-keys) | `eleven_multilingual_v2` | 搜索账户可用音色，支持语言筛选与音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 
 点击供应商名称可前往控制台获取凭据。若无法直连 Google Gemini、OpenAI 或 Fish Audio，可在对应供应商的「高级设置」中选择 HTTP 或 SOCKS，填写代理主机和端口。各供应商独立设置。
 
@@ -67,6 +68,8 @@
 - 「公共」和「工作区」支持按名称、语言筛选，也可以直接粘贴 32 位音色 ID。「中文」包含简体和繁体音色。
 - 选好音色并保存配置后，再次选声会先打开「近期」，不必联网加载列表。首页试听沿用所选语言；切换到「全部语言」并选声保存即可取消筛选。首页临时试听其他音色不会改变默认朗读音色。
 - 合成仍需联网。名称含 `free` 的模型排在最前；默认模型 `s3-pro` 使用 API 余额，使用免费额度可选 `s3-pro-free`。更换或清空密钥并保存后，原密钥下的近期音色会被清除。
+
+**ElevenLabs**：填写具有音色读取和语音合成权限的 API Key，点击「浏览 ElevenLabs 音色」。从「全部」「个人」或「工作区」中搜索，也可直接粘贴区分大小写的音色 ID。选择音色并保存后，首页试听沿用语言筛选；再次选声可从「近期」快速切换。语言筛选只用于找音色，不会强制指定朗读语言。
 
 **关于本地引擎**：ZipVoice-Distill（sherpa-onnx，int8，24 kHz）按句流式合成，模型约 200 MB，首次使用时由应用引导下载，不增加 APK 体积；下载源自动使用加速链路（GitHub：`ghfast.top` → `gh-proxy.com` → 源站；Hugging Face：`hf-mirror.com` → `huggingface.co`）。模型权重基于 Emilia 数据集训练（CC-BY-NC-4.0），仅供个人学习等非商业用途。
 

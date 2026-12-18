@@ -91,6 +91,12 @@ sealed class ProviderIds {
         override val provider: String = "OpenAI"
     }
 
+    data object ElevenLabs : ProviderIds() {
+        override val providerId = "elevenLabs"
+        override val defaultModelId = "eleven_multilingual_v2"
+        override val provider = "ElevenLabs"
+    }
+
     data object FishAudio : ProviderIds() {
         override val providerId = "fishAudio"
         override val defaultModelId = "s3-pro"
@@ -133,7 +139,7 @@ sealed class ProviderIds {
          * 获取所有定义的供应商 ID 列表
          */
         val entries: List<ProviderIds> by lazy {
-            listOf(Azure, Volcengine, TencentCloud, AliyunBailian, Xiaomi, MiniMax, Google, OpenAI, FishAudio, LocalModel)
+            listOf(Azure, Volcengine, TencentCloud, AliyunBailian, Xiaomi, MiniMax, Google, OpenAI, FishAudio, ElevenLabs, LocalModel)
         }
     }
 }

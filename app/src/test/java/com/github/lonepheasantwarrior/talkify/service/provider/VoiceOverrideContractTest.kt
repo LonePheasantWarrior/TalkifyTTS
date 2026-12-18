@@ -1,12 +1,14 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.ElevenLabsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.MiniMaxProvider
@@ -46,6 +48,32 @@ class VoiceOverrideContractTest {
         val buffer = Buffer()
         request.body?.writeTo(buffer)
         return JSONObject(buffer.readUtf8())
+    }
+
+    @Test
+    fun `elevenlabs routes the segment voice in the path and keeps credentials out of URL and body`() {
+        val provider = TtsProviderFactory.createProvider("elevenLabs") as ElevenLabsProvider
+        val config = ElevenLabsConfig(" token ", "narrator", "eleven_flash_v2_5")
+        val request = buildRequest(provider, "你好", config, SynthesisParams(
+            speechRate = 180f, voiceOverride = "AbCd123::zho",
+        ))
+        assertEquals("https://api.elevenlabs.io/v1/text-to-speech/AbCd123/stream/with-timestamps?output_format=pcm_24000",
+            request.url.toString())
+        assertEquals("token", request.header("xi-api-key"))
+        val body = bodyJson(request)
+        assertEquals("eleven_flash_v2_5", body.getString("model_id"))
+        assertEquals("你好", body.getString("text"))
+        assertEquals(1.2, body.getJSONObject("voice_settings").getDouble("speed"), 0.0)
+        assertTrue(!body.has("language_code") && !body.toString().contains("token"))
+        val normal = buildRequest(provider, "Hi", config.copy(modelId = ""), SynthesisParams(speechRate = 30f))
+        assertEquals("narrator", normal.url.pathSegments[2])
+        assertEquals("eleven_multilingual_v2", bodyJson(normal).getString("model_id"))
+        assertEquals(0.7, bodyJson(normal).getJSONObject("voice_settings").getDouble("speed"), 0.0)
+        assertTrue(config.hasPrivateVoiceIds)
+        assertTrue(!provider.discoveryFor(config).isVoiceIdCorrect("narrator::zho"))
+        assertTrue(!provider.isConfigured(config.copy(voiceId = "")))
+        assertTrue(!provider.isConfigured(config.copy(modelId = "unknown")))
+        assertTrue(provider.isConfigured(config))
     }
 
     @Test

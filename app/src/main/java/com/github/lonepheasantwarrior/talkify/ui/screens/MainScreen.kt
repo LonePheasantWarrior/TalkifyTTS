@@ -78,6 +78,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
@@ -329,7 +331,7 @@ fun MainScreen(
         val voices = voiceRepository
             .voicesFor(currentProvider, freshConfig.modelId)
         // 只筛选首页试听，保留完整目录供切换语言和沉浸式角色选声。
-        availableVoices = if (freshConfig is FishAudioConfig) freshConfig.previewVoices(voices) else voices
+        availableVoices = if (freshConfig is OnlineVoiceConfig) freshConfig.previewVoices(voices) else voices
         selectedVoice = availableVoices.find { it.voiceId == freshConfig.voiceId } ?: availableVoices.firstOrNull()
     }
 
@@ -642,7 +644,7 @@ fun MainScreen(
                                 onInputTextChange = { inputText = it },
                                 availableVoices = availableVoices,
                                 selectedVoice = selectedVoice,
-                                languageLabel = (savedConfig as? FishAudioConfig)?.voiceLanguage?.filterLabel(),
+                                languageLabel = (savedConfig as? OnlineVoiceConfig)?.voiceLanguage?.filterLabel(),
                                 onBrowseVoices = if (voiceRepository is SearchableVoiceRepository) {
                                     viewModel::openConfigSheet
                                 } else null,
@@ -671,6 +673,7 @@ fun MainScreen(
                                         is XiaomiConfig -> saved.copy(voiceId = voiceId)
                                         is MiniMaxConfig -> saved.copy(voiceId = voiceId)
                                         is GoogleConfig -> saved.copy(voiceId = voiceId)
+                                        is ElevenLabsConfig -> saved.copy(voiceId = voiceId)
                                         is FishAudioConfig -> saved.copy(voiceId = voiceId)
                                         is OpenAIConfig -> saved.copy(voiceId = voiceId)
                                         is LocalModelConfig -> saved.copy(voiceId = voiceId)

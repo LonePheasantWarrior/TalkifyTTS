@@ -1,83 +1,51 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
-import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
-import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceLookupException
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
 import com.github.lonepheasantwarrior.talkify.service.provider.ProviderHttpClients
-import java.io.IOException
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONObject
 
 internal class FishAudioVoiceRepository(
-    private val configs: ProviderConfigRepository,
+    configs: ProviderConfigRepository,
     client: OkHttpClient = sharedOkHttpClient,
-) : SearchableVoiceRepository {
+) : OnlineVoiceRepository(configs) {
     private val clients = ProviderHttpClients(client)
 
-    // 常规读取只使用与配置一起提交的快照，编辑时的未保存密钥不会写入缓存。
-    override suspend fun catalogFor(provider: TtsProvider) = withContext(Dispatchers.IO) {
-        val config = configs.getConfig(provider.id) as FishAudioConfig
-        val voices = config.voiceSnapshot.value
-        if (config.voiceId.isBlank() || voices.any { it.voiceId == config.voiceId }) {
-            VoiceCatalog(voices)
-        } else {
-            val current = VoiceInfo(config.voiceId, config.voiceId)
-            VoiceCatalog(listOf(current) + voices.take(FishAudioConfig.RECENT_LIMIT - 1))
-        }
-    }
+    override val sources = listOf(VoiceSource.PUBLIC, VoiceSource.WORKSPACE)
+
+    override fun exactVoiceId(term: String) = term.takeIf(VOICE_ID::matches)?.lowercase()
 
     override suspend fun search(
-        key: String, query: String, mine: Boolean, page: Int, proxy: ProxyConfig,
+        key: String, query: String, source: VoiceSource, cursor: String?, proxy: ProxyConfig,
         language: VoiceLanguage,
     ): VoicePage {
+        val page = cursor?.toInt() ?: 1
         val client = withContext(Dispatchers.IO) { clients.forProxy(proxy) }
         val term = query.trim()
-        val byId = VOICE_ID.matches(term)
+        val id = exactVoiceId(term)
         val url = "https://api.fish.audio/model".toHttpUrl().newBuilder().apply {
-            if (byId) addPathSegment(term.lowercase())
+            if (id != null) addPathSegment(id)
             else {
                 addQueryParameter("page_number", page.toString())
                 addQueryParameter("page_size", PAGE_SIZE.toString())
                 language.queryTags.forEach { addQueryParameter("language", it) }
-                if (mine) addQueryParameter("self", "true")
+                if (source == VoiceSource.WORKSPACE) addQueryParameter("self", "true")
                 if (term.isNotBlank()) addQueryParameter("title", term)
             }
         }.build()
         val request = Request.Builder().url(url).header("Authorization", "Bearer ${key.trim()}").build()
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-
-                override fun onResponse(call: Call, response: Response) {
-                    continuation.resumeWith(runCatching {
-                        response.use {
-                            if (!it.isSuccessful) throw VoiceLookupException(it.code)
-                            val json = JSONObject(it.body?.string().orEmpty())
-                            if (byId) VoicePage(listOfNotNull(parseVoice(json)), false)
-                            else parsePage(json, page, language)
-                        }
-                    })
-                }
-            })
+        return fetch(client, request) { json ->
+            if (id != null) VoicePage(listOfNotNull(parseVoice(json))) else parsePage(json, page, language)
         }
     }
 
@@ -97,7 +65,8 @@ internal class FishAudioVoiceRepository(
             val voices = (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::parseVoice) }
                 .filter(language::matches)
             val hasMore = json.optBoolean("has_more", items.length() == PAGE_SIZE)
-            return VoicePage(voices.distinctBy { it.voiceId }, hasMore && nextOffset < limit)
+            val next = if (hasMore && nextOffset < limit) (page + 1).toString() else null
+            return VoicePage(voices.distinctBy { it.voiceId }, next)
         }
 
         private fun parseVoice(item: JSONObject): VoiceInfo? {

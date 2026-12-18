@@ -31,6 +31,8 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AliyunBailianConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ConfigItem
+import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.OnlineVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LanguageBoost
@@ -146,7 +148,7 @@ fun ConfigBottomSheet(
     val isLocalModel = configForEdit is LocalModelConfig
     val advancedItemKeys = remember(isLocalModel, configForEdit) {
         when {
-            configForEdit is FishAudioConfig -> ProxyConfig.ITEM_KEYS
+            configForEdit is OnlineVoiceConfig -> if (configForEdit is ProxyConfigurable) ProxyConfig.ITEM_KEYS else emptySet()
             isLocalModel -> setOf("api_url")
             configForEdit is GoogleConfig -> GoogleConfig.ADVANCED_ITEM_KEYS
             configForEdit is OpenAIConfig -> OpenAIConfig.ADVANCED_ITEM_KEYS
@@ -164,7 +166,7 @@ fun ConfigBottomSheet(
         mutableStateOf(VoiceCatalog(emptyList()))
     }
     var voiceLanguage by remember(currentProvider, isOpen) {
-        mutableStateOf((configForEdit as? FishAudioConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
+        mutableStateOf((configForEdit as? OnlineVoiceConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
     }
     var originalCatalog by remember(currentProvider, isOpen) { mutableStateOf(catalog) }
     var isVoicesLoading by remember(currentProvider, isOpen) { mutableStateOf(isOpen) }
@@ -186,7 +188,7 @@ fun ConfigBottomSheet(
         }
     }
 
-    val fishKey = if (configForEdit is FishAudioConfig && isOpen) {
+    val catalogKey = if (configForEdit is OnlineVoiceConfig && isOpen) {
         configItems.first { it.key == "api_key" }.value.trim()
     } else null
     val proxy = remember(configItems) { configItems.proxyConfig() }
@@ -238,11 +240,13 @@ fun ConfigBottomSheet(
                     configItems = editorItems,
                     availableVoices = compatibleVoices,
                     validationError = proxyError,
-                    voiceEditor = if (fishKey != null && voiceRepository is SearchableVoiceRepository) {
+                    voiceEditor = if (catalogKey != null && voiceRepository is SearchableVoiceRepository) {
                         { item, change ->
-                            FishVoiceSelector(
+                            OnlineVoiceSelector(
+                                providerName = currentProvider.name,
+                                supportsProxy = configForEdit is ProxyConfigurable,
                                 repository = voiceRepository,
-                                apiKey = fishKey,
+                                apiKey = catalogKey,
                                 proxy = proxy,
                                 proxyError = proxyError,
                                 selected = catalog[item.value],
@@ -250,16 +254,16 @@ fun ConfigBottomSheet(
                                 initialLanguage = voiceLanguage,
                                 onSelect = { voice, page, language ->
                                     voiceLanguage = language
-                                    catalog = FishAudioConfig.mergeSelection(voice, page, catalog)
+                                    catalog = OnlineVoiceConfig.mergeSelection(voice, page, catalog)
                                     change(voice.voiceId)
                                 },
                             )
                         }
                     } else null,
                     onItemValueChange = { changedItem, newValue ->
-                        val resetVoices = fishKey != null && changedItem.key == "api_key" && newValue.trim() != fishKey
+                        val resetVoices = catalogKey != null && changedItem.key == "api_key" && newValue.trim() != catalogKey
                         // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
-                        val restored = (configForEdit as? FishAudioConfig)?.takeIf {
+                        val restored = (configForEdit as? OnlineVoiceConfig)?.takeIf {
                             resetVoices && newValue.trim() == it.apiKey.trim()
                         }
                         if (resetVoices) {
@@ -448,14 +452,12 @@ private fun buildConfigItems(
 
     // 模型 ID（仅当供应商支持自定义且非 LocalModel 时展示，placeholder 显示默认值）
     // LocalModel 的模型选择在 when 分支中以 dropdown 形式处理
-    if (config is FishAudioConfig) {
+    if (config is OnlineVoiceConfig) {
         items.add(ConfigItem(
             key = "model_id",
             label = context.getString(R.string.model_select_label),
             value = config.modelId.ifBlank { defaultModelId },
-            dropdownOptions = FishAudioConfig.models
-                .sortedByDescending { it.contains("free", ignoreCase = true) }
-                .map { it to it },
+            dropdownOptions = config.modelOptions.map { it to it },
         ))
     } else if (config !is LocalModelConfig && defaultModelId.isNotEmpty()) {
         val modelIdLabel = getLabel("model_id")
@@ -472,7 +474,7 @@ private fun buildConfigItems(
     }
 
     when (config) {
-        is FishAudioConfig -> items.add(
+        is OnlineVoiceConfig -> items.add(
             ConfigItem("api_key", context.getString(R.string.api_key_label), config.apiKey, isPassword = true)
         )
         is AliyunBailianConfig -> {
@@ -835,6 +837,13 @@ private fun buildConfigFromItems(
     val modelId = items.find { it.key == "model_id" }?.value ?: ""
 
     return when (defaultConfig) {
+        is ElevenLabsConfig -> ElevenLabsConfig(
+            apiKey = items.first { it.key == "api_key" }.value.trim(),
+            voiceId = voiceId,
+            modelId = modelId.takeUnless { it == ProviderIds.ElevenLabs.defaultModelId }.orEmpty(),
+            voiceSnapshot = lazyOf(catalog.voices),
+            voiceLanguage = voiceLanguage,
+        )
         is FishAudioConfig -> FishAudioConfig(
             apiKey = items.first { it.key == "api_key" }.value.trim(),
             voiceId = voiceId,

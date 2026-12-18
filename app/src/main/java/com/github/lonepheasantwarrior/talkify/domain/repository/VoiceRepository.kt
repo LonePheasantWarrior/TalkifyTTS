@@ -56,14 +56,23 @@ interface VoiceRepository {
         catalogFor(provider).voicesFor(modelId)
 }
 
-/** 目录浏览是显式的联网操作，与普通读取已保存音色的路径分离。 */
+enum class VoiceSource { PUBLIC, AVAILABLE, PERSONAL, WORKSPACE, RECENT }
+
+/** 在线浏览和本地目录读取分离。游标由仓储解释，界面只保存翻页路径。 */
 interface SearchableVoiceRepository : VoiceRepository {
+    val sources: List<VoiceSource>
+
+    /** 仅对完整 ID 做供应商允许的规范化，名称搜索始终保留原始大小写。 */
+    fun exactVoiceId(term: String): String?
+
     suspend fun search(
-        key: String, query: String, mine: Boolean, page: Int, proxy: ProxyConfig = ProxyConfig(),
-        language: VoiceLanguage = VoiceLanguage.ALL,
+        key: String, query: String, source: VoiceSource, cursor: String? = null,
+        proxy: ProxyConfig = ProxyConfig(), language: VoiceLanguage = VoiceLanguage.ALL,
     ): VoicePage
 }
 
-data class VoicePage(val voices: List<VoiceInfo>, val hasNext: Boolean)
+data class VoicePage(val voices: List<VoiceInfo>, val nextCursor: String? = null) {
+    val hasNext get() = nextCursor != null
+}
 
 class VoiceLookupException(val status: Int) : Exception()

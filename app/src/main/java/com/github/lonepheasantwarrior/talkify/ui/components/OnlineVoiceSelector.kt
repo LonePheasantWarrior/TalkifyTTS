@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,18 +69,23 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceR
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceLookupException
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-private enum class VoiceSource(val label: Int) {
-    PUBLIC(R.string.fish_public),
-    WORKSPACE(R.string.fish_mine),
-    RECENT(R.string.fish_recent),
+private val VoiceSource.label get() = when (this) {
+    VoiceSource.PUBLIC -> R.string.online_voice_public
+    VoiceSource.AVAILABLE -> R.string.online_voice_available
+    VoiceSource.PERSONAL -> R.string.online_voice_personal
+    VoiceSource.WORKSPACE -> R.string.online_voice_mine
+    VoiceSource.RECENT -> R.string.online_voice_recent
 }
 
 @Composable
-internal fun FishVoiceSelector(
+internal fun OnlineVoiceSelector(
+    providerName: String,
+    supportsProxy: Boolean,
     repository: SearchableVoiceRepository,
     apiKey: String,
     proxy: ProxyConfig,
@@ -95,13 +101,15 @@ internal fun FishVoiceSelector(
         enabled = apiKey.isNotBlank(),
         onClick = { open = true },
     ) {
-        Text(selected?.displayName ?: stringResource(
-            if (apiKey.isBlank()) R.string.fish_key_first else R.string.fish_browse
-        ))
+        Text(when {
+            selected != null -> selected.displayName
+            apiKey.isBlank() -> stringResource(R.string.online_voice_key_first)
+            else -> stringResource(R.string.online_voice_browse, providerName)
+        })
     }
     if (apiKey.isNotBlank() && selected == null) {
         Text(
-            stringResource(R.string.fish_voice_pending),
+            stringResource(R.string.online_voice_pending),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -110,35 +118,42 @@ internal fun FishVoiceSelector(
 
     val usingProxy = proxy.proxyProtocol != ProxyConfig.NONE && proxyError == null
     var query by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf(if (recentVoices.isEmpty()) VoiceSource.PUBLIC else VoiceSource.RECENT) }
+    val sources = if (recentVoices.isEmpty()) repository.sources else repository.sources + VoiceSource.RECENT
+    var source by remember { mutableStateOf(if (recentVoices.isEmpty()) sources.first() else VoiceSource.RECENT) }
     var language by remember { mutableStateOf(initialLanguage) }
-    var page by remember(query, source, language) { mutableIntStateOf(1) }
-    var retry by remember { mutableIntStateOf(0) }
+    val cursors = remember(query, source, language) { mutableStateListOf<String>() }
+    val page = cursors.size + 1
+    var retry by remember(query, source, language, page) { mutableIntStateOf(0) }
     var result by remember(proxy, query, source, language, page, retry) { mutableStateOf<VoicePage?>(null) }
     var error by remember(proxy, query, source, language, page, retry) { mutableIntStateOf(0) }
     LaunchedEffect(apiKey, proxy, query, source, language, page, retry) {
         if (source == VoiceSource.RECENT) {
             val term = query.trim()
+            val id = repository.exactVoiceId(term)
             result = VoicePage(recentVoices.filter {
-                it.voiceId.equals(term, ignoreCase = true) ||
-                    (language.matches(it) && (it.displayName.contains(term, ignoreCase = true) ||
-                        it.voiceId.contains(term, ignoreCase = true)))
-            }, hasNext = false)
+                if (id != null) it.voiceId == id
+                else language.matches(it) && (it.displayName.contains(term, ignoreCase = true) ||
+                    it.voiceId.contains(term, ignoreCase = true))
+            })
             return@LaunchedEffect
         }
         if (proxyError != null) return@LaunchedEffect
-        if (query.isNotBlank()) delay(350)
+        if (query.isNotBlank() && page == 1 && retry == 0) delay(350)
         try {
-            result = repository.search(apiKey, query, source == VoiceSource.WORKSPACE, page, proxy, language)
+            result = repository.search(apiKey, query, source, cursors.lastOrNull(), proxy, language)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = when ((e as? VoiceLookupException)?.status) {
-                401, 403 -> R.string.fish_auth_error
-                404 -> R.string.fish_missing
-                429 -> R.string.fish_rate_limit
-                null -> if (usingProxy) R.string.fish_proxy_error else R.string.fish_load_error
-                else -> R.string.fish_service_error
+                401, 403 -> R.string.online_voice_auth_error
+                404 -> R.string.online_voice_missing
+                429 -> R.string.online_voice_rate_limit
+                null -> when {
+                    usingProxy -> R.string.online_voice_proxy_error
+                    supportsProxy -> R.string.online_voice_proxy_hint
+                    else -> R.string.online_voice_load_error
+                }
+                else -> R.string.online_voice_service_error
             }
         }
     }
@@ -155,7 +170,7 @@ internal fun FishVoiceSelector(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.GraphicEq, null, tint = colors.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.fish_picker), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.online_voice_picker), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = { open = false }) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.cancel))
                     }
@@ -164,13 +179,13 @@ internal fun FishVoiceSelector(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = {
-                        val hint = if (source == VoiceSource.RECENT) R.string.fish_search_recent else R.string.fish_search
+                        val hint = if (source == VoiceSource.RECENT) R.string.online_voice_search_recent else R.string.online_voice_search
                         Text(stringResource(hint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = if (query.isEmpty()) null else ({
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, stringResource(R.string.fish_clear_search))
+                            Icon(Icons.Rounded.Close, stringResource(R.string.online_voice_clear_search))
                         }
                     }),
                     shape = CircleShape,
@@ -187,7 +202,7 @@ internal fun FishVoiceSelector(
                     val pinFilters = maxHeight >= 320.dp
                     val filters: @Composable () -> Unit = {
                         Column(Modifier.background(colors.surfaceContainer)) {
-                            SourceTabs(source, recentVoices.isNotEmpty()) { source = it; focus.clearFocus() }
+                            SourceTabs(source, sources) { source = it; focus.clearFocus() }
                             LanguageChips(language) { language = it; focus.clearFocus() }
                         }
                     }
@@ -203,7 +218,7 @@ internal fun FishVoiceSelector(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     if (result == null) "" else stringResource(
-                                        if (source == VoiceSource.RECENT) R.string.fish_recent_count else R.string.fish_count,
+                                        if (source == VoiceSource.RECENT) R.string.online_voice_recent_count else R.string.online_voice_count,
                                         voices.size,
                                     ),
                                     Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
@@ -211,7 +226,7 @@ internal fun FishVoiceSelector(
                                 )
                                 if (source != VoiceSource.RECENT && usingProxy) {
                                     Text(
-                                        stringResource(R.string.fish_proxy_route, proxy.proxyProtocol.uppercase(), proxy.proxyHost, proxy.proxyPort),
+                                        stringResource(R.string.online_voice_proxy_route, proxy.proxyProtocol.uppercase(), proxy.proxyHost, proxy.proxyPort),
                                         Modifier.widthIn(max = 210.dp), style = MaterialTheme.typography.labelSmall,
                                         color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
@@ -222,7 +237,7 @@ internal fun FishVoiceSelector(
                             source != VoiceSource.RECENT && proxyError != null -> item { Text(proxyError, color = colors.error) }
                             error != 0 -> item {
                                 Text(stringResource(error), color = colors.error)
-                                TextButton(onClick = { retry++ }) { Text(stringResource(R.string.fish_retry)) }
+                                TextButton(onClick = { retry++ }) { Text(stringResource(R.string.online_voice_retry)) }
                             }
                             result == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                             voices.isEmpty() -> item {
@@ -230,13 +245,13 @@ internal fun FishVoiceSelector(
                                     Icon(Icons.Rounded.Search, null, tint = colors.outline, modifier = Modifier.size(36.dp))
                                     Text(stringResource(R.string.voice_search_empty), color = colors.onSurfaceVariant)
                                     if (source == VoiceSource.RECENT) {
-                                        TextButton(onClick = { source = VoiceSource.PUBLIC; focus.clearFocus() }) {
-                                            Text(stringResource(R.string.fish_search_public))
+                                        TextButton(onClick = { source = sources.first(); focus.clearFocus() }) {
+                                            Text(stringResource(R.string.online_voice_search_online, stringResource(sources.first().label)))
                                         }
                                     }
                                     if (query.isNotEmpty() || language != VoiceLanguage.ALL) {
                                         TextButton(onClick = { query = ""; language = VoiceLanguage.ALL }) {
-                                            Text(stringResource(R.string.fish_reset))
+                                            Text(stringResource(R.string.online_voice_reset))
                                         }
                                     }
                                 }
@@ -252,10 +267,15 @@ internal fun FishVoiceSelector(
                         }
                         if (page > 1 || result?.hasNext == true) item {
                             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                TextButton(enabled = page > 1, onClick = { page-- }) { Text(stringResource(R.string.fish_prev)) }
-                                Text(stringResource(R.string.fish_page, page), style = MaterialTheme.typography.labelLarge)
-                                TextButton(enabled = result?.hasNext == true, onClick = { page++ }) {
-                                    Text(stringResource(R.string.fish_next))
+                                TextButton(enabled = page > 1, onClick = { cursors.removeLastOrNull() }) {
+                                    Text(stringResource(R.string.online_voice_prev))
+                                }
+                                Text(stringResource(R.string.online_voice_page, page), style = MaterialTheme.typography.labelLarge)
+                                val next = result?.nextCursor?.takeUnless { it in cursors }
+                                TextButton(enabled = next != null, onClick = {
+                                    if (next != null && cursors.size == page - 1) cursors.add(next)
+                                }) {
+                                    Text(stringResource(R.string.online_voice_next))
                                 }
                             }
                         }
@@ -267,27 +287,25 @@ internal fun FishVoiceSelector(
 }
 
 @Composable
-private fun SourceTabs(source: VoiceSource, hasRecent: Boolean, onSelect: (VoiceSource) -> Unit) {
+private fun SourceTabs(source: VoiceSource, sources: List<VoiceSource>, onSelect: (VoiceSource) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceContainerHighest, CircleShape)
             .padding(4.dp),
     ) {
-        VoiceSource.entries.forEach { option ->
-            if (option != VoiceSource.RECENT || hasRecent) {
-                val active = source == option
-                Box(
-                    Modifier.weight(1f).clip(CircleShape)
-                        .then(if (active) Modifier.background(colors.primary) else Modifier)
-                        .selectable(active, role = Role.Tab) { onSelect(option) }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        stringResource(option.label), style = MaterialTheme.typography.labelLarge,
-                        color = if (active) colors.onPrimary else colors.onSurfaceVariant,
-                    )
-                }
+        sources.forEach { option ->
+            val active = source == option
+            Box(
+                Modifier.weight(1f).clip(CircleShape)
+                    .then(if (active) Modifier.background(colors.primary) else Modifier)
+                    .selectable(active, role = Role.Tab) { onSelect(option) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(option.label), style = MaterialTheme.typography.labelLarge,
+                    color = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                )
             }
         }
     }
@@ -316,7 +334,7 @@ private fun LanguageChips(selected: VoiceLanguage, onSelect: (VoiceLanguage) -> 
 
 @Composable
 internal fun VoiceLanguage.filterLabel(): String = when (this) {
-    VoiceLanguage.ALL -> stringResource(R.string.fish_all_languages)
+    VoiceLanguage.ALL -> stringResource(R.string.online_voice_all_languages)
     else -> remember(this) { Locale.forLanguageTag(tag).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE) }
 }
 
@@ -352,7 +370,7 @@ private fun VoiceCard(voice: VoiceInfo, selected: Boolean, onClick: () -> Unit) 
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    languages.ifEmpty { stringResource(R.string.fish_unknown_language) },
+                    languages.ifEmpty { stringResource(R.string.online_voice_unknown_language) },
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )

@@ -11,16 +11,12 @@ import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
-import com.google.gson.stream.JsonReader
-import com.google.gson.stream.JsonToken
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSource
-import okio.ByteString.Companion.decodeBase64
 import org.json.JSONObject
-import java.io.StringReader
 import kotlin.math.log10
 
 class FishAudioProvider : HttpStreamingTtsProvider() {
@@ -102,22 +98,6 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
             emitAudio(it, listener)
         }
     }
-}
-
-/** alignment 是累积快照，不是音频增量。播放路径跳过它，避免为每包反复构建整棵时间轴。 */
-private fun readAudioPayload(data: String): ByteArray? = JsonReader(StringReader(data)).use { reader ->
-    var audio: String? = null
-    reader.beginObject()
-    while (reader.hasNext()) {
-        when (reader.nextName()) {
-            "audio_base64" -> audio = reader.nextString()
-            "error" -> return null
-            else -> reader.skipValue()
-        }
-    }
-    reader.endObject()
-    if (reader.peek() != JsonToken.END_DOCUMENT) return null
-    audio?.decodeBase64()?.toByteArray()
 }
 
 internal suspend fun readFishAudioStream(

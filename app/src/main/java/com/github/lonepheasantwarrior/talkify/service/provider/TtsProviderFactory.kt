@@ -15,8 +15,10 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.Local
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.MiniMaxConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.MiniMaxVoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.FishAudioConfigRepository
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.ElevenLabsConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.OpenAIConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.FishAudioVoiceRepository
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.ElevenLabsVoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.OpenAIVoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.TencentCloudConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.TencentCloudVoiceRepository
@@ -31,6 +33,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvid
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.LocalModelProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.MiniMaxProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.ElevenLabsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.OpenAIProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.TencentCloudProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.VolcengineProvider
@@ -155,6 +158,11 @@ object TtsProviderFactory {
                 providerFactory = { FishAudioProvider() },
                 createConfigRepo = { FishAudioConfigRepository(it) },
                 createVoiceRepo = { FishAudioVoiceRepository(FishAudioConfigRepository(it)) }
+            ),
+            ProviderIds.ElevenLabs.providerId to ComponentFactories(
+                providerFactory = { ElevenLabsProvider() },
+                createConfigRepo = { ElevenLabsConfigRepository(it) },
+                createVoiceRepo = { ElevenLabsVoiceRepository(ElevenLabsConfigRepository(it)) }
             ),
             ProviderIds.OpenAI.providerId to ComponentFactories(
                 providerFactory = { OpenAIProvider() },
