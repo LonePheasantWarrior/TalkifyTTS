@@ -40,8 +40,11 @@ import com.github.lonepheasantwarrior.talkify.domain.model.MiniMaxConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ModelDownloadStatus
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.model.VolcengineConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.XiaomiConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
@@ -54,6 +57,7 @@ import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppAc
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
+import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
@@ -142,7 +146,7 @@ fun ConfigBottomSheet(
     val isLocalModel = configForEdit is LocalModelConfig
     val advancedItemKeys = remember(isLocalModel, configForEdit) {
         when {
-            configForEdit is FishAudioConfig -> emptySet()
+            configForEdit is FishAudioConfig -> ProxyConfig.ITEM_KEYS
             isLocalModel -> setOf("api_url")
             configForEdit is GoogleConfig -> GoogleConfig.ADVANCED_ITEM_KEYS
             configForEdit is OpenAIConfig -> OpenAIConfig.ADVANCED_ITEM_KEYS
@@ -159,7 +163,11 @@ fun ConfigBottomSheet(
     var catalog by remember(currentProvider, isOpen) {
         mutableStateOf(VoiceCatalog(emptyList()))
     }
-    var isVoicesLoading by remember { mutableStateOf(false) }
+    var voiceLanguage by remember(currentProvider, isOpen) {
+        mutableStateOf((configForEdit as? FishAudioConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
+    }
+    var originalCatalog by remember(currentProvider, isOpen) { mutableStateOf(catalog) }
+    var isVoicesLoading by remember(currentProvider, isOpen) { mutableStateOf(isOpen) }
 
     // 下载确认对话框状态
     var showDownloadDialog by remember { mutableStateOf(false) }
@@ -172,6 +180,7 @@ fun ConfigBottomSheet(
         isVoicesLoading = true
         try {
             catalog = voiceRepository.catalogFor(currentProvider)
+            originalCatalog = catalog
         } finally {
             isVoicesLoading = false
         }
@@ -180,6 +189,8 @@ fun ConfigBottomSheet(
     val fishKey = if (configForEdit is FishAudioConfig && isOpen) {
         configItems.first { it.key == "api_key" }.value.trim()
     } else null
+    val proxy = remember(configItems) { configItems.proxyConfig() }
+    val proxyError = remember(proxy) { ProxySettings.validationError(proxy) }
     val modelIdForVoices = configItems.firstOrNull { it.key == "model_id" }?.value.orEmpty()
     val compatibleVoices = catalog.voicesFor(modelIdForVoices)
     // 派生选择不覆盖原值，切回原模型可恢复原选择。
@@ -226,16 +237,19 @@ fun ConfigBottomSheet(
                     providerName = currentProvider.name,
                     configItems = editorItems,
                     availableVoices = compatibleVoices,
-                    canSave = fishKey.isNullOrBlank() ||
-                        editorItems.any { it.key == "voice_id" && it.value.isNotBlank() },
+                    validationError = proxyError,
                     voiceEditor = if (fishKey != null && voiceRepository is SearchableVoiceRepository) {
                         { item, change ->
                             FishVoiceSelector(
                                 repository = voiceRepository,
                                 apiKey = fishKey,
+                                proxy = proxy,
+                                proxyError = proxyError,
                                 selected = catalog[item.value],
-                                savedVoices = catalog.voices,
-                                onSelect = { voice, page ->
+                                recentVoices = catalog.voices,
+                                initialLanguage = voiceLanguage,
+                                onSelect = { voice, page, language ->
+                                    voiceLanguage = language
                                     catalog = FishAudioConfig.mergeSelection(voice, page, catalog)
                                     change(voice.voiceId)
                                 },
@@ -244,10 +258,17 @@ fun ConfigBottomSheet(
                     } else null,
                     onItemValueChange = { changedItem, newValue ->
                         val resetVoices = fishKey != null && changedItem.key == "api_key" && newValue.trim() != fishKey
-                        if (resetVoices) catalog = VoiceCatalog(emptyList())
+                        // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
+                        val restored = (configForEdit as? FishAudioConfig)?.takeIf {
+                            resetVoices && newValue.trim() == it.apiKey.trim()
+                        }
+                        if (resetVoices) {
+                            catalog = if (restored != null) originalCatalog else VoiceCatalog(emptyList())
+                            voiceLanguage = restored?.voiceLanguage ?: VoiceLanguage.ALL
+                        }
                         configItems = configItems.map { item ->
                             when {
-                                resetVoices && item.key == "voice_id" -> item.copy(value = "")
+                                resetVoices && item.key == "voice_id" -> item.copy(value = restored?.voiceId.orEmpty())
                                 item.key == changedItem.key -> item.copy(value = newValue)
                                 // 自定义声音 ID 输入联动：声音选择即时切换为"自定义"展示
                                 changedItem.key == "custom_voice_id" && item.key == "voice_id" ->
@@ -260,7 +281,7 @@ fun ConfigBottomSheet(
                         }
                     },
                     onSaveClick = {
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
                         if (newConfig is LocalModelConfig) {
                             val modelId = newConfig.modelId
                             val modelInfo = LocalModelRegistry.getModel(modelId)
@@ -342,7 +363,7 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 先保存配置（与主保存共用已应用模型兼容回退的编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         // 触发下载
@@ -367,7 +388,7 @@ fun ConfigBottomSheet(
                         )
                         showDownloadDialog = false
                         // 仅保存配置，不下载（与主保存共用同一编辑结果）
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog)
+                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, catalog, voiceLanguage)
                         configRepository.saveConfig(currentProvider.id, newConfig)
                         onConfigSaved?.invoke()
                         onDismiss()
@@ -432,7 +453,9 @@ private fun buildConfigItems(
             key = "model_id",
             label = context.getString(R.string.model_select_label),
             value = config.modelId.ifBlank { defaultModelId },
-            dropdownOptions = FishAudioConfig.models.map { it to it },
+            dropdownOptions = FishAudioConfig.models
+                .sortedByDescending { it.contains("free", ignoreCase = true) }
+                .map { it to it },
         ))
     } else if (config !is LocalModelConfig && defaultModelId.isNotEmpty()) {
         val modelIdLabel = getLabel("model_id")
@@ -621,52 +644,6 @@ private fun buildConfigItems(
                     )
                 )
             }
-            // 代理设置：中国大陆通常无法直连 Google 服务（高级设置面板展示）。
-            // 代理协议为总开关："无"= 直连并隐藏主机/端口输入框，选中 HTTP/SOCKS 时需完整配置
-            val protocolLabel = getLabel("proxy_protocol")
-            if (protocolLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_protocol",
-                        label = protocolLabel,
-                        value = config.proxyProtocol.ifBlank { GoogleConfig.PROTOCOL_NONE },
-                        dropdownOptions = listOf(
-                            GoogleConfig.PROTOCOL_NONE to context.getString(R.string.proxy_protocol_none),
-                            GoogleConfig.PROTOCOL_HTTP to context.getString(R.string.proxy_protocol_http),
-                            GoogleConfig.PROTOCOL_SOCKS to context.getString(R.string.proxy_protocol_socks)
-                        )
-                    )
-                )
-            }
-            // 主机/端口仅在选择具体协议时展示；项与值始终保留，切回协议后原配置自动恢复
-            val proxyAddressVisible: (List<ConfigItem>) -> Boolean = { items ->
-                items.find { it.key == "proxy_protocol" }?.value?.let { it != GoogleConfig.PROTOCOL_NONE } ?: false
-            }
-            val hostLabel = getLabel("proxy_host")
-            if (hostLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_host",
-                        label = hostLabel,
-                        value = config.proxyHost,
-                        placeholder = context.getString(R.string.proxy_host_placeholder),
-                        visibleWhen = proxyAddressVisible
-                    )
-                )
-            }
-            val portLabel = getLabel("proxy_port")
-            if (portLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_port",
-                        label = portLabel,
-                        value = config.proxyPort,
-                        placeholder = context.getString(R.string.proxy_port_placeholder),
-                        isNumericKeyboard = true,
-                        visibleWhen = proxyAddressVisible
-                    )
-                )
-            }
         }
         is OpenAIConfig -> {
             val label = getLabel("api_key")
@@ -708,52 +685,6 @@ private fun buildConfigItems(
                     )
                 )
             }
-            // 代理设置：OpenAI 官方服务与第三方转接平台可能存在网络可达性问题（高级设置面板展示）。
-            // 代理协议为总开关："无"= 直连并隐藏主机/端口输入框，选中 HTTP/SOCKS 时需完整配置
-            val protocolLabel = getLabel("proxy_protocol")
-            if (protocolLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_protocol",
-                        label = protocolLabel,
-                        value = config.proxyProtocol.ifBlank { OpenAIConfig.PROTOCOL_NONE },
-                        dropdownOptions = listOf(
-                            OpenAIConfig.PROTOCOL_NONE to context.getString(R.string.proxy_protocol_none),
-                            OpenAIConfig.PROTOCOL_HTTP to context.getString(R.string.proxy_protocol_http),
-                            OpenAIConfig.PROTOCOL_SOCKS to context.getString(R.string.proxy_protocol_socks)
-                        )
-                    )
-                )
-            }
-            // 主机/端口仅在选择具体协议时展示；项与值始终保留，切回协议后原配置自动恢复
-            val proxyAddressVisible: (List<ConfigItem>) -> Boolean = { items ->
-                items.find { it.key == "proxy_protocol" }?.value?.let { it != OpenAIConfig.PROTOCOL_NONE } ?: false
-            }
-            val hostLabel = getLabel("proxy_host")
-            if (hostLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_host",
-                        label = hostLabel,
-                        value = config.proxyHost,
-                        placeholder = context.getString(R.string.proxy_host_placeholder),
-                        visibleWhen = proxyAddressVisible
-                    )
-                )
-            }
-            val portLabel = getLabel("proxy_port")
-            if (portLabel != null) {
-                items.add(
-                    ConfigItem(
-                        key = "proxy_port",
-                        label = portLabel,
-                        value = config.proxyPort,
-                        placeholder = context.getString(R.string.proxy_port_placeholder),
-                        isNumericKeyboard = true,
-                        visibleWhen = proxyAddressVisible
-                    )
-                )
-            }
         }
         is LocalModelConfig -> {
             // 模型选择：从 LocalModelRegistry 构建下拉选项（含下载状态标记）
@@ -777,6 +708,37 @@ private fun buildConfigItems(
                 )
             )
         }
+    }
+
+    if (config is ProxyConfigurable) {
+        val addressVisible: (List<ConfigItem>) -> Boolean = { current ->
+            current.any { it.key == "proxy_protocol" && it.value != ProxyConfig.NONE }
+        }
+        items.add(ConfigItem(
+            key = "proxy_protocol",
+            label = getLabel("proxy_protocol") ?: context.getString(R.string.label_proxy_protocol),
+            value = config.proxyProtocol.ifBlank { ProxyConfig.NONE },
+            dropdownOptions = listOf(
+                ProxyConfig.NONE to context.getString(R.string.proxy_protocol_none),
+                ProxyConfig.HTTP to context.getString(R.string.proxy_protocol_http),
+                ProxyConfig.SOCKS to context.getString(R.string.proxy_protocol_socks),
+            ),
+        ))
+        items.add(ConfigItem(
+            key = "proxy_host",
+            label = getLabel("proxy_host") ?: context.getString(R.string.label_proxy_host),
+            value = config.proxyHost,
+            placeholder = context.getString(R.string.proxy_host_placeholder),
+            visibleWhen = addressVisible,
+        ))
+        items.add(ConfigItem(
+            key = "proxy_port",
+            label = getLabel("proxy_port") ?: context.getString(R.string.label_proxy_port),
+            value = config.proxyPort,
+            placeholder = context.getString(R.string.proxy_port_placeholder),
+            isNumericKeyboard = true,
+            visibleWhen = addressVisible,
+        ))
     }
 
     val voiceLabel = getLabel("voice_id")
@@ -855,11 +817,19 @@ private fun buildConfigItems(
     return items
 }
 
+private fun List<ConfigItem>.proxyConfig() = ProxyConfig(
+    proxyProtocol = find { it.key == "proxy_protocol" }?.value.orEmpty().ifBlank { ProxyConfig.NONE },
+    proxyHost = find { it.key == "proxy_host" }?.value.orEmpty().trim(),
+    proxyPort = find { it.key == "proxy_port" }?.value.orEmpty().trim(),
+)
+
 private fun buildConfigFromItems(
     items: List<ConfigItem>,
     defaultConfig: BaseProviderConfig,
     catalog: VoiceCatalog,
+    voiceLanguage: VoiceLanguage,
 ): BaseProviderConfig {
+    val proxy = items.proxyConfig()
     val voiceId = items.find { it.key == "voice_id" }?.value ?: defaultConfig.voiceId
     val apiUrl = items.find { it.key == "api_url" }?.value ?: ""
     val modelId = items.find { it.key == "model_id" }?.value ?: ""
@@ -870,6 +840,10 @@ private fun buildConfigFromItems(
             voiceId = voiceId,
             modelId = modelId.takeUnless { it == ProviderIds.FishAudio.defaultModelId }.orEmpty(),
             voiceSnapshot = lazyOf(catalog.voices),
+            voiceLanguage = voiceLanguage,
+            proxyProtocol = proxy.proxyProtocol,
+            proxyHost = proxy.proxyHost,
+            proxyPort = proxy.proxyPort,
         )
         is AliyunBailianConfig -> {
             val apiKey = items.find { it.key == "api_key" }?.value ?: ""
@@ -947,9 +921,6 @@ private fun buildConfigFromItems(
             val apiSpec = items.find { it.key == "api_spec" }?.value
                 ?.ifBlank { GoogleConfig.SPEC_INTERACTIONS }
                 ?: GoogleConfig.SPEC_INTERACTIONS
-            val proxyProtocol = items.find { it.key == "proxy_protocol" }?.value
-                ?.ifBlank { GoogleConfig.PROTOCOL_NONE }
-                ?: GoogleConfig.PROTOCOL_NONE
             GoogleConfig(
                 apiKey = apiKey,
                 voiceId = voiceId,
@@ -957,18 +928,15 @@ private fun buildConfigFromItems(
                 modelId = modelId,
                 styleInstruction = styleInstruction,
                 apiSpec = apiSpec,
-                proxyProtocol = proxyProtocol,
-                proxyHost = items.find { it.key == "proxy_host" }?.value ?: "",
-                proxyPort = items.find { it.key == "proxy_port" }?.value ?: ""
+                proxyProtocol = proxy.proxyProtocol,
+                proxyHost = proxy.proxyHost,
+                proxyPort = proxy.proxyPort
             )
         }
         is OpenAIConfig -> {
             val apiKey = items.find { it.key == "api_key" }?.value ?: ""
             val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
             val customVoiceId = items.find { it.key == "custom_voice_id" }?.value ?: ""
-            val proxyProtocol = items.find { it.key == "proxy_protocol" }?.value
-                ?.ifBlank { OpenAIConfig.PROTOCOL_NONE }
-                ?: OpenAIConfig.PROTOCOL_NONE
             OpenAIConfig(
                 apiKey = apiKey,
                 voiceId = voiceId,
@@ -976,9 +944,9 @@ private fun buildConfigFromItems(
                 modelId = modelId,
                 styleInstruction = styleInstruction,
                 customVoiceId = customVoiceId,
-                proxyProtocol = proxyProtocol,
-                proxyHost = items.find { it.key == "proxy_host" }?.value ?: "",
-                proxyPort = items.find { it.key == "proxy_port" }?.value ?: ""
+                proxyProtocol = proxy.proxyProtocol,
+                proxyHost = proxy.proxyHost,
+                proxyPort = proxy.proxyPort
             )
         }
         is LocalModelConfig -> {

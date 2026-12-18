@@ -1,10 +1,46 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
+import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvider
+import com.github.lonepheasantwarrior.talkify.service.provider.impl.OpenAIProvider
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProxySettingTest {
+
+    @Test
+    fun synthesisRoutesAllProxyCapableProvidersAndReusesClients() {
+        val method = HttpStreamingTtsProvider::class.java.getDeclaredMethod(
+            "httpClientFor", BaseProviderConfig::class.java,
+        ).apply { isAccessible = true }
+        val fish = FishAudioConfig(apiKey = "key", voiceId = "voice",
+            proxyProtocol = "http", proxyHost = "127.0.0.1", proxyPort = "7890")
+        val provider = FishAudioProvider()
+        assertTrue(provider.validateConfig(fish.copy(proxyPort = ""))?.contains("端口") == true)
+        val cases = listOf(
+            provider to fish,
+            GoogleProvider() to GoogleConfig(proxyProtocol = "http", proxyHost = "127.0.0.1", proxyPort = "7890"),
+            OpenAIProvider() to OpenAIConfig(proxyProtocol = "http", proxyHost = "127.0.0.1", proxyPort = "7890"),
+        )
+        for ((engine, config) in cases) {
+            val client = method.invoke(engine, config) as OkHttpClient
+            assertEquals(java.net.Proxy.Type.HTTP, client.proxy?.type())
+            assertSame(client, method.invoke(engine, config))
+            assertTrue(!client.followRedirects && !client.followSslRedirects)
+        }
+        val socks = method.invoke(provider, fish.copy(proxyProtocol = "socks")) as OkHttpClient
+        assertEquals(java.net.Proxy.Type.SOCKS, socks.proxy?.type())
+        val direct = method.invoke(provider, fish.copy(proxyProtocol = "none")) as OkHttpClient
+        assertEquals(null, direct.proxy)
+        assertSame(direct.connectionPool, socks.connectionPool)
+    }
 
     // ---- 未配置（协议为"无"或空，直连） ----
 

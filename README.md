@@ -44,7 +44,7 @@
 | **本地离线合成** | ZipVoice-Distill（sherpa-onnx）内置 12 个中文音色，约 200 MB 按需下载，合成不上传、无调用费用。 |
 | **沉浸式朗读** | 自动区分旁白、对白、应答，按角色分配音色，支持小说与对话稿。 |
 | **流式低延迟** | 边合成边播放，长文分块预取；前台服务与权限引导保障后台连续朗读。 |
-| **声音可控** | 自定义 API 地址、模型 ID 与自然语言风格指令；Google、OpenAI 支持 HTTP / SOCKS 代理。 |
+| **声音可控** | 自定义 API 地址、模型 ID 与自然语言风格指令；Google、OpenAI、Fish Audio 支持 HTTP / SOCKS 代理。 |
 
 ## 支持的供应商
 
@@ -60,9 +60,13 @@
 | [OpenAI](https://platform.openai.com/api-keys) | `gpt-4o-mini-tts` | 13 种音色，风格指令，兼容第三方转接 | 中、英、日、韩、法、德、西等 |
 | [Fish Audio](https://fish.audio/app/developers/get-started/) | `s3-pro` | 在线搜索公共和工作区音色，支持音色 ID 查询 | 中、英、日、韩、法、德、西等 |
 
-点击供应商名称可前往控制台获取凭据。Google Gemini 在中国大陆无法直连，可在应用内配置 HTTP / SOCKS 代理或自定义 API 地址。
+点击供应商名称可前往控制台获取凭据。若无法直连 Google Gemini、OpenAI 或 Fish Audio，可在对应供应商的「高级设置」中选择 HTTP 或 SOCKS，填写代理主机和端口。各供应商独立设置。
 
-**Fish Audio**：在供应商配置中填写 API Key，点击「浏览 Fish Audio 音色」，按名称搜索、切换到「工作区」或粘贴 32 位音色 ID，选中后保存。默认模型 `s3-pro` 使用 API 余额；免费额度请选 `s3-pro-free`。试听和沉浸式配音使用最近选中的音色及其同页音色。要添加更多音色，重新打开配置选声并保存；切换到「已保存」可直接改选，无需重新请求目录。更换或清空密钥会清除旧目录。
+**Fish Audio**：填写 API Key 后点击「浏览 Fish Audio 音色」。如需代理，先在「高级设置」填写参数，选声时立即生效；也可先保存配置，稍后选声。
+
+- 「公共」和「工作区」支持按名称、语言筛选，也可以直接粘贴 32 位音色 ID。「中文」包含简体和繁体音色。
+- 选好音色并保存配置后，再次选声会先打开「近期」，不必联网加载列表。首页试听沿用所选语言；切换到「全部语言」并选声保存即可取消筛选。首页临时试听其他音色不会改变默认朗读音色。
+- 合成仍需联网。名称含 `free` 的模型排在最前；默认模型 `s3-pro` 使用 API 余额，使用免费额度可选 `s3-pro-free`。更换或清空密钥并保存后，原密钥下的近期音色会被清除。
 
 **关于本地引擎**：ZipVoice-Distill（sherpa-onnx，int8，24 kHz）按句流式合成，模型约 200 MB，首次使用时由应用引导下载，不增加 APK 体积；下载源自动使用加速链路（GitHub：`ghfast.top` → `gh-proxy.com` → 源站；Hugging Face：`hf-mirror.com` → `huggingface.co`）。模型权重基于 Emilia 数据集训练（CC-BY-NC-4.0），仅供个人学习等非商业用途。
 

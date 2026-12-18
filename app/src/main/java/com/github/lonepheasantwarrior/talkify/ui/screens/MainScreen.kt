@@ -115,6 +115,7 @@ import com.github.lonepheasantwarrior.talkify.ui.components.ProviderSelector
 import com.github.lonepheasantwarrior.talkify.ui.components.TelemetryScrollObserver
 import com.github.lonepheasantwarrior.talkify.ui.components.UpdateDialog
 import com.github.lonepheasantwarrior.talkify.ui.components.VoicePreview
+import com.github.lonepheasantwarrior.talkify.ui.components.filterLabel
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
 import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
 import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
@@ -327,8 +328,9 @@ fun MainScreen(
         savedConfig = freshConfig
         val voices = voiceRepository
             .voicesFor(currentProvider, freshConfig.modelId)
-        availableVoices = voices
-        selectedVoice = voices.find { it.voiceId == freshConfig.voiceId } ?: voices.firstOrNull()
+        // 只筛选首页试听，保留完整目录供切换语言和沉浸式角色选声。
+        availableVoices = if (freshConfig is FishAudioConfig) freshConfig.previewVoices(voices) else voices
+        selectedVoice = availableVoices.find { it.voiceId == freshConfig.voiceId } ?: availableVoices.firstOrNull()
     }
 
     // 根据用户自定义模型 ID 计算当前供应商的展示信息（模型名称自适应）
@@ -640,6 +642,7 @@ fun MainScreen(
                                 onInputTextChange = { inputText = it },
                                 availableVoices = availableVoices,
                                 selectedVoice = selectedVoice,
+                                languageLabel = (savedConfig as? FishAudioConfig)?.voiceLanguage?.filterLabel(),
                                 onBrowseVoices = if (voiceRepository is SearchableVoiceRepository) {
                                     viewModel::openConfigSheet
                                 } else null,

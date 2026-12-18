@@ -51,6 +51,16 @@ class ImmersiveReadingTest {
         assertEquals(single.narratorVoice, single.effectiveResponse)
     }
 
+    @Test fun automaticCastingUsesSharedLanguageTagsAndKeepsExplicitBindings() {
+        fun voice(id: String, vararg tags: String) = VoiceInfo(id, id, languageTags = tags.toList())
+        val voices = listOf(voice("n", "zh_CN"), voice("en", "en"), voice("unknown"),
+            voice("d", "ja", "zh-Hant"), voice("r", "zh"))
+        val empty = ReadingProfile(profile.id, profile.name, profile.providerId)
+        assertEquals(profile, Casting.seed(empty, voices, "n"))
+        assertEquals(listOf(VoiceRef("d"), VoiceRef("r"), VoiceRef("n")), Casting.voicePool(profile, voices))
+        assertEquals(profile, Casting.seed(profile, voices.drop(4), "r"))
+    }
+
     @Test fun optionalResponseSurvivesStorageAndOldProfilesStillWork() {
         for (p in listOf(profile, profile.copy(responseVoice = null))) {
             val settings = ImmersiveReadingSettings(true, p.id, listOf(p))

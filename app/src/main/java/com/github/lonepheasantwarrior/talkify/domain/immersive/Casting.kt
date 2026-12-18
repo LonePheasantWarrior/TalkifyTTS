@@ -10,7 +10,9 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 /** 只根据用户确认的名单追加角色。分配结果随方案保存，不依赖下次请求的人物出场顺序。 */
 object Casting {
     private fun VoiceInfo.matches(anchor: VoiceInfo) =
-        language == anchor.language && group == anchor.group && sampleRate == anchor.sampleRate
+        group == anchor.group && sampleRate == anchor.sampleRate &&
+            if (anchor.languageTags.isEmpty()) languageTags.isEmpty() && language == anchor.language
+            else anchor.languageTags.any(::supportsLanguageTag)
 
     /** 新方案从当前音色出发，优先选择同语言、同组、同采样率的不同声音。 */
     fun seed(profile: ReadingProfile, catalog: List<VoiceInfo>, preferredId: String?): ReadingProfile {

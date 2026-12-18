@@ -1,6 +1,7 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
 import kotlinx.coroutines.CancellationException
@@ -79,19 +80,10 @@ abstract class HttpStreamingTtsProvider(
     /** HTTP 非 2xx 时将错误响应体解析为用户可读消息 */
     protected abstract fun mapHttpError(errorBody: String): String
 
-    /**
-     * 返回发起 HTTP 请求使用的 OkHttpClient。
-     * 默认为全局共享客户端；需要自定义网络行为（如经代理访问）的供应商可覆写。
-     * 每个分块请求都会调用，实现应保持轻量（可通过 [OkHttpClient.newBuilder]
-     * 复用共享连接池，或自行缓存构建结果）。
-     */
-    protected open fun httpClientFor(config: BaseProviderConfig): OkHttpClient = sharedOkHttpClient
+    private val httpClients by lazy { ProviderHttpClients() }
 
-    @Volatile
-    private var cachedProxiedClient: OkHttpClient? = null
-
-    @Volatile
-    private var cachedProxiedKey: String? = null
+    protected open fun httpClientFor(config: BaseProviderConfig): OkHttpClient =
+        if (config is ProxyConfigurable) httpClients.forProxy(config) else sharedOkHttpClient
 
     /**
      * 自定义 API 地址的明文端点校验（N19-f）
@@ -105,27 +97,6 @@ abstract class HttpStreamingTtsProvider(
             return "系统安全策略禁止明文 HTTP 端点，请改用 https:// 地址"
         }
         return null
-    }
-
-    /**
-     * 基于全局共享客户端派生一个走指定代理的客户端。
-     * newBuilder() 复用共享连接池与调度线程池，构建开销可忽略；
-     * 结果按代理参数缓存，代理设置未变化时不重复构建。
-     * check-then-act 收敛进同步块，避免并发首调时"新 key 配旧 client"（P2-B9）
-     */
-    protected fun proxiedHttpClient(setting: ProxySetting): OkHttpClient {
-        val key = "${setting.isSocks}|${setting.host}|${setting.port}"
-        synchronized(this) {
-            cachedProxiedClient?.let { cached ->
-                if (cachedProxiedKey == key) return cached
-            }
-            val built = sharedOkHttpClient.newBuilder()
-                .proxy(setting.toJavaProxy())
-                .build()
-            cachedProxiedKey = key
-            cachedProxiedClient = built
-            return built
-        }
     }
 
     // ==================== 共享设施 ====================

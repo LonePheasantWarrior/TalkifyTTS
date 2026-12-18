@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ fun VoicePreview(
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
     onBrowseVoices: (() -> Unit)? = null,
+    languageLabel: String? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -107,7 +109,7 @@ fun VoicePreview(
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.select_voice),
+                    text = languageLabel ?: stringResource(R.string.select_voice),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -137,16 +139,18 @@ fun VoicePreview(
                         onVoiceSelected = onVoiceSelected
                     )
                 } else {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) {
-                        items(availableVoices) { voice ->
-                            VoiceItem(
-                                voiceInfo = voice,
-                                isSelected = voice.voiceId == selectedVoice?.voiceId,
-                                onClick = { onVoiceSelected(voice) }
-                            )
+                    key(languageLabel, availableVoices.first().voiceId) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            items(availableVoices) { voice ->
+                                VoiceItem(
+                                    voiceInfo = voice,
+                                    isSelected = voice.voiceId == selectedVoice?.voiceId,
+                                    onClick = { onVoiceSelected(voice) }
+                                )
+                            }
                         }
                     }
                 }

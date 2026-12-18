@@ -1,5 +1,9 @@
 package com.github.lonepheasantwarrior.talkify.service.provider
 
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
+import okhttp3.OkHttpClient
 import java.net.InetSocketAddress
 import java.net.Proxy
 
@@ -28,7 +32,7 @@ data class ProxySetting(
  * 代理配置解析结果
  */
 sealed interface ProxyParseResult {
-    /** 未配置代理（主机为空），直连 */
+    /** 未配置代理（协议关闭），直连 */
     data object NotConfigured : ProxyParseResult
 
     /** 配置有效 */
@@ -45,15 +49,17 @@ sealed interface ProxyParseResult {
  * - 协议为空或 "none"（无代理）→ 未配置代理，直连，主机/端口忽略
  * - 其他协议按 http 处理（"socks" 为 SOCKS）→ 主机必填，端口必须为
  *   1-65535 的数字，否则视为配置无效
- *
- * 协议取值与 GoogleConfig 的 PROTOCOL_NONE / PROTOCOL_HTTP / PROTOCOL_SOCKS
- * 常量对应（domain 层不反向依赖本模块，故此处以私有常量声明同名取值）
  */
 internal object ProxySettings {
+    fun parse(config: ProxyConfigurable): ProxyParseResult =
+        parse(config.proxyProtocol, config.proxyHost, config.proxyPort)
+
+    fun validationError(config: ProxyConfigurable): String? =
+        (parse(config) as? ProxyParseResult.Invalid)?.reason
 
     fun parse(protocol: String, host: String, port: String): ProxyParseResult {
         val normalizedProtocol = protocol.trim().lowercase()
-        if (normalizedProtocol.isBlank() || normalizedProtocol == PROTOCOL_NONE) {
+        if (normalizedProtocol.isBlank() || normalizedProtocol == ProxyConfig.NONE) {
             return ProxyParseResult.NotConfigured
         }
 
@@ -68,15 +74,31 @@ internal object ProxySettings {
 
         return ProxyParseResult.Valid(
             ProxySetting(
-                isSocks = normalizedProtocol == PROTOCOL_SOCKS,
+                isSocks = normalizedProtocol == ProxyConfig.SOCKS,
                 host = host.trim(),
                 port = portValue
             )
         )
     }
 
-    private const val PROTOCOL_NONE = "none"
-    private const val PROTOCOL_SOCKS = "socks"
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65535
+}
+
+/**
+ * 合成与音色查询使用同一套路由规则。每个使用方仅缓存最近的代理客户端，
+ * 共享底层连接池；无效配置绝不回退直连。代理主机可能需要 DNS 解析，调用方须在 IO 线程执行。
+ */
+internal class ProviderHttpClients(private val base: OkHttpClient = sharedOkHttpClient) {
+    private var cached: Pair<ProxySetting, OkHttpClient>? = null
+
+    fun forProxy(config: ProxyConfigurable): OkHttpClient = when (val result = ProxySettings.parse(config)) {
+        ProxyParseResult.NotConfigured -> base
+        is ProxyParseResult.Invalid -> throw IllegalArgumentException(result.reason)
+        is ProxyParseResult.Valid -> synchronized(this) {
+            val setting = result.setting
+            cached?.takeIf { it.first == setting }?.second
+                ?: base.newBuilder().proxy(setting.toJavaProxy()).build().also { cached = setting to it }
+        }
+    }
 }

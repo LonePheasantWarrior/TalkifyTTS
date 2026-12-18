@@ -32,15 +32,15 @@ data class GoogleConfig(
     val apiKey: String = "",
     val styleInstruction: String = "",
     val apiSpec: String = SPEC_INTERACTIONS,
-    val proxyProtocol: String = PROTOCOL_NONE,
-    val proxyHost: String = "",
-    val proxyPort: String = ""
-) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable {
+    override val proxyProtocol: String = PROTOCOL_NONE,
+    override val proxyHost: String = "",
+    override val proxyPort: String = ""
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable, ProxyConfigurable {
 
     companion object {
-        const val PROTOCOL_NONE = "none"
-        const val PROTOCOL_HTTP = "http"
-        const val PROTOCOL_SOCKS = "socks"
+        const val PROTOCOL_NONE = ProxyConfig.NONE
+        const val PROTOCOL_HTTP = ProxyConfig.HTTP
+        const val PROTOCOL_SOCKS = ProxyConfig.SOCKS
 
         /** 接口规范：interactions（默认规范，POST /v1beta/interactions，stream: true） */
         const val SPEC_INTERACTIONS = "interactions"
@@ -61,9 +61,6 @@ data class GoogleConfig(
             "api_spec",
             "api_url",
             "model_id",
-            "proxy_protocol",
-            "proxy_host",
-            "proxy_port"
-        )
+        ) + ProxyConfig.ITEM_KEYS
     }
 }

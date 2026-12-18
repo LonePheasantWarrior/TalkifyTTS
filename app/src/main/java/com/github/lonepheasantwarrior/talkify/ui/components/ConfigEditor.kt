@@ -97,16 +97,15 @@ fun ConfigEditor(
     modifier: Modifier = Modifier,
     advancedItemKeys: Set<String> = setOf("api_url", "model_id"),
     downloadingModelProgress: DownloadProgress? = null,
-    canSave: Boolean = true,
+    validationError: String? = null,
     voiceEditor: (@Composable (ConfigItem, (String) -> Unit) -> Unit)? = null,
 ) {
-    var localConfigItems by remember(configItems) { mutableStateOf(configItems) }
     var isModified by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
 
-    val regularItems = localConfigItems.filter { it.key !in advancedItemKeys }
-    val advancedItems = localConfigItems.filter { it.key in advancedItemKeys }
-    val hasVisibleAdvancedItems = advancedItems.any { it.isVisibleIn(localConfigItems) }
+    val regularItems = configItems.filter { it.key !in advancedItemKeys }
+    val advancedItems = configItems.filter { it.key in advancedItemKeys }
+    val hasVisibleAdvancedItems = advancedItems.any { it.isVisibleIn(configItems) }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -130,11 +129,8 @@ fun ConfigEditor(
 
             // 基础配置项
             regularItems.forEach { item ->
-                AnimatedConfigItem(item = item, allItems = localConfigItems) {
+                AnimatedConfigItem(item = item, allItems = configItems) {
                     val change: (String) -> Unit = { newValue ->
-                        localConfigItems = localConfigItems.map {
-                            if (it.key == item.key) it.copy(value = newValue) else it
-                        }
                         isModified = true
                         onItemValueChange(item, newValue)
                     }
@@ -179,12 +175,9 @@ fun ConfigEditor(
                     expanded = advancedExpanded,
                     onToggle = { advancedExpanded = !advancedExpanded },
                     advancedItems = advancedItems,
-                    allItems = localConfigItems,
+                    allItems = configItems,
                     availableVoices = availableVoices,
                     onValueChange = { item, newValue ->
-                        localConfigItems = localConfigItems.map {
-                            if (it.key == item.key) it.copy(value = newValue) else it
-                        }
                         isModified = true
                         onItemValueChange(item, newValue)
                     },
@@ -196,9 +189,13 @@ fun ConfigEditor(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            if (validationError != null) {
+                Text(validationError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+            }
             Button(
                 onClick = onSaveClick,
-                enabled = isModified && canSave,
+                enabled = isModified && validationError == null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.save_config))

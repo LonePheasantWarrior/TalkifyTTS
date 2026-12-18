@@ -9,7 +9,6 @@ import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.OpenAIErrorParser
 import com.github.lonepheasantwarrior.talkify.service.provider.OpenAIParamMapper
-import com.github.lonepheasantwarrior.talkify.service.provider.ProxyParseResult
 import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
@@ -17,7 +16,6 @@ import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityRe
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -133,20 +131,7 @@ class OpenAIProvider : HttpStreamingTtsProvider() {
         }
         // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
         validateCleartextEndpoint(config.apiUrl)?.let { return it }
-        // 代理配置不完整时在合成入口即给出明确提示，而非等待网络错误
-        val proxyResult = ProxySettings.parse(config.proxyProtocol, config.proxyHost, config.proxyPort)
-        if (proxyResult is ProxyParseResult.Invalid) {
-            return proxyResult.reason
-        }
-        return null
-    }
-
-    override fun httpClientFor(config: BaseProviderConfig): OkHttpClient {
-        val openaiConfig = config as? OpenAIConfig ?: return super.httpClientFor(config)
-        val proxyResult = ProxySettings.parse(openaiConfig.proxyProtocol, openaiConfig.proxyHost, openaiConfig.proxyPort)
-        val setting = (proxyResult as? ProxyParseResult.Valid)?.setting
-            ?: return super.httpClientFor(config)
-        return proxiedHttpClient(setting)
+        return ProxySettings.validationError(config)
     }
 
     override fun buildHttpRequest(

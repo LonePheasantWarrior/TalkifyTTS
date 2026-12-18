@@ -6,6 +6,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
+import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
@@ -25,7 +26,12 @@ import kotlin.math.log10
 class FishAudioProvider : HttpStreamingTtsProvider() {
     override val chunkMaxLength = 768
     override val defaultAudioConfig = AudioConfig.PCM_16BIT_24K_MONO
-    override val configLabels = mapOf("api_key" to R.string.api_key_label)
+    override val configLabels = mapOf(
+        "api_key" to R.string.api_key_label,
+        "proxy_protocol" to R.string.label_proxy_protocol,
+        "proxy_host" to R.string.label_proxy_host,
+        "proxy_port" to R.string.label_proxy_port,
+    )
     override val supportedLanguages = arrayOf("zho", "eng", "jpn", "kor", "fra", "deu", "spa", "por", "rus", "ara", "ita")
 
     override fun getProviderId() = ProviderIds.FishAudio.providerId
@@ -44,7 +50,7 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
         config !is FishAudioConfig || config.apiKey.isBlank() -> "请先配置 Fish Audio API Key"
         config.voiceId.isBlank() -> "请先选择 Fish Audio 音色"
         getEffectiveModelId(config) !in FishAudioConfig.models -> "请选择有效的 Fish Audio 合成模型"
-        else -> null
+        else -> ProxySettings.validationError(config)
     }
 
     override fun getVoiceOutputCapability(config: BaseProviderConfig, voiceId: String) =

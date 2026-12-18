@@ -1,6 +1,8 @@
 package com.github.lonepheasantwarrior.talkify.domain.repository
 
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
+import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 
 /**
  * 声音信息数据类
@@ -10,6 +12,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
  * @param group 声音分组，用于 UI 分组显示（可选）
  * @param sampleRate 声音支持的采样率（Hz，可选），用于供应商动态选择音频配置
  * @param language 音色语种标签（XML 原文，如“中文”/“中英文”）
+ * @param languageTags 在线目录声明的语言标签，供本地筛选和自动配音使用
  * @param discoveryLanguages 系统发现使用的语言代码（逐音色声明时）
  * @param supportedModelIds 目录声明的可用模型 ID；空集合表示目录未对该音色施加模型限制
  */
@@ -21,7 +24,15 @@ data class VoiceInfo(
     val language: String = "",
     val discoveryLanguages: List<String> = emptyList(),
     val supportedModelIds: Set<String> = emptySet(),
+    val languageTags: List<String> = emptyList(),
 ) {
+    fun supportsLanguageTag(tag: String): Boolean {
+        val base = tag.substringBefore('-').substringBefore('_')
+        return base.isNotBlank() && languageTags.any {
+            it.substringBefore('-').substringBefore('_').equals(base, ignoreCase = true)
+        }
+    }
+
     fun supportsModel(modelId: String): Boolean =
         supportedModelIds.isEmpty() || modelId in supportedModelIds
 }
@@ -47,7 +58,10 @@ interface VoiceRepository {
 
 /** 目录浏览是显式的联网操作，与普通读取已保存音色的路径分离。 */
 interface SearchableVoiceRepository : VoiceRepository {
-    suspend fun search(key: String, query: String, mine: Boolean, page: Int): VoicePage
+    suspend fun search(
+        key: String, query: String, mine: Boolean, page: Int, proxy: ProxyConfig = ProxyConfig(),
+        language: VoiceLanguage = VoiceLanguage.ALL,
+    ): VoicePage
 }
 
 data class VoicePage(val voices: List<VoiceInfo>, val hasNext: Boolean)

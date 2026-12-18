@@ -32,23 +32,20 @@ data class OpenAIConfig(
     val apiKey: String = "",
     val styleInstruction: String = "",
     val customVoiceId: String = "",
-    val proxyProtocol: String = PROTOCOL_NONE,
-    val proxyHost: String = "",
-    val proxyPort: String = ""
-) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable {
+    override val proxyProtocol: String = PROTOCOL_NONE,
+    override val proxyHost: String = "",
+    override val proxyPort: String = ""
+) : BaseProviderConfig(voiceId), ApiUrlConfigurable, ModelIdConfigurable, ProxyConfigurable {
 
     companion object {
-        const val PROTOCOL_NONE = "none"
-        const val PROTOCOL_HTTP = "http"
-        const val PROTOCOL_SOCKS = "socks"
+        const val PROTOCOL_NONE = ProxyConfig.NONE
+        const val PROTOCOL_HTTP = ProxyConfig.HTTP
+        const val PROTOCOL_SOCKS = ProxyConfig.SOCKS
 
         /** 该供应商归入"高级设置"折叠面板的配置项 key（低频项：API 地址、模型 ID、代理设置） */
         val ADVANCED_ITEM_KEYS: Set<String> = setOf(
             "api_url",
             "model_id",
-            "proxy_protocol",
-            "proxy_host",
-            "proxy_port"
-        )
+        ) + ProxyConfig.ITEM_KEYS
     }
 }
