@@ -205,4 +205,98 @@ class ProviderErrorParsersTest {
             OpenAIErrorParser.parse("""{"error":{"code":"invalid_api_key"}}""")
         )
     }
+
+    // ---- 阿里云百炼 / Qwen-Audio-TTS ----
+
+    @Test
+    fun `aliyun task failed parses header error code hint`() {
+        val body = """{"header":{"error_code":"InvalidParameter","error_message":"[tts:]Engine return error code: 418"},"payload":{}}"""
+        assertEquals(
+            "请求参数错误：请检查模型、音色与文本内容",
+            AliyunErrorParser.fromTaskFailure(240080, "raw", body)
+        )
+        val auth = """{"header":{"error_code":"InvalidApiKey","error_message":"Invalid API-key provided."}}"""
+        assertEquals("认证失败，请检查 API Key 配置", AliyunErrorParser.fromTaskFailure(240080, null, auth))
+        val rate = """{"header":{"error_code":"Throttling","error_message":"Requests rate limit exceeded"}}"""
+        assertEquals("请求过于频繁，请稍后重试", AliyunErrorParser.fromTaskFailure(240080, null, rate))
+    }
+
+    @Test
+    fun `aliyun task failed falls back to sdk code when response unavailable`() {
+        assertEquals(
+            "语音合成超时，请检查网络连接",
+            AliyunErrorParser.fromTaskFailure(144503, null, "not-json")
+        )
+        assertEquals(
+            "网络连接失败，请检查网络连接",
+            AliyunErrorParser.fromTaskFailure(144505, null, null)
+        )
+        assertEquals(
+            "语音合成失败: boom (code: UnknownX)",
+            AliyunErrorParser.fromTaskFailure(
+                240080,
+                "boom",
+                """{"header":{"error_code":"UnknownX","error_message":"boom"}}"""
+            )
+        )
+    }
+
+    @Test
+    fun `aliyun local sdk code mapping`() {
+        assertEquals("认证失败，请检查 API Key 配置", AliyunErrorParser.friendlyMessage(144203))
+        assertEquals("认证失败，请检查 API Key 配置", AliyunErrorParser.friendlyMessage(140008))
+        assertEquals("网络连接超时，请检查网络设置", AliyunErrorParser.friendlyMessage(144502))
+        assertEquals("语音合成超时，请检查网络连接", AliyunErrorParser.friendlyMessage(144503))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(144501))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(144505))
+        assertEquals("接口地址无效，请检查 API 地址", AliyunErrorParser.friendlyMessage(141011))
+        assertEquals(
+            "请求参数错误：请检查模型、音色与文本内容",
+            AliyunErrorParser.friendlyMessage(144504)
+        )
+        assertEquals("语音合成引擎初始化失败", AliyunErrorParser.friendlyMessage(999999))
+        assertEquals("服务器错误，请稍后重试", AliyunErrorParser.friendlyMessage(240080))
+        assertEquals("语音合成失败: detail (错误码: 123456)", AliyunErrorParser.friendlyMessage(123456, "detail"))
+        assertEquals("语音合成失败: 未知错误 (错误码: 123456)", AliyunErrorParser.friendlyMessage(123456))
+    }
+
+    @Test
+    fun `aliyun documented tts return codes map to friendly messages`() {
+        assertEquals("认证失败，请检查 API Key 配置", AliyunErrorParser.friendlyMessage(144001))
+        assertEquals("认证失败，请检查 API Key 配置", AliyunErrorParser.friendlyMessage(144003))
+        assertEquals("接口地址无效，请检查 API 地址", AliyunErrorParser.friendlyMessage(141011))
+        assertEquals("网络连接超时，请检查网络设置", AliyunErrorParser.friendlyMessage(144502))
+        assertEquals("语音合成超时，请检查网络连接", AliyunErrorParser.friendlyMessage(140017))
+        assertEquals("语音合成超时，请检查网络连接", AliyunErrorParser.friendlyMessage(144004))
+        assertEquals("语音合成超时，请检查网络连接", AliyunErrorParser.friendlyMessage(144503))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(141007))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(141008))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(141010))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(144008))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(144103))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(10000012))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(10000015))
+        assertEquals("网络连接失败，请检查网络连接", AliyunErrorParser.friendlyMessage(10000018))
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.friendlyMessage(140002))
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.friendlyMessage(140100))
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.friendlyMessage(140101))
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.friendlyMessage(141013))
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.friendlyMessage(144300))
+        assertEquals("语音合成状态错误，请重试", AliyunErrorParser.friendlyMessage(140013))
+        assertEquals("语音合成状态错误，请重试", AliyunErrorParser.friendlyMessage(144500))
+        assertEquals("当前语音合成引擎不支持该协议，请升级应用", AliyunErrorParser.friendlyMessage(140019))
+        assertEquals("请求过于频繁或并发超限，请稍后重试", AliyunErrorParser.friendlyMessage(144005))
+        assertEquals("语音合成请求创建失败，请重试", AliyunErrorParser.friendlyMessage(144507))
+        assertEquals("语音合成任务失败", AliyunErrorParser.friendlyMessage(141002))
+    }
+
+    @Test
+    fun `aliyun server error code prefix hints`() {
+        val throttling = """{"header":{"error_code":"Throttling.AllocationQuota","error_message":"quota"}}"""
+        assertEquals("请求过于频繁，请稍后重试", AliyunErrorParser.fromTaskFailure(240080, null, throttling))
+        val param = """{"header":{"error_code":"InvalidParameter.DataInspection","error_message":"bad"}}"""
+        assertEquals("请求参数错误：请检查模型、音色与文本内容", AliyunErrorParser.fromTaskFailure(240080, null, param))
+        val arrearage = """{"header":{"error_code":"Arrearage","error_message":"overdue"}}"""
+        assertEquals("账户余额不足或配额已用尽，请检查账户额度", AliyunErrorParser.fromTaskFailure(240080, null, arrearage))
+    }
 }

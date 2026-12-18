@@ -9,7 +9,7 @@
 |---|---|---|
 | AndroidX / Compose / Kotlin 标准库 | Apache-2.0 | Google / JetBrains |
 | OkHttp | Apache-2.0 | Square |
-| DashScope SDK（com.alibaba.dashscope） | Apache-2.0 | 阿里云 |
+| 阿里云百炼 NUI SDK（nuisdk-release.aar） | 版权所有，阿里云 | 经官方渠道获取的发行包（仅集成流式语音合成能力） |
 | 腾讯云流式 TTS SDK（stream_tts AAR） | 版权所有，腾讯云 | 经官方渠道获取的发行包 |
 | sherpa-onnx（定制 AAR） | Apache-2.0 | k2-fsa；本仓使用静态链接 onnxruntime 的定制构建 |
 | JLayer 1.0.1 | LGPL-2.1 | JavaZoom，MP3 解码；源码：http://www.javazoom.net/javalayer/sources.html |
@@ -21,6 +21,7 @@
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
+| 阿里云百炼 NUI SDK 官方资料 | `doc/provider/aliyun/V2.7.7-039-20261217_Android_TLS` | 阿里云版权物，仅作接入参考 |
 | 腾讯云流式 TTS Android Demo | `examples/QCloudTTS_*` | 腾讯云版权物，仅作接入参考，计划移出主仓库 |
 | Umami 官方脚本 | `doc/umami/*.js` | Umami Software GmbH，MIT；版权与许可声明保留于文件头部 |
 

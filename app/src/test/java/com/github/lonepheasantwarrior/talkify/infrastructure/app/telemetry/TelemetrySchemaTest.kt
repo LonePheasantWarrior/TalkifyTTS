@@ -221,13 +221,6 @@ class TelemetrySchemaTest {
             ),
         ),
         AppActionTracker.EVENT_APP_CRASH to Triple(TelemetryOrigin.CRASH_REPAIR, "/", crashData()),
-        AppActionTracker.EVENT_RX_SUPPRESSED to Triple(
-            TelemetryOrigin.APP, "/",
-            mapOf(
-                "exception_class" to "java.lang.IllegalStateException",
-                "thread_type" to "background",
-            ),
-        ),
         TtsTelemetryTracker.EVENT_TTS_REQUEST_RESULT to Triple(
             TelemetryOrigin.TTS_SERVICE, "/tts-service", ttsResultData(),
         ),

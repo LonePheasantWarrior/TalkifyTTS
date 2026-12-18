@@ -16,7 +16,6 @@ object TelemetryIds {
     const val CATEGORY_UNKNOWN = "unknown"
 
     private const val MAX_ID_LENGTH = 64
-    private const val MAX_EXCEPTION_LENGTH = 80
 
     data class ClassifiedId(val value: String, val category: String)
 
@@ -37,12 +36,6 @@ object TelemetryIds {
         val trimmed = raw?.trim().orEmpty()
         return if (ProviderIds.entries.any { it.providerId == trimmed }) trimmed else CATEGORY_UNKNOWN
     }
-
-    /** 异常类名只保留可打印的 Java 类名字符，避免自由文本/XSS 类内容进入事件 */
-    internal fun exceptionClass(raw: String): String =
-        raw.take(MAX_EXCEPTION_LENGTH).map { char ->
-            if (char.isLetterOrDigit() || char == '_' || char == '$' || char == '.') char else '_'
-        }.joinToString("").trimEnd('.').ifBlank { "java.lang.Throwable" }
 
     /**
      * 沉浸式朗读请求没有单一“生效音色”。使用 unknown/unknown 而不是伪装成某个

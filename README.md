@@ -53,7 +53,7 @@
 | 微软 Azure | `microsoft-tts` | 45 种音色，无需 API Key | 中、英、日、韩、法、德、西等 |
 | [火山引擎](https://console.volcengine.com/speech/new/setting/apikeys) | `doubao-seed-tts-3.0` | 69 种 3.0 音色，支持风格指令 | 中、英 |
 | [腾讯云](https://console.cloud.tencent.com/cam/capi) | 流式文本语音合成 | 61 种音色（超自然大模型 2.0 / 超自然 / 大模型 / 精品） | 中、英 |
-| [阿里云百炼](https://bailian.console.aliyun.com/) | `qwen3-tts-flash` | 48 种音色，多语种 | 中、英、日、韩、德、法、西等 |
+| [阿里云百炼](https://bailian.console.aliyun.com/) | `qwen-audio-3.1-tts-flash` | 153 种音色，多语种与方言 | 中、英、日、韩、法、德、西、俄、葡、泰、印尼、越南、马来、菲律宾、阿拉伯等及多方言 |
 | [MiniMax](https://platform.minimaxi.com/) | `speech-2.8-turbo` | 32 kHz 高采样率，WebSocket 流式 | 中、英 |
 | [小米 MiMo](https://api.xiaomimimo.com/) | `mimo-v2.5-tts` | OpenAI API 兼容 | 中、英 |
 | [Google Gemini](https://aistudio.google.com/) | `gemini-3.8-flash-lite-tts` | 30 种预置音色，支持双接口规范 | 100+ 语言 |

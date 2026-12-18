@@ -42,7 +42,7 @@ class SharedPreferencesAppConfigRepository(
      * 将旧版 ProviderIds.value（模型 ID）映射为新版 ProviderIds.providerId（供应商 ID）。
      *
      * 旧值（v1.x）→ 新值（v2.x）：
-     *   qwen3-tts → aliyunBailian
+     *   qwen3-tts → aliyunBailian（旧版供应商/模型 ID）
      *   seed-tts-2.0 → volcengine
      *   tencent-tts → tencentCloud
      *   microsoft-tts → azure

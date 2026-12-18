@@ -146,4 +146,66 @@ class ParamMappersTest {
         assertEquals("speaking rapidly", OpenAIParamMapper.speechRateStyleHint(150.1f))
         assertEquals("speaking rapidly", OpenAIParamMapper.speechRateStyleHint(200f))
     }
+
+    // ---- Aliyun / 百炼 Qwen-Audio-TTS ----
+
+    @Test
+    fun `aliyun rate and pitch mapping clamps to api range`() {
+        assertEquals(1.0f, AliyunParamMapper.convertRate(100f), 1e-4f)
+        assertEquals(0.5f, AliyunParamMapper.convertRate(0f), 1e-4f)
+        assertEquals(0.5f, AliyunParamMapper.convertRate(50f), 1e-4f)
+        assertEquals(1.25f, AliyunParamMapper.convertRate(125f), 1e-4f)
+        assertEquals(2.0f, AliyunParamMapper.convertRate(200f), 1e-4f)
+        assertEquals(2.0f, AliyunParamMapper.convertRate(250f), 1e-4f)
+        assertEquals(1.0f, AliyunParamMapper.convertPitch(100f), 1e-4f)
+        assertEquals(0.5f, AliyunParamMapper.convertPitch(20f), 1e-4f)
+        assertEquals(0.8f, AliyunParamMapper.convertPitch(80f), 1e-4f)
+        assertEquals(2.0f, AliyunParamMapper.convertPitch(300f), 1e-4f)
+    }
+
+    @Test
+    fun `aliyun volume maps normal android volume to provider default`() {
+        assertEquals(0, AliyunParamMapper.convertVolume(0f))
+        assertEquals(25, AliyunParamMapper.convertVolume(0.5f))
+        assertEquals(50, AliyunParamMapper.convertVolume(1f))
+        assertEquals(50, AliyunParamMapper.convertVolume(1.5f))
+    }
+
+    @Test
+    fun `aliyun language hints map supported codes and omit auto`() {
+        assertNull(AliyunParamMapper.languageHint(null))
+        assertNull(AliyunParamMapper.languageHint(""))
+        assertNull(AliyunParamMapper.languageHint("Auto"))
+        assertNull(AliyunParamMapper.languageHint("xx-YY"))
+        assertEquals("zh", AliyunParamMapper.languageHint("zh-CN"))
+        assertEquals("zh", AliyunParamMapper.languageHint("zho"))
+        assertEquals("zh", AliyunParamMapper.languageHint("zh-CN"))
+        assertEquals("zh-yue", AliyunParamMapper.languageHint("zh-HK"))
+        assertEquals("zh-yue", AliyunParamMapper.languageHint("zh-MO"))
+        assertEquals("zh-yue", AliyunParamMapper.languageHint("yue"))
+        assertEquals("zh-yue", AliyunParamMapper.languageHint("yue-HK"))
+        assertEquals("zh-sh", AliyunParamMapper.languageHint("zh-SH"))
+        assertEquals("zh-shan", AliyunParamMapper.languageHint("zh-shan"))
+        assertEquals("zh-shan", AliyunParamMapper.languageHint("zh-Shan-CN"))
+        assertEquals("zh-sc", AliyunParamMapper.languageHint("zh-sc"))
+        assertEquals("zh-ne", AliyunParamMapper.languageHint("zh-ne"))
+        assertEquals("en", AliyunParamMapper.languageHint("en-US"))
+        assertEquals("fil", AliyunParamMapper.languageHint("fil"))
+        assertEquals("fil", AliyunParamMapper.languageHint("tl"))
+        assertEquals("ar", AliyunParamMapper.languageHint("ar-SA"))
+        assertEquals("ja", AliyunParamMapper.languageHint("jpn"))
+        assertEquals("ko", AliyunParamMapper.languageHint("ko-KR"))
+        assertEquals("de", AliyunParamMapper.languageHint("deu"))
+        assertEquals("fr", AliyunParamMapper.languageHint("fra"))
+        assertEquals("es", AliyunParamMapper.languageHint("es_ES"))
+        assertEquals("it", AliyunParamMapper.languageHint("it"))
+        assertEquals("pt", AliyunParamMapper.languageHint("pt-BR"))
+        assertEquals("ru", AliyunParamMapper.languageHint("rus"))
+        assertEquals("th", AliyunParamMapper.languageHint("th"))
+        assertEquals("id", AliyunParamMapper.languageHint("in"))
+        assertEquals("vi", AliyunParamMapper.languageHint("vi-VN"))
+        assertEquals("ms", AliyunParamMapper.languageHint("msa"))
+        assertEquals("fil", AliyunParamMapper.languageHint("tl"))
+        assertEquals("ar", AliyunParamMapper.languageHint("ar-SA"))
+    }
 }

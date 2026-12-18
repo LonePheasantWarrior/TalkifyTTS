@@ -236,6 +236,19 @@ android {
         // 日志门控等按构建类型区分的能力依赖该类
         buildConfig = true
     }
+    androidResources {
+        // NUI SDK AAR 自带离线唤醒/离线合成资源，纯云端流式 TTS 不读取本地资源；
+        // 排除无关资源避免 APK 无谓膨胀（保留项目自带 assets/voices）
+        ignoreAssetsPatterns.addAll(
+            listOf(
+                // AAPT 默认忽略项（显式保留，避免设置集合后丢失默认过滤）
+                "!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "_*",
+                "!CVS", "!thumbs.db", "!picasa.ini", "!*~",
+                // NUI SDK AAR 内的离线唤醒/离线合成资源（流式 TTS 纯云端不读取）
+                "kws.bin", "vad.bin", "cei.json", "nui.json", "copylist.txt", "tts",
+            )
+        )
+    }
     lint {
         // 仅保留资源类历史告警，CI 只对新引入的问题硬门禁（§7.4）
         baseline = file("lint-baseline.xml")
@@ -296,11 +309,10 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    // 阿里云百炼官方 DashScope SDK，用于通义千问3语音合成引擎
-    implementation(libs.dashscope.sdk)
+    // 阿里云百炼 NUI SDK：仅使用流式文本语音合成能力（MODE_STREAM_INPUT_TTS）
+    implementation(files("libs/nuisdk-release.aar"))
 
-    // OkHttp 用于火山引擎 HTTP 流式 API，支持连接复用
-    // 版本与 DashScope SDK 内置 OkHttp 保持一致（4.12.0）
+    // OkHttp 用于火山引擎 HTTP 流式 API，支持连接复用（4.12.0）
     implementation(libs.okhttp)
 
     // 腾讯云流式 TTS SDK（文档要求显式引入内部依赖的 Gson；OkHttp 见上方）

@@ -18,13 +18,13 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# ==================== 阿里云 DashScope SDK ProGuard 规则 ====================
-# 修复通义千问3语音合成在 Release 模式下崩溃的问题
-# 问题原因：SDK 内部使用 Gson 进行 JSON 解析，类被混淆后导致反射失败
+# ==================== 阿里云百炼 NUI SDK ProGuard 规则 ====================
+# 流式语音合成通过 com.alibaba.idst.nui.NativeNui 的 JNI 回调/方法按类名反射访问，
+# 混淆会破坏 native 层对回调类与方法名的查找；按官方接入说明保留 NUI 包全部类
+-keep class com.alibaba.idst.nui.** { *; }
 
-# 保留 DashScope SDK 所有类
--keep class com.alibaba.dashscope.** { *; }
-
+# ==================== Gson / Kotlin 通用保留规则 ====================
+# 腾讯云 SDK 内部使用 Gson 进行 JSON 反射解析，需保留其注解与适配器相关类
 # 保留 SDK 内部使用的 Gson 相关类
 -keep class * extends com.google.gson.TypeAdapter
 -keep class * implements com.google.gson.TypeAdapterFactory

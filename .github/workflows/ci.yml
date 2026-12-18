@@ -38,7 +38,7 @@ jobs:
       - name: Android lint
         run: ./gradlew :app:lintDebug --console=plain --no-daemon
 
-      # R8 冒烟：proguard keep 规则（sherpa JNI/DashScope Gson/JLayer/腾讯云）的回归
+      # R8 冒烟：proguard keep 规则（sherpa JNI/阿里云 NUI/JLayer/腾讯云/Gson）的回归
       # 若只在打 tag 的 release.yml 才暴露，成本过高——CI 每次构建 release 包验证
       # （未注入签名密钥时产物不签名，仅验证编译与混淆链路）
       - name: Release smoke build (R8)

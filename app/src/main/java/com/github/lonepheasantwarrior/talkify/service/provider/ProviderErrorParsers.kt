@@ -228,3 +228,187 @@ internal object TencentErrorParser {
         }
     }
 }
+
+internal object AliyunErrorParser {
+
+    // 百炼 NUI SDK 流式语音合成（MODE_STREAM_INPUT_TTS）接口返回码
+    private const val CODE_ENGINE_INVALID = 140001
+    private const val CODE_TEXT_EMPTY = 140002
+    private const val CODE_AUTH_FAILED = 140008
+    private const val CODE_OPERATE_INVALID = 140011
+    private const val CODE_STATE_INVALID = 140013
+    private const val CODE_WAIT_TIMEOUT = 140017
+    private const val CODE_PROTOCOL_UNSUPPORTED = 140019
+    private const val CODE_PARAM_ILLEGAL = 140100
+    private const val CODE_PARAM_VALUE_ILLEGAL = 140101
+    private const val CODE_CLOUD_TASK_FAILED = 141002
+    private const val CODE_NETWORK_INTERRUPTED = 141007
+    private const val CODE_SSL_FAILED = 141008
+    private const val CODE_DNS_FAILED = 141010
+    private const val CODE_INVALID_URL = 141011
+    private const val CODE_PARAM_ERROR = 141013
+    private const val CODE_CLOUD_AUTH_FAILED = 144001
+    private const val CODE_CLOUD_INVALID_MESSAGE = 144002
+    private const val CODE_CLOUD_INVALID_TOKEN = 144003
+    private const val CODE_CLOUD_WAIT_TIMEOUT = 144004
+    private const val CODE_CLOUD_CONCURRENCY_LIMIT = 144005
+    private const val CODE_CLOUD_DEFAULT_ERROR = 144006
+    private const val CODE_STREAM_INCOMPLETE = 144008
+    private const val CODE_CLIENT_DISCONNECT = 144103
+    private const val CODE_MISSING_API_KEY = 144203
+    private const val CODE_CLOUD_INVALID_PARAM = 144300
+    private const val CODE_STATE_NOT_ALLOWED = 144500
+    private const val CODE_SEND_FAILED = 144501
+    private const val CODE_START_TIMEOUT = 144502
+    private const val CODE_STOP_TIMEOUT = 144503
+    private const val CODE_INVALID_PARAM = 144504
+    private const val CODE_NOT_CONNECTED = 144505
+    private const val CODE_REQUEST_CREATE_FAILED = 144507
+    private const val CODE_UNKNOWN = 999999
+
+    /** TASK_FAILED 回调中的服务端错误码（header.error_code + error_message） */
+    private const val CODE_SERVER_ERROR_MESSAGE = 240080
+
+    /** 事件回调中 SDK 本地网络/SSL/TLS 错误码（10000012..10000018） */
+    private val LOCAL_NETWORK_ERROR_CODES = 10000012..10000018
+
+    /** 旧版 NUI 底层网络错误码（SSL/DNS/连接/HTTP 收发等，作为事件兜底兼容） */
+    private val LEGACY_NETWORK_ERROR_CODES = setOf(
+        240063, 240064, 240065, 240066, 240067, 240068, 240072, 240073,
+    )
+
+    /**
+     * TASK_FAILED 事件错误解析：优先解析 all_response.header 的 error_code / error_message，
+     * 服务端错误按错误码映射为中文指引；本地/未知错误回落到 SDK 错误码映射。
+     */
+    fun fromTaskFailure(retCode: Int, errorMessage: String?, allResponse: String?): String {
+        var errorCode = ""
+        var serverMessage = errorMessage.orEmpty()
+        if (!allResponse.isNullOrBlank()) {
+            try {
+                val header = JSONObject(allResponse).optJSONObject("header")
+                if (header != null) {
+                    errorCode = header.optString("error_code", "")
+                    val message = header.optString("error_message", "")
+                    if (message.isNotBlank()) serverMessage = message
+                }
+            } catch (_: Exception) {
+                // 非 JSON / 字段异常：继续按 retCode 与原始 error_message 兜底
+            }
+        }
+        val codeHint = hintForServerCode(errorCode)
+        if (codeHint.isNotBlank()) return codeHint
+        if (errorCode.isNotBlank()) {
+            return if (serverMessage.isNotBlank()) {
+                "语音合成失败: $serverMessage (code: $errorCode)"
+            } else {
+                "语音合成失败 (code: $errorCode)"
+            }
+        }
+        return friendlyMessage(retCode, serverMessage.ifBlank { null })
+    }
+
+    /** 将 NUI SDK 本地错误码 / 百炼协议事件码映射为用户可读中文错误消息 */
+    fun friendlyMessage(code: Int, detail: String? = null): String {
+        val mapped = when (code) {
+            CODE_MISSING_API_KEY, CODE_AUTH_FAILED, CODE_CLOUD_AUTH_FAILED,
+            CODE_CLOUD_INVALID_TOKEN ->
+                "认证失败，请检查 API Key 配置"
+
+            CODE_INVALID_URL ->
+                "接口地址无效，请检查 API 地址"
+
+            CODE_START_TIMEOUT, 240091 ->
+                "网络连接超时，请检查网络设置"
+
+            CODE_WAIT_TIMEOUT, CODE_STOP_TIMEOUT, CODE_CLOUD_WAIT_TIMEOUT ->
+                "语音合成超时，请检查网络连接"
+
+            CODE_SEND_FAILED, CODE_NOT_CONNECTED, CODE_NETWORK_INTERRUPTED,
+            CODE_SSL_FAILED, CODE_DNS_FAILED, CODE_STREAM_INCOMPLETE,
+            CODE_CLIENT_DISCONNECT ->
+                "网络连接失败，请检查网络连接"
+
+            CODE_PARAM_ILLEGAL, CODE_PARAM_VALUE_ILLEGAL, CODE_PARAM_ERROR,
+            CODE_INVALID_PARAM, CODE_TEXT_EMPTY, CODE_CLOUD_INVALID_MESSAGE,
+            CODE_CLOUD_INVALID_PARAM ->
+                "请求参数错误：请检查模型、音色与文本内容"
+
+            CODE_OPERATE_INVALID, CODE_STATE_INVALID, CODE_STATE_NOT_ALLOWED ->
+                "语音合成状态错误，请重试"
+
+            CODE_PROTOCOL_UNSUPPORTED ->
+                "当前语音合成引擎不支持该协议，请升级应用"
+
+            CODE_CLOUD_CONCURRENCY_LIMIT ->
+                "请求过于频繁或并发超限，请稍后重试"
+
+            CODE_CLOUD_TASK_FAILED -> "语音合成任务失败"
+
+            CODE_REQUEST_CREATE_FAILED -> "语音合成请求创建失败，请重试"
+
+            CODE_CLOUD_DEFAULT_ERROR, CODE_SERVER_ERROR_MESSAGE, 240074, 240075 ->
+                "服务器错误，请稍后重试"
+
+            CODE_ENGINE_INVALID, CODE_UNKNOWN ->
+                "语音合成引擎初始化失败"
+
+            else -> when {
+                code in LOCAL_NETWORK_ERROR_CODES || code in LEGACY_NETWORK_ERROR_CODES ->
+                    "网络连接失败，请检查网络连接"
+
+                else -> null
+            }
+        }
+        if (mapped != null) return mapped
+        val message = detail?.takeIf { it.isNotBlank() } ?: "未知错误"
+        return "语音合成失败: $message (错误码: $code)"
+    }
+
+    /** 百炼服务端 header.error_code → 中文指引；支持带子类型后缀的错误码前缀匹配 */
+    private fun hintForServerCode(errorCode: String): String {
+        val code = errorCode.trim().lowercase()
+        if (code.isEmpty()) return ""
+        return when {
+            code in AUTH_ERROR_CODES || code.startsWith("invalidapikey") ||
+                code.startsWith("invalidaccesskeyid") || code.startsWith("invalidtoken") ->
+                "认证失败，请检查 API Key 配置"
+
+            code.startsWith("throttling") || code in RATE_LIMIT_ERROR_CODES ->
+                "请求过于频繁，请稍后重试"
+
+            code.startsWith("allocationquota") || code.startsWith("arrearage") ||
+                code in QUOTA_ERROR_CODES ->
+                "账户余额不足或配额已用尽，请检查账户额度"
+
+            code.startsWith("invalidparameter") || code in PARAM_ERROR_CODES ->
+                "请求参数错误：请检查模型、音色与文本内容"
+
+            code.startsWith("modelnotfound") || code == "model.notfound" ||
+                code == "notfound" ->
+                "模型不存在，请检查模型 ID"
+
+            code.startsWith("internalerror") || code == "serviceunavailable" ||
+                code == "internal_error" ->
+                "服务器错误，请稍后重试"
+
+            else -> ""
+        }
+    }
+
+    private val AUTH_ERROR_CODES = setOf(
+        "invalid_api_key", "invalid_access_key_id", "unauthorized", "invalid_token",
+    )
+
+    private val RATE_LIMIT_ERROR_CODES = setOf(
+        "ratelimit", "rate_limit", "limitexceeded", "throttling.rate",
+    )
+
+    private val QUOTA_ERROR_CODES = setOf(
+        "insufficientbalance", "quotaexceeded", "insufficient_quota",
+    )
+
+    private val PARAM_ERROR_CODES = setOf(
+        "invalid_parameter", "badrequest", "invalidrequest",
+    )
+}

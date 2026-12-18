@@ -168,3 +168,86 @@ internal object OpenAIParamMapper {
         }
     }
 }
+
+internal object AliyunParamMapper {
+
+    private const val MIN_RATE = 0.5f
+    private const val MAX_RATE = 2.0f
+    private const val MIN_PITCH = 0.5f
+    private const val MAX_PITCH = 2.0f
+    private const val DEFAULT_VOLUME = 50
+
+    /** Android 语速 [0,200] → 百炼 rate [0.5,2.0]，100 映射为 1.0（两位小数） */
+    fun convertRate(androidRate: Float): Float {
+        return roundTo2((androidRate / 100f).coerceIn(MIN_RATE, MAX_RATE))
+    }
+
+    /** Android 音调 [0,200] → 百炼 pitch [0.5,2.0]，100 映射为 1.0（两位小数） */
+    fun convertPitch(androidPitch: Float): Float {
+        return roundTo2((androidPitch / 100f).coerceIn(MIN_PITCH, MAX_PITCH))
+    }
+
+    /**
+     * Android 音量 [0,1] → 百炼 volume [0,50]（服务端默认 50）。
+     *
+     * 1.0 对应服务端默认音量，只做衰减不主动放大，避免默认朗读增益过冲失真。
+     */
+    fun convertVolume(androidVolume: Float): Int {
+        val clamped = androidVolume.coerceIn(0f, 1f)
+        return (clamped * DEFAULT_VOLUME).roundToInt()
+    }
+
+    /**
+     * Qwen-Audio-TTS 多语种与方言音色支持的方言代号（音色列表页「语言与方言取值范围」）。
+     * 仅用于原样透传用户请求语言中的方言标签；普通语种见下方基础映射。
+     */
+    private val DIALECT_HINTS = setOf(
+        "zh-yue", "zh-ne", "zh-gs", "zh-gz", "zh-ha", "zh-he", "zh-hb", "zh-hn",
+        "zh-nx", "zh-sx", "zh-shan", "zh-sd", "zh-qd", "zh-sc", "zh-cq", "zh-yn",
+        "zh-jx", "zh-zj", "zh-nb", "zh-sh"
+    )
+
+    /**
+     * Android 请求语言 → 百炼 language_hints 单值（仅第一个元素生效）。
+     *
+     * 覆盖 16 种基础语种（zh/en/fr/de/ja/ko/ru/pt/th/id/vi/es/it/ms/fil/ar）、
+     * 粤语及 20 种中文方言标签；`Auto`/未知语言返回 null，由服务端自动识别。
+     */
+    fun languageHint(language: String?): String? {
+        val tag = language?.trim()?.lowercase(java.util.Locale.ROOT) ?: return null
+        if (tag.isEmpty() || tag == "auto") return null
+        val normalized = tag.replace('_', '-')
+        val base = normalized.substringBefore('-')
+        // 粤语：ISO 639-3 yue 或常见地区标签 zh-HK / zh-MO
+        if (base == "yue" || normalized == "zh-hk" || normalized.startsWith("zh-hk-") ||
+            normalized == "zh-mo" || normalized.startsWith("zh-mo-")
+        ) {
+            return "zh-yue"
+        }
+        // 其余方言代号原样透传（按完整代号或 "-" 边界匹配，避免 zh-sh 误伤 zh-shan）
+        DIALECT_HINTS.firstOrNull { normalized == it || normalized.startsWith("$it-") }?.let { dialect ->
+            return dialect
+        }
+        return when (base) {
+            "zh", "zho", "chi", "cmn" -> "zh"
+            "en", "eng" -> "en"
+            "ja", "jpn" -> "ja"
+            "ko", "kor" -> "ko"
+            "fr", "fra", "fre" -> "fr"
+            "de", "deu", "ger" -> "de"
+            "es", "spa" -> "es"
+            "it", "ita" -> "it"
+            "pt", "por" -> "pt"
+            "ru", "rus" -> "ru"
+            "th", "tha" -> "th"
+            "id", "ind", "in" -> "id"
+            "vi", "vie" -> "vi"
+            "ms", "msa", "may" -> "ms"
+            "fil", "tl", "tgl" -> "fil"
+            "ar", "ara" -> "ar"
+            else -> null
+        }
+    }
+
+    private fun roundTo2(value: Float): Float = (value * 100f).roundToInt() / 100f
+}

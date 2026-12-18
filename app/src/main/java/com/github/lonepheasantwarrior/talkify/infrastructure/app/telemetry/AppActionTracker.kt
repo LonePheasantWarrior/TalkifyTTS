@@ -42,7 +42,6 @@ object AppActionTracker {
     const val EVENT_IMMERSIVE_READING_ACTION = "immersive_reading_action"
     const val EVENT_IMMERSIVE_READING_PREVIEW_CLICK = "immersive_reading_preview_click"
     const val EVENT_APP_CRASH = "app_crash"
-    const val EVENT_RX_SUPPRESSED = "rx_suppressed"
 
     // ==================== 词表 ====================
 
@@ -545,19 +544,6 @@ object AppActionTracker {
         return properties
     }
 
-    /** RxJava 全局错误策略吞掉的孤儿错误；只带异常类名与线程类型 */
-    fun rxSuppressed(exceptionClassName: String, threadName: String) {
-        track(
-            EVENT_RX_SUPPRESSED,
-            linkedMapOf(
-                "exception_class" to TelemetryIds.exceptionClass(exceptionClassName),
-                "thread_type" to threadTypeOf(threadName),
-            ),
-            url = "/",
-            origin = TelemetryOrigin.APP,
-        )
-    }
-
     // ==================== 内部工具 ====================
 
     private fun track(
@@ -569,8 +555,6 @@ object AppActionTracker {
     ): Boolean = TalkifyTelemetry.trackEvent(eventName, properties, url, origin, permit)
 
     private fun bool(value: Boolean): Int = if (value) 1 else 0
-
-    private fun threadTypeOf(name: String): String = if (name == "main") "main" else "background"
 
     private fun durationBucket(durationMs: Int): String = when {
         durationMs < 1_000 -> "<1s"

@@ -460,13 +460,6 @@ internal object TelemetrySchema {
             optional = CHAIN_KEYS + FRAME_KEYS,
             origins = setOf(TelemetryOrigin.CRASH_REPAIR),
         ),
-        AppActionTracker.EVENT_RX_SUPPRESSED to EventSpec(
-            required = mapOf(
-                "exception_class" to EXCEPTION_CLASS,
-                "thread_type" to EnumRule(THREAD_TYPES),
-            ),
-            origins = setOf(TelemetryOrigin.APP),
-        ),
         TtsTelemetryTracker.EVENT_TTS_REQUEST_RESULT to EventSpec(
             required = mapOf(
                 "provider_id" to EnumRule(PROVIDER_IDS),

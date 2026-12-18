@@ -20,7 +20,6 @@ updates:
       libraries:
         patterns:
           - 'com.squareup.okhttp3:*'
-          - 'com.alibaba:dashscope-sdk-java'
           - 'javazoom:*'
           - 'org.apache.commons:commons-compress'
           - 'org.json:*'

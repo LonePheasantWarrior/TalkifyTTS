@@ -23,10 +23,10 @@ data class AudioConfig(
         const val DEFAULT_CHANNEL_COUNT = 1
 
         /**
-         * 通义千问3 TTS 默认配置
-         * 参考阿里云文档，音频采样率为 24000Hz
+         * 通义千问 Qwen-Audio-TTS 默认配置
+         * 百炼流式语音合成请求 pcm 格式，输出 PCM 16-bit 24 kHz 单声道
          */
-        val QWEN3_TTS = AudioConfig(
+        val QWEN_AUDIO_TTS = AudioConfig(
             sampleRate = 24000,
             audioFormat = AudioFormat.ENCODING_PCM_16BIT,
             channelCount = 1
