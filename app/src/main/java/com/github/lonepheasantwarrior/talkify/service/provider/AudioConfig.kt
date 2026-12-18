@@ -43,8 +43,9 @@ data class AudioConfig(
         )
 
         /**
-         * 腾讯云语音合成默认配置
-         * 参考腾讯云文档，音频采样率为 24000Hz（超自然大模型音色支持）
+         * 腾讯云流式文本语音合成默认配置
+         * 参考腾讯云文档，PCM 16-bit 单声道；实际请求采样率按音色 XML 的最高支持档位
+         * （8k/16k/24k）确定，此处 24000Hz 仅作元数据兜底
          */
         val TENCENT_TTS = AudioConfig(
             sampleRate = 24000,

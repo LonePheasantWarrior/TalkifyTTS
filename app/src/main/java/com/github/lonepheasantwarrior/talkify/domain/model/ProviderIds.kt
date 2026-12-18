@@ -25,7 +25,7 @@ sealed class ProviderIds {
      */
     data object TencentCloud : ProviderIds() {
         override val providerId: String = "tencentCloud"
-        override val defaultModelId: String = "tencent-tts"
+        override val defaultModelId: String = "流式文本语音合成"
         override val provider: String = "腾讯云"
     }
 

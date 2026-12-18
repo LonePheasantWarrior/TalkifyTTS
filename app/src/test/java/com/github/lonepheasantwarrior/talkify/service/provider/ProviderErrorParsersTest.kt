@@ -125,6 +125,26 @@ class ProviderErrorParsersTest {
     }
 
     @Test
+    fun `tencent maps streaming server error codes`() {
+        assertEquals(
+            "语音合成失败: 鉴权失败，请检查 App ID、Secret ID 与 Secret Key (错误码: 10003)",
+            TencentErrorParser.friendlyErrorMessage(10003, "raw")
+        )
+        assertEquals(
+            "语音合成失败: 输入文本超过最大长度限制 (错误码: 10007)",
+            TencentErrorParser.friendlyErrorMessage(10007, "raw")
+        )
+        assertEquals(
+            "语音合成失败: 账号当前调用并发超限，请稍后重试 (错误码: 10002)",
+            TencentErrorParser.friendlyErrorMessage(10002, "raw")
+        )
+        assertEquals(
+            "语音合成失败: 语音合成引擎超时，请稍后重试 (错误码: 20003)",
+            TencentErrorParser.friendlyErrorMessage(20003, "raw")
+        )
+    }
+
+    @Test
     fun `tencent unknown code passes through original message`() {
         assertEquals(
             "语音合成失败: boom (错误码: 12345)",

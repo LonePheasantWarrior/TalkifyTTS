@@ -65,21 +65,33 @@ class ParamMappersTest {
     // ---- Tencent ----
 
     @Test
-    fun `tencent speech rate discrete mapping`() {
-        assertEquals(-2f, TencentParamMapper.convertSpeechRate(50f))
+    fun `tencent speech rate maps continuously to official speed scale`() {
+        // 官方离散锚点：-2→0.6x、-1→0.8x、0→1.0x、1→1.2x、2→1.5x、6→2.5x
+        assertEquals(-2f, TencentParamMapper.convertSpeechRate(60f))
         assertEquals(-1f, TencentParamMapper.convertSpeechRate(80f))
-        assertEquals(0f, TencentParamMapper.convertSpeechRate(120f))
-        assertEquals(1f, TencentParamMapper.convertSpeechRate(150f))
-        assertEquals(2f, TencentParamMapper.convertSpeechRate(200f))
-        assertEquals(6f, TencentParamMapper.convertSpeechRate(201f))
+        assertEquals(0f, TencentParamMapper.convertSpeechRate(100f))
+        assertEquals(1f, TencentParamMapper.convertSpeechRate(120f))
+        assertEquals(2f, TencentParamMapper.convertSpeechRate(150f))
+        assertEquals(4f, TencentParamMapper.convertSpeechRate(200f))
+        assertEquals(6f, TencentParamMapper.convertSpeechRate(250f))
+        // 区间内线性插值并保留两位小数
+        assertEquals(-2f, TencentParamMapper.convertSpeechRate(50f))
+        assertEquals(-1.5f, TencentParamMapper.convertSpeechRate(70f))
+        assertEquals(-0.5f, TencentParamMapper.convertSpeechRate(90f))
+        assertEquals(0.5f, TencentParamMapper.convertSpeechRate(110f))
+        assertEquals(1.17f, TencentParamMapper.convertSpeechRate(125f))
+        assertEquals(1.5f, TencentParamMapper.convertSpeechRate(135f))
+        assertEquals(3f, TencentParamMapper.convertSpeechRate(175f))
     }
 
     @Test
-    fun `tencent volume mapping`() {
+    fun `tencent volume maps normal android volume to neutral tencent volume`() {
+        // 腾讯 Volume 0 为正常音量，Android 1.0 为正常音量：只衰减不放大
         assertEquals(-10f, TencentParamMapper.convertVolume(0f))
-        assertEquals(10f, TencentParamMapper.convertVolume(1f))
-        assertEquals(0f, TencentParamMapper.convertVolume(0.5f))
-        assertEquals(5f, TencentParamMapper.convertVolume(0.75f))
+        assertEquals(0f, TencentParamMapper.convertVolume(1f))
+        assertEquals(-5f, TencentParamMapper.convertVolume(0.5f))
+        assertEquals(-2.5f, TencentParamMapper.convertVolume(0.75f))
+        assertEquals(0f, TencentParamMapper.convertVolume(1.5f))
     }
 
     // ---- MiniMax ----

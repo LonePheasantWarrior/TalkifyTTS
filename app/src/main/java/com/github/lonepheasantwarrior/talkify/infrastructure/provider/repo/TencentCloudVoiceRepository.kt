@@ -26,8 +26,7 @@ class TencentCloudVoiceRepository(
     private fun parseSampleRate(sampleRateStr: String): Int? {
         if (sampleRateStr.isBlank()) return null
         return try {
-            // 以整段 "数字+k" 精确匹配（如 8k/16k/24k/48k）；
-            // 旧实现 contains("8k") 会把 "48k" 误判为 8000
+            // 以整段 "数字+k" 精确匹配（如 8k/16k/24k），取最高支持档位
             val rates = sampleRateStr.split("/")
                 .mapNotNull { rateStr ->
                     Regex("(\\d+)k").find(rateStr.trim().lowercase())

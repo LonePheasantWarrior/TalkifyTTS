@@ -69,25 +69,43 @@ internal object VolcengineParamMapper {
 
 internal object TencentParamMapper {
 
-    /** Android 语速 [0,200] → 腾讯离散值 {-2,-1,0,1,2}（极端 6） */
+    /** 实际语速倍率下界（对应 Speed=-2） */
+    private const val MIN_REAL_SPEED = 0.6f
+
+    /** 实际语速倍率上界（Android 200 → 2.0 倍，低于腾讯上限 2.5 倍） */
+    private const val MAX_REAL_SPEED = 2.5f
+
+    /**
+     * Android 语速 [0,200] → 腾讯 Speed [-2,6]。
+     *
+     * 腾讯 Speed 与实际语速倍率为分段线性关系（官方「语速转换」示例）：
+     * - -2→0.6x、-1→0.8x、0→1.0x（默认）、1→1.2x、2→1.5x、6→2.5x
+     * - 支持两位小数插值（如 0.9x→-0.5、1.25x→1.17）
+     *
+     * 按官方区间线性反算并保留两位小数，保证 Android 语速细调连续生效；
+     * 100 映射为 0（1.0 倍默认）。
+     */
     fun convertSpeechRate(androidRate: Float): Float {
-        return when {
-            androidRate <= 50f -> -2f
-            androidRate <= 80f -> -1f
-            androidRate <= 120f -> 0f
-            androidRate <= 150f -> 1f
-            androidRate <= 200f -> 2f
-            else -> 6f
+        val real = (androidRate / 100f).coerceIn(MIN_REAL_SPEED, MAX_REAL_SPEED)
+        val speed = when {
+            real < 0.8f -> -2f + (real - 0.6f) / 0.2f
+            real < 1.0f -> -1f + (real - 0.8f) / 0.2f
+            real < 1.2f -> (real - 1.0f) / 0.2f
+            real < 1.5f -> 1f + (real - 1.2f) / 0.3f
+            else -> 2f + (real - 1.5f) / 1.0f * 4f
         }
+        return (speed * 100f).roundToInt() / 100f
     }
 
-    /** Android 音量 [0,1] → 腾讯 [-10, 10] */
+    /**
+     * Android 音量 [0,1] → 腾讯 Volume [-10,0]。
+     *
+     * 腾讯音量 0 为正常音量，范围 [-10,10]；Android 音量 1.0 即正常音量，
+     * 因此只做衰减映射（1.0→0、0→-10），不主动放大，避免默认朗读音量过冲失真。
+     */
     fun convertVolume(androidVolume: Float): Float {
-        return when {
-            androidVolume <= 0f -> -10f
-            androidVolume >= 1f -> 10f
-            else -> (androidVolume - 0.5f) * 20f
-        }
+        val raw = (androidVolume.coerceIn(0f, 1f) - 1f) * 10f
+        return (raw.coerceIn(-10f, 0f) * 100f).roundToInt() / 100f
     }
 }
 

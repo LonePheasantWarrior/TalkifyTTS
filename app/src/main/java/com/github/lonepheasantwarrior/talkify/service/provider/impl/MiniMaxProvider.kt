@@ -58,7 +58,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
         private const val PIPE_BUFFER_SIZE = 65536
 
-        /** 协议事件等待超时（N8）：服务端 TCP 存活但不下发任何事件时的兜底口径，对齐腾讯云分块超时 */
+        /** 协议事件等待超时（N8）：服务端 TCP 存活但不下发任何事件时的兜底口径，对齐腾讯云会话空闲超时 */
         private const val PROTOCOL_IDLE_TIMEOUT_MS = 30_000L
     }
 
@@ -249,7 +249,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
             // 不再将其标记为异常完成），它已就绪（含 select 竞态后复核）一律按成功收尾。
             // N8：select 包超时——服务端 TCP 存活但协议挂起（连接后不再下发任何
             // 事件）时此处原本永久挂起，仅靠服务层 120s 兜底；超时口径对齐腾讯云
-            // 分块超时（30s），超时后按错误收尾
+            // 协议空闲超时（30s），超时后按错误收尾
             val finishedNormally = if (taskFinishedDeferred.isCompleted) {
                 true
             } else {
