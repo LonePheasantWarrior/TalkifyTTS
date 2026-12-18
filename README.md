@@ -33,7 +33,7 @@
 
 1. **安装**：从 [Releases](https://github.com/LonePheasantWarrior/TalkifyTTS/releases/latest) 下载 APK。绝大多数手机选 `arm64-v8a`，32 位旧机选 `armeabi-v7a`，模拟器选 `x86_64`，不确定选 `universal`。
 2. **设为默认引擎**：打开 Talkify 跟随引导完成通知、后台运行等权限设置，并将它设为系统默认的「文字转语音」引擎。
-3. **开始朗读**：在阅读软件里点击朗读即可。Azure 与本地模型开箱即用，其他供应商在 Talkify 中填入自己的 API Key 后即可切换。
+3. **开始朗读**：在阅读软件里点击朗读即可。Azure 无需 API Key 即可使用；本地模型首次使用时引导下载（约 200 MB），下载后断网可用；其他供应商在 Talkify 中填入自己的 API Key 后即可切换。
 
 ## 特性
 
@@ -78,17 +78,16 @@
 - **分层清晰**：MVVM + Clean Architecture，`domain / service / infrastructure / ui` 单向依赖；云端供应商与本地引擎统一封装为标准 `TextToSpeechService`，扩展新供应商无需改动调用方。
 - **现代技术栈**：Kotlin 2.5 · Jetpack Compose + Material 3 · OkHttp 4.12 · DataStore · sherpa-onnx 1.13.1（静态链接 ONNX Runtime）。
 - **稳定可靠**：长文本分块流式合成与预取、前台服务保活、统一的系统通知与应用内提示体系、完整的权限与启动引导。
-- **质量保障**：470+ 项纯 JVM 单元测试覆盖解析、存储、通知与合成链路；R8 混淆与资源压缩；发布前执行 16 KB 原生库页对齐检查；CI 自动构建并发布多 ABI APK。
+- **质量保障**：616 项纯 JVM 单元测试覆盖解析、存储、通知与合成链路；R8 混淆与资源压缩；发布前执行 16 KB 原生库页对齐检查；CI 自动构建并发布多 ABI APK。
 - **兼容范围**：Android 7.0（API 24）至 Android 17（API 37）。
 
 ## 文档
 
+- [用户手册](https://talkify.private-cloud.site)：安装、配置与使用说明
 - [开发指南](doc/开发指南.md)：架构、关键流程、实现契约、扩展与发布
 - [沉浸式朗读规则说明](doc/沉浸式朗读规则说明.md)：解析规则、示例与边界
 - [Releases](https://github.com/LonePheasantWarrior/TalkifyTTS/releases)：版本记录与 APK 下载
 - [Issues](https://github.com/LonePheasantWarrior/TalkifyTTS/issues)：问题反馈与功能建议
-
-问题反馈与功能建议欢迎提交 Issue；也可加入 QQ 群 `1087849270`（技术交流，禁止商业推广）。
 
 ## 支持作者
 
