@@ -180,7 +180,6 @@ class TelemetrySchemaTest {
             TelemetryOrigin.UI, "/about",
             mapOf("target" to AppActionTracker.TARGET_GITHUB),
         ),
-        AppActionTracker.EVENT_QQ_GROUP_COPIED to Triple(TelemetryOrigin.UI, "/about", emptyMap()),
         AppActionTracker.EVENT_STARTUP_NETWORK_ACTION to Triple(
             TelemetryOrigin.STARTUP, "/",
             mapOf("action" to AppActionTracker.ACTION_OPEN_SETTINGS, "offline_capable" to 0),
@@ -244,6 +243,17 @@ class TelemetrySchemaTest {
             val (origin, url, data) = spec
             assertNotNull("事件 $name 应通过契约", prepare(name, data, origin, url))
         }
+    }
+
+    @Test
+    fun `用户手册外链目标通过契约`() {
+        assertNotNull(
+            prepare(
+                AppActionTracker.EVENT_EXTERNAL_LINK_OPEN,
+                mapOf("target" to AppActionTracker.TARGET_USER_MANUAL),
+                url = "/about",
+            ),
+        )
     }
 
     @Test

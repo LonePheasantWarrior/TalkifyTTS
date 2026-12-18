@@ -102,10 +102,7 @@ internal object TelemetrySchema {
     private val DURATION_BUCKETS = setOf("<1s", "1-3s", "3-10s", "10-30s", "30-60s", ">30s", ">60s")
     private val NETWORK_TYPES = setOf("vpn", "wifi", "cellular", "ethernet")
     private val DENSITY_BUCKETS = setOf("ldpi", "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
-    private val IMMERSIVE_ENTRY_SOURCES = setOf(
-        AppActionTracker.IMMERSIVE_ENTRY_ICON,
-        AppActionTracker.IMMERSIVE_ENTRY_BANNER,
-    )
+    private val IMMERSIVE_ENTRY_SOURCES = setOf(AppActionTracker.IMMERSIVE_ENTRY_ICON)
     private val IMMERSIVE_ACTIONS = setOf(
         AppActionTracker.IMMERSIVE_ACTION_ENABLE,
         AppActionTracker.IMMERSIVE_ACTION_DISABLE,
@@ -370,13 +367,13 @@ internal object TelemetrySchema {
         AppActionTracker.EVENT_EXTERNAL_LINK_OPEN to EventSpec(
             required = mapOf(
                 "target" to EnumRule(
-                    setOf(AppActionTracker.TARGET_GITHUB, AppActionTracker.TARGET_PRIVACY_POLICY),
+                    setOf(
+                        AppActionTracker.TARGET_GITHUB,
+                        AppActionTracker.TARGET_USER_MANUAL,
+                        AppActionTracker.TARGET_PRIVACY_POLICY,
+                    ),
                 ),
             ),
-            origins = setOf(TelemetryOrigin.UI),
-        ),
-        AppActionTracker.EVENT_QQ_GROUP_COPIED to EventSpec(
-            required = emptyMap(),
             origins = setOf(TelemetryOrigin.UI),
         ),
         AppActionTracker.EVENT_STARTUP_NETWORK_ACTION to EventSpec(

@@ -116,8 +116,6 @@
     <string name="cd_immersive_button_disabled">沉浸式朗读已关闭，打开沉浸式朗读设置</string>
     <string name="cd_immersive_button_loading">沉浸式朗读设置加载中，打开沉浸式朗读设置</string>
     <string name="cd_immersive_button_error">沉浸式朗读设置异常，打开沉浸式朗读设置</string>
-    <string name="immersive_home_banner">沉浸式朗读：%1$s · %2$s</string>
-    <string name="immersive_home_banner_content">阅读器使用方案中的音色。</string>
     <string name="immersive_switch_title">用于系统朗读</string>
     <string name="immersive_current_profile">当前方案</string>
     <string name="immersive_no_profile">尚未创建方案</string>
@@ -137,6 +135,7 @@
     <string name="immersive_open_provider_settings">去供应商设置</string>
     <string name="immersive_loading">正在加载沉浸式朗读设置…</string>
     <string name="immersive_enabled_message">沉浸式朗读已开启；下一段朗读生效。</string>
+    <string name="immersive_disabled_on_provider_switch">沉浸式朗读因变更供应商被关闭</string>
 
     <!-- 沉浸式朗读：方案管理 -->
     <string name="immersive_create_profile">新建方案</string>
@@ -355,12 +354,9 @@
     <string name="about_github">开源仓库</string>
     <string name="about_github_url">https://github.com/LonePheasantWarrior/TalkifyTTS</string>
     <string name="about_description">一款基于 Android 的现代化 TTS 引擎应用，连接云端大模型的高质量语音合成能力</string>
-    <string name="about_qq_group">QQ群</string>
-    <string name="about_qq_group_number">1087849270</string>
-    <string name="about_qq_group_note">技术交流，禁止商业推广</string>
-    <string name="about_qq_group_copied">QQ群号已复制到剪贴板</string>
-    <!-- 无障碍 onClickLabel（N19-i）：TalkBack 用户区分"复制群号"与"打开链接"两类卡片 -->
-    <string name="about_qq_group_copy_action">复制 QQ 群号</string>
+    <string name="about_user_manual">用户手册</string>
+    <string name="about_user_manual_url">https://talkify.private-cloud.site</string>
+    <string name="about_user_manual_open_action">打开用户手册</string>
     <string name="about_github_open_action">打开 GitHub 仓库</string>
     <string name="about_donate">打赏支持</string>
     <string name="about_donate_description">如果这个项目对你有帮助，欢迎打赏支持</string>
@@ -428,7 +424,6 @@
     <string name="about_telemetry_toggle">匿名使用统计</string>
     <string name="about_telemetry_toggle_description">关闭后立即停止新的上报</string>
     <string name="model_size_unknown">大小未知</string>
-    <string name="about_clipboard_qq_label">QQ群号</string>
     <string name="model_downloading_busy">%1$s 正在下载中，请稍后再试</string>
     <string name="model_another_downloading">另一模型正在下载中，请等待完成后再试</string>
     <string name="model_download_progress">正在下载 %1$s · %2$d%%</string>

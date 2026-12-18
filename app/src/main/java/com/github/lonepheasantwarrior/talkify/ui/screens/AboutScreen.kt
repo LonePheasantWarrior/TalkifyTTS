@@ -1,8 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.ui.screens
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -41,7 +39,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
@@ -132,10 +129,9 @@ fun AboutScreen(
     var pendingQrChannel by remember { mutableStateOf<DonateChannel?>(null) }
 
     val githubUrl = stringResource(R.string.about_github_url)
+    val userManualUrl = stringResource(R.string.about_user_manual_url)
     // 回调内取资源须用顶层 stringResource（组合期解析，配置变化安全）
-    val qqClipboardLabel = stringResource(R.string.about_clipboard_qq_label)
     val donateSaveFailedMessage = stringResource(R.string.donate_save_failed)
-    val qqGroupCopiedMessage = stringResource(R.string.about_qq_group_copied)
 
     val updateChecker = remember { UpdateChecker() }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -342,7 +338,7 @@ fun AboutScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(
-                            // N19-i：TalkBack 语义标签——与下方 QQ 群"复制"卡片可区分
+                            // N19-i：TalkBack 语义标签——与下方用户手册入口的"打开用户手册"区分
                             onClickLabel = stringResource(R.string.about_github_open_action)
                         ) {
                             AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
@@ -381,20 +377,14 @@ fun AboutScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                val qqGroupNumber = stringResource(R.string.about_qq_group_number)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(
-                            // N19-i：复制语义标签 + 复制图标（原 OpenInNew 与 GitHub 卡片对
-                            // TalkBack 不可区分）
-                            onClickLabel = stringResource(R.string.about_qq_group_copy_action)
+                            onClickLabel = stringResource(R.string.about_user_manual_open_action)
                         ) {
-                            AppActionTracker.qqGroupCopied(AppActionTracker.URL_ABOUT)
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText(qqClipboardLabel, qqGroupNumber)
-                            clipboard.setPrimaryClip(clip)
-                            messenger.show(qqGroupCopiedMessage)
+                            AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_USER_MANUAL, AppActionTracker.URL_ABOUT)
+                            openUriSafely(uriHandler, userManualUrl)
                         },
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -409,24 +399,18 @@ fun AboutScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.about_qq_group),
+                                text = stringResource(R.string.about_user_manual),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = qqGroupNumber,
+                                text = userManualUrl,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = stringResource(R.string.about_qq_group_note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
                         }
-                        // N19-i：复制语义图标（原 OpenInNew 与 GitHub 卡片对 TalkBack 不可区分）
                         Icon(
-                            imageVector = Icons.Filled.ContentCopy,
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )

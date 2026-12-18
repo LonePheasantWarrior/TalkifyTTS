@@ -59,6 +59,13 @@ data class ImmersiveReadingSettings(
     fun activeProfile(): ReadingProfile? =
         activeProfileId?.let { id -> profiles.firstOrNull { it.id == id } }
 
+    /**
+     * 主界面切换供应商时退出沉浸式朗读模式：只关闭启用开关，
+     * 保留全部方案、角色与当前激活方案，便于用户随时重新开启。
+     */
+    fun disabledOnProviderSwitch(): ImmersiveReadingSettings =
+        if (enabled) copy(enabled = false) else this
+
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
 

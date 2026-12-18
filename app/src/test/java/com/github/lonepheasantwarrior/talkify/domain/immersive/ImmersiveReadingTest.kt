@@ -73,6 +73,19 @@ class ImmersiveReadingTest {
         }
     }
 
+    @Test fun providerSwitchClosesEnabledModeWithoutDroppingProfiles() {
+        val settings = ImmersiveReadingSettings(
+            enabled = true,
+            activeProfileId = profile.id,
+            profiles = listOf(profile),
+        )
+        val closed = settings.disabledOnProviderSwitch()
+        assertFalse(closed.enabled)
+        assertEquals(profile.id, closed.activeProfileId)
+        assertEquals(listOf(profile), closed.profiles)
+        assertSame(closed, closed.disabledOnProviderSwitch())
+    }
+
     @Test fun distinctCuesUseLocalVoicesWithoutCreatingPersistentIdentities() {
         val plan = parse("小林说：“出发。”阿晴问：“去哪？”小林答：“山顶。”")
         val lines = plan.analysis.filter { it.kind == SegmentKind.SPEECH }

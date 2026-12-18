@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
 import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.ImmersiveReadingUpdateResult
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.ImmersiveReadingRepositoryProvider
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
@@ -20,14 +21,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /**
  * 主界面 ViewModel —— 组合根
  *
- * 本身不承载业务状态，仅将三个独立状态域组合后暴露给 MainScreen：
+ * 本身不承载业务状态，仅将独立状态域组合后暴露给 MainScreen：
  * - [StartupCoordinator]：启动检查状态机（网络/权限/电池/更新/默认供应商检测）
  * - [PreviewPlaybackController]：语音预览播放
  * - [LocalModelDownloadController]：本地模型下载进度与冲突管理
+ * - 沉浸式朗读状态：首页只消费开关态与异常态（呼吸按钮），切换供应商时退出该模式
  *
  * 供应商配置面板开关与系统设置跳转属于界面编排职责，保留在此处。
  */
@@ -51,7 +54,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val previewErrorMessage: StateFlow<String?> = previewPlayback.previewErrorMessage
     val previewWaveform: StateFlow<FloatArray> = previewPlayback.previewWaveform
 
-    // --- 沉浸式朗读状态（首页只需方案名/供应商/开关，不展示角色内容）---
+    // --- 沉浸式朗读状态（首页仅用于入口按钮的开启呼吸态与异常态）---
     val immersiveReadingStorageState: StateFlow<ImmersiveReadingStorageState?> = immersiveReadingRepository.state
         .stateIn(
             scope = viewModelScope,
@@ -72,6 +75,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openConfigSheet() {
         _isConfigSheetOpen.value = true
+    }
+
+    /**
+     * 切换主供应商后退出沉浸式朗读模式，让新供应商立即接管系统朗读。
+     * 方案与角色配置保持不变，用户可随时在沉浸式朗读页重新开启。
+     */
+    fun onProviderSwitched() {
+        viewModelScope.launch {
+            val result = immersiveReadingRepository.update { it.disabledOnProviderSwitch() }
+            if (result is ImmersiveReadingUpdateResult.Failure) {
+                TtsLogger.w(
+                    "Failed to close immersive reading on provider switch: ${result.failure}",
+                    logTag,
+                )
+            }
+        }
     }
 
     fun closeConfigSheet() {

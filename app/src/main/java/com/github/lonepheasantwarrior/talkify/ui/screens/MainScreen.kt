@@ -9,7 +9,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,10 +84,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
+import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
 import com.github.lonepheasantwarrior.talkify.domain.model.modelId
 import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
@@ -141,8 +148,9 @@ fun MainScreen(
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
     val isDefaultProvider by viewModel.isDefaultProvider.collectAsStateWithLifecycle()
     val immersiveReadingStorageState by viewModel.immersiveReadingStorageState.collectAsStateWithLifecycle()
-    val immersiveReadingActiveProfile = immersiveReadingStorageState?.settings?.activeProfile()
-    val immersiveReadingEnabled = immersiveReadingStorageState?.settings?.enabled == true && immersiveReadingActiveProfile != null
+    val immersiveReadingEnabled = immersiveReadingStorageState?.let { state ->
+        state.failure == null && state.settings.enabled && state.settings.activeProfile() != null
+    } == true
 
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -223,6 +231,8 @@ fun MainScreen(
     // 提示文案提升到 Composable 顶层获取（回调 lambda 内不可调用 stringResource）
     val emptyInputHint = stringResource(R.string.input_empty_hint)
     val providerNotConfiguredHint = stringResource(R.string.provider_not_configured_hint)
+    val immersiveClosedOnProviderSwitchHint =
+        stringResource(R.string.immersive_disabled_on_provider_switch)
     val batteryOpenFailed = stringResource(R.string.battery_optimization_open_failed)
     val modelSizeUnknownHint = stringResource(R.string.model_size_unknown)
 
@@ -365,32 +375,14 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val immersiveReadingDescription = when {
-                    immersiveReadingStorageState == null -> stringResource(R.string.cd_immersive_button_loading)
-                    immersiveReadingStorageState?.failure != null -> stringResource(R.string.cd_immersive_button_error)
-                    immersiveReadingEnabled -> stringResource(R.string.cd_immersive_button_enabled)
-                    else -> stringResource(R.string.cd_immersive_button_disabled)
-                }
-                FloatingActionButton(
+                ImmersiveReadingEntryFab(
+                    storageState = immersiveReadingStorageState,
+                    enabled = immersiveReadingEnabled,
                     onClick = {
                         AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_ICON)
                         onImmersiveReadingClick()
                     },
-                    containerColor = when {
-                        immersiveReadingStorageState?.failure != null -> MaterialTheme.colorScheme.errorContainer
-                        immersiveReadingStorageState == null -> MaterialTheme.colorScheme.surfaceVariant
-                        immersiveReadingEnabled -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    contentColor = when {
-                        immersiveReadingStorageState?.failure != null -> MaterialTheme.colorScheme.onErrorContainer
-                        immersiveReadingStorageState == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        immersiveReadingEnabled -> MaterialTheme.colorScheme.onPrimary
-                        else -> MaterialTheme.colorScheme.onSecondaryContainer
-                    }
-                ) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = immersiveReadingDescription)
-                }
+                )
                 FloatingActionButton(
                     onClick = { viewModel.openConfigSheet() },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -522,32 +514,6 @@ fun MainScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = immersiveReadingEnabled && immersiveReadingStorageState?.failure == null &&
-                        startupState == StartupState.Completed,
-                    enter = expandVertically(
-                        expandFrom = Alignment.Top,
-                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                    ) + fadeIn(TalkifyMotion.effectsDefault),
-                    exit = shrinkVertically(
-                        shrinkTowards = Alignment.Top,
-                        animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
-                    ) + fadeOut(TalkifyMotion.effectsDefault)
-                ) {
-                    val profile = immersiveReadingActiveProfile
-                    if (profile != null) {
-                        ImmersiveReadingBanner(
-                            profileName = profile.name,
-                            providerName = TtsProviderRegistry.getProvider(profile.providerId)?.name
-                                ?: profile.providerId,
-                            onClick = {
-                                AppActionTracker.immersiveReadingEntryClick(AppActionTracker.IMMERSIVE_ENTRY_BANNER)
-                                onImmersiveReadingClick()
-                            },
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
                     visible = !isDefaultProvider && startupState == StartupState.Completed,
                     enter = expandVertically(
                         expandFrom = Alignment.Top,
@@ -628,9 +594,17 @@ fun MainScreen(
                                 currentProvider = displayProvider,
                                 availableProviders = displayProviders,
                                 onProviderSelected = { provider ->
-                                    AppActionTracker.providerSwitched(currentProvider.id, provider.id)
-                                    currentProvider = provider
-                                    appConfigRepository.saveSelectedProviderId(provider.id)
+                                    if (provider.id != currentProvider.id) {
+                                        val wasImmersiveReadingEnabled = immersiveReadingEnabled
+                                        AppActionTracker.providerSwitched(currentProvider.id, provider.id)
+                                        currentProvider = provider
+                                        appConfigRepository.saveSelectedProviderId(provider.id)
+                                        // 切换供应商后退出沉浸式朗读，新供应商立即接管系统朗读
+                                        viewModel.onProviderSwitched()
+                                        if (wasImmersiveReadingEnabled) {
+                                            messenger.show(immersiveClosedOnProviderSwitchHint)
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -924,57 +898,6 @@ fun DefaultProviderBanner(
 }
 
 @Composable
-fun ImmersiveReadingBanner(
-    profileName: String,
-    providerName: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Headphones,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(
-                        R.string.immersive_home_banner,
-                        profileName,
-                        providerName,
-                    ),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.immersive_home_banner_content),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun AboutPageHintBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1024,3 +947,58 @@ fun AboutPageHintBanner(
 /** 供应商默认模型 ID 直接取自静态元数据，不为展示创建临时 Provider 实例 */
 private fun defaultModelIdOf(providerId: String): String =
     ProviderIds.entries.firstOrNull { it.providerId == providerId }?.defaultModelId.orEmpty()
+
+/**
+ * 首页底栏沉浸式朗读入口。
+ *
+ * 开启时容器在主色 78%–100% 透明度间缓慢往返，形成呼吸态提示；
+ * 关闭、异常与加载态保持原有静态配色。只有开启态才创建无限动画，避免无谓的帧驱动。
+ */
+@Composable
+private fun ImmersiveReadingEntryFab(
+    storageState: ImmersiveReadingStorageState?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val failure = storageState?.failure != null
+    val loading = storageState == null
+    val breathing = enabled && !failure && !loading
+    val breath = rememberBreathingFraction(breathing)
+    val description = when {
+        loading -> stringResource(R.string.cd_immersive_button_loading)
+        failure -> stringResource(R.string.cd_immersive_button_error)
+        breathing -> stringResource(R.string.cd_immersive_button_enabled)
+        else -> stringResource(R.string.cd_immersive_button_disabled)
+    }
+    val (containerColor, contentColor) = when {
+        failure -> colors.errorContainer to colors.onErrorContainer
+        loading -> colors.surfaceVariant to colors.onSurfaceVariant
+        // 保持前景与主色的高对比，仅让容器明暗柔和呼吸，避免图标在中间色丢失对比
+        breathing -> colors.primary.copy(alpha = 1f - 0.22f * breath) to colors.onPrimary
+        else -> colors.secondaryContainer to colors.onSecondaryContainer
+    }
+    FloatingActionButton(
+        onClick = onClick,
+        containerColor = containerColor,
+        contentColor = contentColor,
+    ) {
+        Icon(Icons.Rounded.Headphones, contentDescription = description)
+    }
+}
+
+@Composable
+private fun rememberBreathingFraction(active: Boolean): Float {
+    if (!active) return 0f
+    val transition = rememberInfiniteTransition(label = "immersive_fab_breath")
+    val fraction by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "immersive_fab_breath_fraction",
+    )
+    return fraction
+}

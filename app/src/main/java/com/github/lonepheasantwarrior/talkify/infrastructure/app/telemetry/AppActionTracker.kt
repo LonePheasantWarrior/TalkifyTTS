@@ -33,7 +33,6 @@ object AppActionTracker {
     const val EVENT_DONATE_CHANNEL_CLICK = "donate_channel_click"
     const val EVENT_DONATE_QR_SAVED = "donate_qr_saved"
     const val EVENT_EXTERNAL_LINK_OPEN = "external_link_open"
-    const val EVENT_QQ_GROUP_COPIED = "qq_group_copied"
     const val EVENT_STARTUP_NETWORK_ACTION = "startup_network_action"
     const val EVENT_NOTIFICATION_PERMISSION = "notification_permission"
     const val EVENT_BATTERY_OPTIMIZATION = "battery_optimization"
@@ -92,6 +91,7 @@ object AppActionTracker {
     const val TARGET_NOTIFICATION = "notification"
 
     const val TARGET_GITHUB = "github"
+    const val TARGET_USER_MANUAL = "user_manual"
     const val TARGET_PRIVACY_POLICY = "privacy_policy"
 
     const val SOURCE_DEFAULT_BANNER = "default_banner"
@@ -102,7 +102,6 @@ object AppActionTracker {
 
     // 沉浸式朗读：入口、方案/配置动作与试听点击（只带枚举与供应商分类，不带原文/名称/音色 ID）
     const val IMMERSIVE_ENTRY_ICON = "icon"
-    const val IMMERSIVE_ENTRY_BANNER = "banner"
 
     const val IMMERSIVE_ACTION_ENABLE = "enable"
     const val IMMERSIVE_ACTION_DISABLE = "disable"
@@ -424,10 +423,6 @@ object AppActionTracker {
         track(EVENT_EXTERNAL_LINK_OPEN, linkedMapOf("target" to target), url)
     }
 
-    fun qqGroupCopied(url: String = URL_ABOUT) {
-        track(EVENT_QQ_GROUP_COPIED, emptyMap(), url)
-    }
-
     // ==================== 启动流程 ====================
 
     fun startupNetworkAction(action: String, offlineCapable: Boolean) {
@@ -461,7 +456,7 @@ object AppActionTracker {
 
     // ==================== 沉浸式朗读 ====================
 
-    /** 首页入口点击：区分底栏耳机按钮与启用后的横幅卡片 */
+    /** 首页入口点击：记录底栏耳机按钮入口 */
     fun immersiveReadingEntryClick(source: String) {
         track(
             EVENT_IMMERSIVE_READING_ENTRY_CLICK,
