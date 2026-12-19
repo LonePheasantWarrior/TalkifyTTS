@@ -22,8 +22,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -81,6 +87,19 @@ class MainActivity : ComponentActivity() {
                     // Activity 级 ViewModel：从沉浸式朗读页返回后可直接打开供应商设置抽屉
                     val mainViewModel: MainViewModel = viewModel()
                     val messenger = rememberAppMessenger()
+                    val configProviderId by mainViewModel.configProviderId.collectAsStateWithLifecycle()
+                    // 从沉浸式朗读页「去供应商设置」打开配置抽屉：关闭后自动回到沉浸式页，
+                    // 让修复配置 → 重新启用的流程闭环，不必再从首页重新进入
+                    var resumeImmersiveAfterConfig by rememberSaveable { mutableStateOf(false) }
+
+                    LaunchedEffect(configProviderId) {
+                        if (resumeImmersiveAfterConfig && configProviderId == null &&
+                            navController.currentDestination?.route == ROUTE_MAIN
+                        ) {
+                            resumeImmersiveAfterConfig = false
+                            navController.navigate(ROUTE_IMMERSIVE_READING) { launchSingleTop = true }
+                        }
+                    }
 
                     ObserveRouteForTelemetry(navController)
 
@@ -124,6 +143,8 @@ class MainActivity : ComponentActivity() {
                                                 sharedTransitionScope = this@SharedTransitionLayout,
                                                 animatedVisibilityScope = this,
                                                 onAboutClick = {
+                                                    // 离开首页进入关于页时停止试听，避免音频在无控制入口的页面继续播放
+                                                    mainViewModel.stopPreview()
                                                     // 经领域仓储持久化"关于页已打开"，键名收敛在仓储实现内
                                                     SharedPreferencesAppConfigRepository(this@MainActivity)
                                                         .setAboutPageOpened(true)
@@ -143,6 +164,7 @@ class MainActivity : ComponentActivity() {
                                                 onBack = { navController.popBackStack() },
                                                 onOpenProviderSettings = { profileProviderId ->
                                                     navController.popBackStack(ROUTE_MAIN, inclusive = false)
+                                                    resumeImmersiveAfterConfig = true
                                                     val id = profileProviderId ?: SharedPreferencesAppConfigRepository(this@MainActivity)
                                                         .getSelectedProviderId()
                                                     mainViewModel.openConfigSheet(TtsProviderRegistry.getProviderOrDefault(id).id)

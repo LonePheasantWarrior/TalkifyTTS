@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -101,7 +102,7 @@ fun ConfigEditor(
     voiceEditor: (@Composable (ConfigItem, (String) -> Unit) -> Unit)? = null,
     voicesLoading: Boolean = false,
 ) {
-    var advancedExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     val regularItems = configItems.filter { it.key !in advancedItemKeys }
     val advancedItems = configItems.filter { it.key in advancedItemKeys }
@@ -267,7 +268,7 @@ private fun AdvancedSettingsSection(
     )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         tonalElevation = 0.dp
     ) {
@@ -276,7 +277,7 @@ private fun AdvancedSettingsSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
+                    .clickable(role = Role.Button, onClick = onToggle)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween

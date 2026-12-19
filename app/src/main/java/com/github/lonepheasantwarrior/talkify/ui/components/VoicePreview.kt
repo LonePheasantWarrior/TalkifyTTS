@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,7 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -209,8 +210,10 @@ private fun VoiceStrip(
 ) {
     // 仅目录首次显示时定位已保存音色，点选时不自动滚动或重排。
     val initial = remember(voices) { voices.indexOfFirst { it.voiceId == selected?.voiceId }.coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
     LazyRow(
-        state = rememberLazyListState(initialFirstVisibleItemIndex = initial),
+        state = listState,
+        modifier = Modifier.selectableGroup().horizontalEdgeFade(listState),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 4.dp),
     ) {
@@ -227,7 +230,7 @@ private fun VoiceItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
     val containerColor by animateColorAsState(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer
@@ -259,6 +262,8 @@ private fun VoiceItem(
             .background(containerColor)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 1f - selection.value), shape)
             .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+            // 触摸目标不低于 48dp（M3 无障碍最小点击区域），视觉仍为紧凑药丸
+            .heightIn(min = 48.dp)
             .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -317,7 +322,7 @@ private fun PlayStopButton(
         animationSpec = TalkifyMotion.effectsDefaultOf(),
         label = "play_button_content"
     )
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
 
     Row(
         modifier = modifier

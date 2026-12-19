@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Talkify" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 启动窗口主题：仅负责冷启动瞬间的系统窗口底色/状态栏图标明暗；
+         Compose 内容由 TalkifyTheme（MaterialExpressiveTheme + 动态取色）接管 -->
+    <style name="Theme.Talkify" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

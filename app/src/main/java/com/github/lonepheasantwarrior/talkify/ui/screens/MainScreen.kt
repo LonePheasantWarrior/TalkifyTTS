@@ -69,11 +69,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -126,6 +128,7 @@ import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.preview.PreviewVoiceOptions
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.startup.StartupState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -282,12 +285,21 @@ fun MainScreen(
     var pendingLocalModelConfig by remember { mutableStateOf<LocalModelConfig?>(null) }
 
     LaunchedEffect(currentProvider, configVersion) {
-        val freshConfig = savedConfig ?: return@LaunchedEffect
-        if (voiceRepository == null || providerApi == null) return@LaunchedEffect
+        val freshConfig = savedConfig
+        if (freshConfig == null || voiceRepository == null || providerApi == null) {
+            // 未配置/资源缺失时不能停留在“音色加载中”，否则音色区域会永久转圈
+            voicesLoading = false
+            return@LaunchedEffect
+        }
         try {
             val voices = voiceRepository.voicesFor(currentProvider, freshConfig.modelId)
             previewOptions = PreviewVoiceOptions(voices, freshConfig, providerApi.getEffectiveVoiceId(freshConfig), customVoiceLabel)
             selectedVoice = previewOptions.initial
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 资源目录读取失败：降级为空音色列表，不崩溃且避免永久停在加载态
+            TtsLogger.e("Failed to load voices for ${currentProvider.id}", e, "MainScreen")
         } finally {
             voicesLoading = false
         }
@@ -395,7 +407,7 @@ fun MainScreen(
                     Row(
                         modifier = Modifier
                             .padding(start = windowLayout.contentEdgeInset)
-                            .clickable(onClick = onAboutClick),
+                            .clickable(role = Role.Button, onClick = onAboutClick),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         EqualizerBars(
@@ -927,7 +939,7 @@ fun AboutPageHintBanner(
 /**
  * 首页底栏沉浸式朗读入口。
  *
- * 开启时容器在主色 78%–100% 透明度间缓慢往返，形成呼吸态提示；
+ * 开启时容器在主色与浅色间缓慢往返，形成呼吸态提示（始终保持不透明）；
  * 关闭、异常与加载态保持原有静态配色。只有开启态才创建无限动画，避免无谓的帧驱动。
  */
 @Composable
@@ -950,8 +962,9 @@ private fun ImmersiveReadingEntryFab(
     val (containerColor, contentColor) = when {
         failure -> colors.errorContainer to colors.onErrorContainer
         loading -> colors.surfaceVariant to colors.onSurfaceVariant
-        // 保持前景与主色的高对比，仅让容器明暗柔和呼吸，避免图标在中间色丢失对比
-        breathing -> colors.primary.copy(alpha = 1f - 0.22f * breath) to colors.onPrimary
+        // 保持前景与主色的高对比，仅让容器明暗柔和呼吸，避免图标在中间色丢失对比。
+        // 呼吸采用不透明混色而非降低容器 alpha：半透明容器在部分机型上会透出图标区域/底层内容的浅色方块
+        breathing -> lerp(colors.primary, colors.surface, 0.22f * breath) to colors.onPrimary
         else -> colors.secondaryContainer to colors.onSecondaryContainer
     }
     FloatingActionButton(

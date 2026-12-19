@@ -39,7 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -51,11 +51,11 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -141,6 +141,14 @@ fun AboutScreen(
     val userManualUrl = stringResource(R.string.about_user_manual_url)
     // 回调内取资源须用顶层 stringResource（组合期解析，配置变化安全）
     val donateSaveFailedMessage = stringResource(R.string.donate_save_failed)
+    val openLinkFailedMessage = stringResource(R.string.open_link_failed)
+    // 外部链接打不开（无浏览器/受限用户）时给出明确反馈，而不是点击后毫无反应
+    val openExternalLink: (String, String) -> Unit = { target, url ->
+        AppActionTracker.externalLinkOpen(target, AppActionTracker.URL_ABOUT)
+        if (!openUriSafely(uriHandler, url)) {
+            messenger.show(openLinkFailedMessage, FeedbackTone.ERROR)
+        }
+    }
 
     val updateChecker = remember { UpdateChecker() }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -192,6 +200,15 @@ fun AboutScreen(
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             saveAndReportQr(channel)
+        }
+    }
+
+    // 选择打赏渠道后先收起抽屉再保存二维码：失败提示与结果弹窗不会被遗留的抽屉遮挡
+    fun selectDonateChannel(channel: DonateChannel) {
+        scope.launch {
+            sheetState.hide()
+            showDonateSheet = false
+            requestSaveQrCode(channel)
         }
     }
 
@@ -282,7 +299,7 @@ fun AboutScreen(
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(percent = 50),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
                 ) {
@@ -345,8 +362,7 @@ fun AboutScreen(
 
                 SegmentedListItem(
                     onClick = {
-                        AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_USER_MANUAL, AppActionTracker.URL_ABOUT)
-                        openUriSafely(uriHandler, userManualUrl)
+                        openExternalLink(AppActionTracker.TARGET_USER_MANUAL, userManualUrl)
                     },
                     colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shapes = ListItemDefaults.segmentedShapes(0, 2),
@@ -357,8 +373,7 @@ fun AboutScreen(
                 Spacer(Modifier.height(2.dp))
                 SegmentedListItem(
                     onClick = {
-                        AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
-                        openUriSafely(uriHandler, githubUrl)
+                        openExternalLink(AppActionTracker.TARGET_GITHUB, githubUrl)
                     },
                     colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shapes = ListItemDefaults.segmentedShapes(1, 2),
@@ -427,7 +442,8 @@ fun AboutScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
-                        FilledTonalButton(
+                        // 卡片本身是 primaryContainer，主色实心按钮才有足够层级辨认可点击
+                        Button(
                             onClick = {
                                 AppPageTracker.surfaceOpened(
                                     AppPageTracker.SURFACE_DONATE,
@@ -479,7 +495,7 @@ fun AboutScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            requestSaveQrCode(DonateChannel.WECHAT)
+                            selectDonateChannel(DonateChannel.WECHAT)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -489,7 +505,7 @@ fun AboutScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            requestSaveQrCode(DonateChannel.ALIPAY)
+                            selectDonateChannel(DonateChannel.ALIPAY)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -545,114 +561,23 @@ fun AboutScreen(
                     source = AppActionTracker.TRIGGER_MANUAL
                 )
             }
-            is UpdateCheckResult.NoUpdateAvailable -> {
-                AlertDialog(
-                    onDismissRequest = { showUpdateResult = null },
-                    title = {
-                        Text(
-                            text = stringResource(R.string.update_already_latest),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.update_no_release),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showUpdateResult = null }) {
-                            Text(stringResource(R.string.confirm))
-                        }
-                    }
-                )
-            }
-            is UpdateCheckResult.NetworkTimeout -> {
-                AlertDialog(
-                    onDismissRequest = { showUpdateResult = null },
-                    title = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed_network),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showUpdateResult = null }) {
-                            Text(stringResource(R.string.confirm))
-                        }
-                    }
-                )
-            }
-            is UpdateCheckResult.NetworkError -> {
-                AlertDialog(
-                    onDismissRequest = { showUpdateResult = null },
-                    title = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed_network),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showUpdateResult = null }) {
-                            Text(stringResource(R.string.confirm))
-                        }
-                    }
-                )
-            }
-            is UpdateCheckResult.ServerError -> {
-                AlertDialog(
-                    onDismissRequest = { showUpdateResult = null },
-                    title = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed_server),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showUpdateResult = null }) {
-                            Text(stringResource(R.string.confirm))
-                        }
-                    }
-                )
-            }
-            is UpdateCheckResult.ParseError -> {
-                AlertDialog(
-                    onDismissRequest = { showUpdateResult = null },
-                    title = {
-                        Text(
-                            text = stringResource(R.string.update_check_failed),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.update_no_release),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showUpdateResult = null }) {
-                            Text(stringResource(R.string.confirm))
-                        }
-                    }
+            else -> {
+                // 非更新可用结果共用同一结果弹窗：标题/正文按结果类型映射
+                val titleRes = when (result) {
+                    is UpdateCheckResult.NoUpdateAvailable -> R.string.update_already_latest
+                    else -> R.string.update_check_failed
+                }
+                val messageRes = when (result) {
+                    is UpdateCheckResult.NoUpdateAvailable -> R.string.update_no_release
+                    is UpdateCheckResult.NetworkTimeout, is UpdateCheckResult.NetworkError ->
+                        R.string.update_check_failed_network
+                    is UpdateCheckResult.ServerError -> R.string.update_check_failed_server
+                    else -> R.string.update_no_release
+                }
+                UpdateResultDialog(
+                    title = stringResource(titleRes),
+                    message = stringResource(messageRes),
+                    onDismiss = { showUpdateResult = null }
                 )
             }
         }
@@ -678,18 +603,24 @@ fun AboutScreen(
                 )
             },
             text = {
-                Text(
-                    text = stringResource(R.string.about_privacy_dialog_summary),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                // 大字体/小屏下正文可能超出弹窗高度，允许滚动避免声明内容被裁切
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_privacy_dialog_summary),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showPrivacyDialog = false }) {
                     Text(stringResource(R.string.about_privacy_confirm))
                 }
             },
-            shape = RoundedCornerShape(24.dp)
         )
     }
 }
@@ -781,14 +712,45 @@ private suspend fun saveQrCodeToGallery(context: Context, channel: DonateChannel
 }
 
 
+/** 检查更新未产生新版本 / 失败时的统一提示弹窗。 */
+@Composable
+private fun UpdateResultDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.confirm))
+            }
+        }
+    )
+}
+
 /**
  * 安全打开外部链接：无浏览器设备 / 受限用户配置文件下 [LocalUriHandler.openUri]
- * 会抛 ActivityNotFoundException，直接调用可致崩溃（P1-9）
+ * 会抛 ActivityNotFoundException，直接调用可致崩溃（P1-9）；返回是否成功以给出反馈
  */
-private fun openUriSafely(uriHandler: androidx.compose.ui.platform.UriHandler, url: String) {
-    try {
+private fun openUriSafely(uriHandler: androidx.compose.ui.platform.UriHandler, url: String): Boolean {
+    return try {
         uriHandler.openUri(url)
+        true
     } catch (e: Exception) {
         TtsLogger.e("Failed to open uri: $url", e)
+        false
     }
 }

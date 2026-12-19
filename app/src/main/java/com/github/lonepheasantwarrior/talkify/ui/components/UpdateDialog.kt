@@ -27,6 +27,8 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.UpdateInfo
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
+import com.github.lonepheasantwarrior.talkify.ui.feedback.FeedbackTone
+import com.github.lonepheasantwarrior.talkify.ui.feedback.LocalAppMessenger
 
 /**
  * 更新弹窗
@@ -42,6 +44,8 @@ fun UpdateDialog(
     source: String = AppActionTracker.TRIGGER_STARTUP
 ) {
     val context = LocalContext.current
+    val messenger = LocalAppMessenger.current
+    val openLinkFailedMessage = stringResource(R.string.open_link_failed)
     val hasReleaseNotes = updateInfo.releaseNotes.isNotEmpty()
     val scrollState = rememberScrollState()
 
@@ -119,7 +123,9 @@ fun UpdateDialog(
                     AppActionTracker.updateDialogAction(
                         source, AppActionTracker.ACTION_UPDATE_NOW, updateInfo.versionName
                     )
-                    openDownloadUrl(context, updateInfo)
+                    if (!openDownloadUrl(context, updateInfo)) {
+                        messenger.show(openLinkFailedMessage, FeedbackTone.ERROR)
+                    }
                     onDismiss()
                 }
             ) {
@@ -147,20 +153,22 @@ fun UpdateDialog(
     )
 }
 
-private fun openDownloadUrl(context: android.content.Context, updateInfo: UpdateInfo) {
-    try {
+private fun openDownloadUrl(context: android.content.Context, updateInfo: UpdateInfo): Boolean {
+    return try {
         val downloadUrl = updateInfo.downloadUrl
         val releaseUrl = updateInfo.releaseUrl
-        
+
         val url = when {
             !downloadUrl.isNullOrEmpty() -> downloadUrl
             !releaseUrl.isNullOrEmpty() -> releaseUrl
-            else -> return
+            else -> return false
         }
-        
+
         val intent = Intent(Intent.ACTION_VIEW, url.toUri())
         context.startActivity(intent)
+        true
     } catch (e: Exception) {
         TtsLogger.e("Failed to open download page", e)
+        false
     }
 }

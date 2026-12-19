@@ -1,22 +1,10 @@
 package com.github.lonepheasantwarrior.talkify.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.SegmentedListItem
-import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
@@ -33,8 +24,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
@@ -46,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
@@ -94,7 +88,7 @@ fun ProviderSelector(
                     .size(44.dp)
                     .background(
                         MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(14.dp)
+                        MaterialTheme.shapes.medium
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -139,29 +133,23 @@ fun ProviderSelector(
     }
 
     if (showBottomSheet) {
+        val colors = MaterialTheme.colorScheme
         ModalBottomSheet(
             onDismissRequest = { showBottomSheet = false },
             sheetState = sheetState,
             sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth,
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(R.string.select_provider), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = { showBottomSheet = false }) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.cancel))
-                }
-            }
             val initial = availableProviders.indexOfFirst { it.id == currentProvider.id }.coerceAtLeast(0)
             LazyColumn(
                 state = rememberLazyListState(initialFirstVisibleItemIndex = initial),
                 modifier = Modifier.fillMaxWidth().selectableGroup(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 itemsIndexed(availableProviders, key = { _, provider -> provider.id }) { index, provider ->
                     val selected = provider.id == currentProvider.id
+                    val leadingContainer = if (selected) colors.primary else colors.secondaryContainer
+                    val leadingContent = if (selected) colors.onPrimary else colors.onSecondaryContainer
                     SegmentedListItem(
                         selected = selected,
                         onClick = {
@@ -170,22 +158,44 @@ fun ProviderSelector(
                         },
                         shapes = ListItemDefaults.segmentedShapes(index, availableProviders.size),
                         colors = ListItemDefaults.segmentedColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            containerColor = colors.surfaceContainerLowest,
+                            selectedContainerColor = colors.primaryContainer,
+                            selectedContentColor = colors.onPrimaryContainer,
+                            selectedSupportingContentColor = colors.onPrimaryContainer,
                         ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         leadingContent = {
-                            Icon(
-                                if (provider.id == ProviderIds.LocalModel.providerId) Icons.Rounded.PhoneAndroid else Icons.Rounded.Cloud,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(leadingContainer, MaterialTheme.shapes.medium),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = leadingContent,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         },
                         supportingContent = {
-                            Text(provider.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                provider.subtitle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            )
                         },
-                        trailingContent = if (!selected) null else ({ Icon(Icons.Rounded.Check, null) }),
+                        trailingContent = if (!selected) null else ({
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = stringResource(R.string.immersive_current_tag),
+                                tint = colors.onPrimaryContainer,
+                            )
+                        }),
                     ) {
-                        Text(provider.name, style = MaterialTheme.typography.titleMedium)
+                        Text(provider.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

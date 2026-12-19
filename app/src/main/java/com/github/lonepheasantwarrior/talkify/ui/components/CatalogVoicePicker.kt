@@ -118,7 +118,13 @@ internal fun CatalogVoicePicker(
                 )
                 Spacer(Modifier.height(8.dp))
                 if (filter.languages.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val languageRowState = rememberLazyListState()
+                    LazyRow(
+                        state = languageRowState,
+                        modifier = Modifier.horizontalEdgeFade(languageRowState),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) {
                         items(listOf("") + filter.languages, key = { it }) { tag ->
                             val label = if (tag.isEmpty()) stringResource(R.string.online_voice_all_languages)
                             else remember(tag) { Locale.forLanguageTag(tag).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE) }
@@ -137,13 +143,29 @@ internal fun CatalogVoicePicker(
                 // 固定搜索区和结果区，空结果时弹窗不随每次输入跳动。
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     when {
-                        loading -> Text(stringResource(R.string.immersive_voice_loading))
+                        loading -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                            Text(
+                                stringResource(R.string.immersive_voice_loading),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         onRetry != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.immersive_voice_failed), color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = onRetry) { Text(stringResource(R.string.immersive_retry)) }
                         }
-                        voices.isEmpty() -> Text(stringResource(R.string.immersive_voice_empty))
-                        filtered.isEmpty() -> Text(stringResource(R.string.voice_search_empty))
+                        voices.isEmpty() -> Text(
+                            stringResource(R.string.immersive_voice_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        filtered.isEmpty() -> Text(
+                            stringResource(R.string.voice_search_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         else -> key(query.trim(), language) {
                             val initial = remember(filtered, selectedId) {
                                 filtered.indexOfFirst { it.voiceId == selectedId }.coerceAtLeast(0)

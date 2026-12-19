@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色冷启动窗口底色：与 Compose 深色主题背景（backgroundDark #131316）一致 -->
+    <color name="window_background">#131316</color>
+</resources>

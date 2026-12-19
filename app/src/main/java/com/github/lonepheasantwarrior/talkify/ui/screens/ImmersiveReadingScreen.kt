@@ -36,22 +36,19 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
@@ -82,7 +79,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -106,6 +102,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.immersive.RoleId
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef
 import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
 import com.github.lonepheasantwarrior.talkify.ui.components.CatalogVoicePicker
+import com.github.lonepheasantwarrior.talkify.ui.components.EqualizerBars
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
@@ -160,6 +157,7 @@ fun ImmersiveReadingScreen(
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text(stringResource(R.string.studio_discard)) },
+            text = { Text(stringResource(R.string.studio_discard_message)) },
             confirmButton = {
                 TextButton(onClick = { confirmLeave = false; if (leaveForSettings) onOpenProviderSettings(state.editingProfile?.providerId) else onBack() }) {
                     Text(stringResource(R.string.studio_leave))
@@ -316,11 +314,23 @@ fun ImmersiveReadingScreen(
             when {
                 state.loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.immersive_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            EqualizerBars(
+                                barCount = 5,
+                                color = MaterialTheme.colorScheme.primary,
+                                barWidth = 5.dp,
+                                minHeight = 10.dp,
+                                maxHeight = 36.dp
+                            )
+                            Text(
+                                text = stringResource(R.string.immersive_loading),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 state.failureAvailable -> {
@@ -334,7 +344,6 @@ fun ImmersiveReadingScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         StorageFailureCard(
-                            state = state,
                             onReset = { showResetConfirm = true },
                             onOpenProviderSettings = openSettings
                         )
@@ -437,14 +446,22 @@ fun ImmersiveReadingScreen(
                                     onSwitchProfile = { showSwitch = true },
                                     onName = viewModel::setDraftName,
                                     onProvider = viewModel::setDraftProvider,
-                                    onChangeNarrator = { pickVoice(ReadingLayer.NARRATOR) },
-                                    onChangeDefaultRole = { pickVoice(ReadingLayer.DIALOGUE) },
-                                    onChangeResponse = { pickVoice(ReadingLayer.RESPONSE) },
                                     onCopy = { copyTarget = active },
                                     onRename = { renameTarget = active },
                                     onDelete = { deleteTarget = active },
                                     onOpenProviderSettings = openSettings,
                                 )
+                            }
+                            if (active != null) {
+                                item {
+                                    VoiceSettingsCard(
+                                        state = state,
+                                        profile = active,
+                                        onChangeNarrator = { pickVoice(ReadingLayer.NARRATOR) },
+                                        onChangeDefaultRole = { pickVoice(ReadingLayer.DIALOGUE) },
+                                        onChangeResponse = { pickVoice(ReadingLayer.RESPONSE) },
+                                    )
+                                }
                             }
                             if (state.draft == null && state.runtimeProfileId == active?.id &&
                                 state.runtimeCheck?.ok == false
@@ -497,9 +514,19 @@ fun ImmersiveReadingScreen(
                             }
                             if (state.draft == null) {
                                 item {
-                                    OutlinedButton(onClick = viewModel::newDraft, modifier = Modifier.fillMaxWidth()) {
-                                        Icon(Icons.Rounded.Add, null)
-                                        Text(stringResource(R.string.immersive_create_profile))
+                                    FilledTonalButton(
+                                        onClick = viewModel::newDraft,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp),
+                                        shape = MaterialTheme.shapes.large,
+                                    ) {
+                                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            stringResource(R.string.immersive_create_profile),
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
                                     }
                                 }
                             }
@@ -658,453 +685,6 @@ fun ImmersiveReadingScreen(
     }
 }
 
-// ==================== 页面区块 ====================
-
-@Composable
-private fun SystemReadingSwitch(
-    state: ImmersiveReadingState,
-    onEnabledChange: (Boolean) -> Unit,
-) {
-    val enabled = !state.busy && (state.settings.enabled ||
-        (state.editingProfile?.narratorVoice != null && state.editingProfile?.defaultRoleVoice != null))
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .toggleable(
-                value = state.settings.enabled,
-                enabled = enabled,
-                role = androidx.compose.ui.semantics.Role.Switch,
-                onValueChange = onEnabledChange,
-            )
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.immersive_switch_title),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (state.settings.enabled && state.dirty) {
-            Text(
-                stringResource(R.string.studio_unsaved),
-                modifier = Modifier.padding(end = 12.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
-        Switch(checked = state.settings.enabled, onCheckedChange = null, enabled = enabled)
-    }
-}
-
-@Composable
-private fun CurrentProfileCard(
-    state: ImmersiveReadingState,
-    onSwitchProfile: () -> Unit,
-    onName: (String) -> Unit,
-    onProvider: (String) -> Unit,
-    onChangeNarrator: () -> Unit,
-    onChangeDefaultRole: () -> Unit,
-    onChangeResponse: () -> Unit,
-    onCopy: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-) {
-    val active = state.editingProfile
-    var menuOpen by remember { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(if (state.draft == null) R.string.immersive_current_profile else R.string.studio_draft),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!state.dirty && (state.settings.profiles.size > 1 || active == null)) {
-                    TextButton(onClick = onSwitchProfile) {
-                        Text(stringResource(R.string.immersive_switch_profile))
-                    }
-                }
-                if (active != null && state.draft == null) {
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(
-                                Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.cd_immersive_more_actions)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.immersive_copy_profile)) },
-                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                                onClick = { menuOpen = false; onCopy() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.immersive_rename_profile)) },
-                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                                onClick = { menuOpen = false; onRename() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.immersive_delete_profile)) },
-                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                                onClick = { menuOpen = false; onDelete() },
-                            )
-                        }
-                    }
-                }
-            }
-            if (active == null) {
-                Text(
-                    text = stringResource(
-                        if (state.settings.profiles.isEmpty()) R.string.immersive_no_profile
-                        else R.string.immersive_no_active_profile
-                    ),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            } else {
-                if (state.creating) {
-                    OutlinedTextField(
-                        value = active.name,
-                        onValueChange = { onName(it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS)) },
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.immersive_profile_name_label)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ProviderSelectorField(active.providerId, onProvider)
-                    if (active.roles.isNotEmpty()) {
-                        Text(stringResource(R.string.studio_provider_change), style = MaterialTheme.typography.bodySmall)
-                    }
-                } else {
-                    Text(active.name, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        profileSummary(active),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                HorizontalDivider()
-                VoiceRow(
-                    label = stringResource(R.string.immersive_narrator_voice),
-                    voiceId = active.narratorVoice?.voiceId,
-                    providerId = active.providerId,
-                    state = state,
-                    onClick = onChangeNarrator,
-                )
-                VoiceRow(
-                    label = stringResource(R.string.immersive_default_role_voice),
-                    voiceId = active.defaultRoleVoice?.voiceId,
-                    providerId = active.providerId,
-                    state = state,
-                    onClick = onChangeDefaultRole,
-                )
-                if (active.mode == ReadingMode.NOVEL) VoiceRow(
-                    label = stringResource(R.string.studio_response_voice),
-                    voiceId = active.effectiveResponse?.voiceId,
-                    providerId = active.providerId, state = state, onClick = onChangeResponse,
-                )
-                Text(
-                    text = stringResource(R.string.immersive_default_role_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (!state.creating) Text(
-                    text = stringResource(R.string.immersive_provider_locked),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(onClick = onOpenProviderSettings) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.immersive_open_provider_settings))
-                }
-            }
-            if (active != null && state.settings.enabled && state.draft == null) {
-                Text(
-                    text = stringResource(R.string.immersive_enabled_message),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceRow(
-    label: String,
-    voiceId: String?,
-    providerId: String,
-    state: ImmersiveReadingState,
-    onClick: () -> Unit,
-) {
-    val load = state.voices[providerId]
-    val name = when {
-        load?.loading == true -> stringResource(R.string.immersive_voice_loading)
-        voiceId != null -> voiceDisplayName(load, voiceId)
-        else -> stringResource(R.string.immersive_voice_unset)
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.primary)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun RepairCard(
-    issues: List<ImmersiveReadingIssue>,
-    onOpenProviderSettings: () -> Unit,
-) {
-    val context = LocalContext.current
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.immersive_repair_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            Text(
-                text = stringResource(R.string.immersive_repair_message),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            issues.take(6).forEach { issue ->
-                Text(
-                    text = "• " + issueText(context, issue),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
-            TextButton(onClick = onOpenProviderSettings) {
-                Text(stringResource(R.string.immersive_open_provider_settings))
-            }
-        }
-    }
-}
-
-@Composable
-private fun RolesSection(
-    profile: ReadingProfile,
-    state: ImmersiveReadingState,
-    onAddRole: () -> Unit,
-    onEditRole: (Role) -> Unit,
-    onDeleteRole: (Role) -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.immersive_roles),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = onAddRole,
-                    enabled = profile.roles.size < ImmersiveReadingLimits.MAX_ROLES_PER_PROFILE,
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.immersive_add_role))
-                }
-            }
-            if (profile.roles.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.immersive_roles_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            profile.roles.forEach { role ->
-                RoleRow(
-                    role = role,
-                    state = state,
-                    providerId = profile.providerId,
-                    onClick = { onEditRole(role) },
-                    onDelete = { onDeleteRole(role) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoleRow(
-    role: Role,
-    state: ImmersiveReadingState,
-    providerId: String,
-    onClick: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            modifier = Modifier.size(36.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (role.name.isEmpty()) {
-                        "?"
-                    } else {
-                        String(Character.toChars(role.name.codePointAt(0)))
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = role.name,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (role.aliases.isEmpty()) {
-                    stringResource(R.string.immersive_role_no_alias)
-                } else {
-                    stringResource(
-                        R.string.immersive_role_aliases,
-                        role.aliases.joinToString("、")
-                    )
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Text(
-            text = when {
-                state.voices[providerId]?.loading == true -> stringResource(R.string.immersive_voice_loading)
-                else -> role.voice?.voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                    ?: stringResource(R.string.immersive_voice_unset)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 120.dp)
-        )
-        Box {
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(
-                    Icons.Filled.MoreVert,
-                    contentDescription = stringResource(R.string.cd_immersive_role_more)
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.immersive_edit_role_title)) },
-                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                    onClick = { menuOpen = false; onClick() },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.immersive_delete)) },
-                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                    onClick = { menuOpen = false; onDelete() },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    summary: String,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StorageFailureCard(
-    state: ImmersiveReadingState,
-    onReset: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.immersive_storage_corrupt_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            Text(
-                text = stringResource(R.string.immersive_storage_corrupt_message),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            TextButton(onClick = onReset) {
-                Text(stringResource(R.string.immersive_reset))
-            }
-            TextButton(onClick = onOpenProviderSettings) {
-                Text(stringResource(R.string.immersive_open_provider_settings))
-            }
-        }
-    }
-}
-
 // ==================== 对话框 ====================
 
 private data class RoleEditorState(
@@ -1146,6 +726,7 @@ private fun SwitchProfileDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val colors = MaterialTheme.colorScheme
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     state.settings.profiles.forEachIndexed { index, profile ->
                         val selected = profile.id == state.settings.activeProfileId
@@ -1153,6 +734,30 @@ private fun SwitchProfileDialog(
                             selected = selected,
                             onClick = { onSelect(profile.id) },
                             shapes = ListItemDefaults.segmentedShapes(index, state.settings.profiles.size),
+                            colors = ListItemDefaults.segmentedColors(
+                                containerColor = colors.surfaceContainerLowest,
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedContentColor = colors.onPrimaryContainer,
+                                selectedSupportingContentColor = colors.onPrimaryContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            leadingContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(
+                                            if (selected) colors.primary else colors.secondaryContainer,
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = profile.name.take(1).ifBlank { "?" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (selected) colors.onPrimary else colors.onSecondaryContainer,
+                                    )
+                                }
+                            },
                             supportingContent = { Text(profileSummary(profile)) },
                             trailingContent = if (!selected) null else ({
                                 Icon(Icons.Rounded.Check, stringResource(R.string.immersive_current_tag))
@@ -1188,6 +793,8 @@ private fun RenameProfileDialog(
                 onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS) },
                 label = { Text(stringResource(R.string.immersive_profile_name_label)) },
                 singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
@@ -1231,6 +838,8 @@ private fun CopyProfileDialog(
                     onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS) },
                     label = { Text(stringResource(R.string.immersive_profile_name_label)) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 ProviderSelectorField(
                     providerId = providerId,
@@ -1336,6 +945,7 @@ private fun RoleEditorDialog(
                     onValueChange = { name = it.takeCodePoints(ImmersiveReadingLimits.MAX_NAME_CODE_POINTS); error = null },
                     label = { Text(stringResource(R.string.immersive_role_name_label)) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -1344,6 +954,7 @@ private fun RoleEditorDialog(
                     label = { Text(stringResource(R.string.immersive_role_aliases_label)) },
                     supportingText = { Text(stringResource(R.string.immersive_role_aliases_hint)) },
                     minLines = 3,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 VoiceSelectionButton(
@@ -1425,62 +1036,116 @@ private fun VoiceSelectionButton(
     voiceState: VoiceLoadState?,
     onClick: () -> Unit,
 ) {
-    Column {
+    val colors = MaterialTheme.colorScheme
+    val value = voiceId?.let { voiceDisplayName(voiceState, it) }
+        ?: if (voiceState?.loading == true) {
+            stringResource(R.string.immersive_voice_loading)
+        } else {
+            stringResource(R.string.immersive_select_voice)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant,
         )
-        OutlinedButton(
+        Surface(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
             enabled = voiceState?.loading != true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainerLowest,
         ) {
-            Text(
-                text = voiceId?.let { voiceDisplayName(voiceState, it) }
-                    ?: if (voiceState?.loading == true) {
-                        stringResource(R.string.immersive_voice_loading)
-                    } else {
-                        stringResource(R.string.immersive_select_voice)
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Start,
-            )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(colors.secondaryContainer, MaterialTheme.shapes.small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = colors.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = value,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = colors.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
-private fun ProviderSelectorField(
+internal fun ProviderSelectorField(
     providerId: String,
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = stringResource(R.string.immersive_provider_label),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant,
         )
         Box {
-            OutlinedButton(
+            Surface(
                 onClick = { expanded = true },
                 modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainerLowest,
             ) {
-                Text(
-                    text = providerName(providerId),
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Start,
-                )
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(colors.secondaryContainer, MaterialTheme.shapes.small),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = colors.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = providerName(providerId),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.onSurface,
+                    )
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = colors.onSurfaceVariant)
+                }
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 TtsProviderRegistry.availableProviders.forEach { provider ->
                     DropdownMenuItem(
                         text = { Text(provider.name) },
+                        leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                         trailingIcon = {
                             if (provider.id == providerId) {
                                 Icon(Icons.Filled.Check, contentDescription = null)
@@ -1566,33 +1231,38 @@ private fun DelimiterEditorDialog(
                     text = stringResource(R.string.immersive_delimiter_presets),
                     style = MaterialTheme.typography.titleSmall
                 )
-                pairs.forEachIndexed { index, pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val colors = MaterialTheme.colorScheme
+                    pairs.forEachIndexed { index, pair ->
+                        val preset = ImmersiveReadingDelimiterPresets.matches(pair)
+                        SegmentedListItem(
                             checked = pair.enabled,
                             onCheckedChange = { enabled ->
                                 pairs = pairs.toMutableList().also {
                                     it[index] = pair.copy(enabled = enabled)
                                 }
                                 error = null
-                            }
-                        )
-                        val preset = ImmersiveReadingDelimiterPresets.matches(pair)
-                        Text(
-                            text = preset?.label ?: delimiterLabel(pair),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        if (preset == null) {
-                            TextButton(onClick = {
-                                pairs = pairs.toMutableList().also { it.removeAt(index) }
-                                error = null
-                            }) {
-                                Text(stringResource(R.string.immersive_delimiter_remove))
-                            }
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(index, pairs.size),
+                            colors = ListItemDefaults.segmentedColors(
+                                containerColor = colors.surfaceContainerLowest,
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedContentColor = colors.onPrimaryContainer,
+                                selectedSupportingContentColor = colors.onPrimaryContainer,
+                            ),
+                            leadingContent = {
+                                Checkbox(checked = pair.enabled, onCheckedChange = null)
+                            },
+                            trailingContent = if (preset == null) ({
+                                TextButton(onClick = {
+                                    pairs = pairs.toMutableList().also { it.removeAt(index) }
+                                    error = null
+                                }) {
+                                    Text(stringResource(R.string.immersive_delimiter_remove))
+                                }
+                            }) else null,
+                        ) {
+                            Text(preset?.label ?: delimiterLabel(pair))
                         }
                     }
                 }
@@ -1607,6 +1277,7 @@ private fun DelimiterEditorDialog(
                         onValueChange = { customOpen = it.takeCodePoints(1); error = null },
                         label = { Text(stringResource(R.string.immersive_delimiter_custom_open)) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -1614,6 +1285,7 @@ private fun DelimiterEditorDialog(
                         onValueChange = { customClose = it.takeCodePoints(1); error = null },
                         label = { Text(stringResource(R.string.immersive_delimiter_custom_close)) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1731,7 +1403,7 @@ private fun IssueDialog(
 // ==================== 文案/展示辅助 ====================
 
 @Composable
-private fun profileSummary(profile: ReadingProfile) = stringResource(
+internal fun profileSummary(profile: ReadingProfile) = stringResource(
     R.string.immersive_profile_meta,
     providerName(profile.providerId),
     stringResource(if (profile.mode == ReadingMode.NOVEL) R.string.studio_novel else R.string.studio_script),
@@ -1740,7 +1412,7 @@ private fun profileSummary(profile: ReadingProfile) = stringResource(
 internal fun providerName(providerId: String): String =
     TtsProviderRegistry.getProvider(providerId)?.name ?: providerId
 
-private fun voiceDisplayName(load: VoiceLoadState?, voiceId: String): String {
+internal fun voiceDisplayName(load: VoiceLoadState?, voiceId: String): String {
     return load?.voices?.firstOrNull { it.voiceId == voiceId }?.displayName ?: voiceId
 }
 
@@ -1765,14 +1437,14 @@ private fun singleCodePoint(text: String): Int? {
 }
 
 /** 按 Unicode 码点截断输入，避免 `take(80)` 切断代理对或让 40 码点上限无法输入。 */
-private fun String.takeCodePoints(max: Int): String {
+internal fun String.takeCodePoints(max: Int): String {
     if (isEmpty() || max <= 0) return ""
     val count = codePointCount(0, length)
     if (count <= max) return this
     return substring(0, offsetByCodePoints(0, max))
 }
 
-private fun issueText(context: Context, issue: ImmersiveReadingIssue): String {
+internal fun issueText(context: Context, issue: ImmersiveReadingIssue): String {
     val resId = when (issue.code) {
         ImmersiveReadingIssueCode.PROFILE_COUNT_LIMIT -> R.string.immersive_issue_profile_count
         ImmersiveReadingIssueCode.PROFILE_NAME_EMPTY -> R.string.immersive_issue_profile_name_empty

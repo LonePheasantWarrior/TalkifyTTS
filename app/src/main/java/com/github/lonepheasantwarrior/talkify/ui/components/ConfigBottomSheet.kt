@@ -58,9 +58,11 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
+import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
+import kotlinx.coroutines.CancellationException
 
 /**
  * 配置底部弹窗
@@ -164,6 +166,11 @@ fun ConfigBottomSheet(
             val currentKey = configItems.firstOrNull { it.key == "api_key" }?.value?.trim()
             val savedKey = (configForEdit as? SearchableVoiceConfig)?.apiKey?.trim()
             if (savedKey == null || currentKey == savedKey) catalog = loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 目录读取失败不崩溃：保持空目录，保存按钮仍可用于只更新其余配置
+            TtsLogger.e("Failed to load voice catalog for ${currentProvider.id}", e, "ConfigBottomSheet")
         } finally {
             isVoicesLoading = false
         }

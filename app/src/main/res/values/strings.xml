@@ -10,7 +10,6 @@
     <string name="app_subtitle">AI 语音合成</string>
 
     <string name="current_provider">当前供应商</string>
-    <string name="select_provider">选择供应商</string>
     <string name="checking_network">正在检查网络连接…</string>
 
     <!-- 语音预览 -->
@@ -102,6 +101,7 @@
     <string name="studio_read">听感</string>
     <string name="studio_cast">进阶设置</string>
     <string name="studio_discard">放弃未保存的配音修改？</string>
+    <string name="studio_discard_message">离开后，本次未保存的配音修改将丢失，已保存的方案不受影响。</string>
     <string name="studio_leave">放弃并退出</string>
     <string name="studio_unsaved">未保存</string>
     <string name="studio_draft">草稿 · 保存后才会影响阅读器</string>
@@ -117,6 +117,8 @@
     <string name="cd_immersive_button_loading">沉浸式朗读设置加载中，打开沉浸式朗读设置</string>
     <string name="cd_immersive_button_error">沉浸式朗读设置异常，打开沉浸式朗读设置</string>
     <string name="immersive_switch_title">用于系统朗读</string>
+    <string name="immersive_switch_off_hint">开启后，系统朗读会按方案自动切换旁白与对白音色。</string>
+    <string name="immersive_voice_section_title">音色分配</string>
     <string name="immersive_current_profile">当前方案</string>
     <string name="immersive_no_profile">尚未创建方案</string>
     <string name="immersive_no_active_profile">还没有激活的方案，请点击“切换方案”选择。</string>
@@ -348,11 +350,11 @@
     <string name="action_got_it">知道了</string>
     <string name="action_later">以后再说</string>
 
-<string name="about_title">关于</string>
+    <string name="about_title">关于</string>
     <string name="about_version_format">版本 %1$s</string>
     <string name="about_github">开源仓库</string>
     <string name="about_github_url">https://github.com/LonePheasantWarrior/TalkifyTTS</string>
-    <string name="about_description">用喜欢的声音听书，在线离线都能听。</string>
+    <string name="about_description">让文字发声，让声音自由。</string>
     <string name="about_manual_summary">安装、选声与常见问题</string>
     <string name="about_source_summary">在 GitHub 查看源码与反馈问题</string>
     <string name="about_user_manual">用户手册</string>
@@ -366,6 +368,7 @@
     <string name="about_privacy_dialog_title">匿名信息收集声明</string>
     <string name="about_privacy_dialog_summary">匿名统计仅用于了解功能使用与合成质量，包含大致IP归属地区、设备与版本、功能操作、供应商与耗时及无消息内容的崩溃摘要；不收集朗读文本、API Key、自定义模型/音色原始 ID 或设备标识符。</string>
     <string name="about_privacy_confirm">我知道了</string>
+    <string name="open_link_failed">无法打开链接，请检查是否已安装浏览器</string>
 
     <!-- 检查更新 -->
     <string name="check_for_updates">检查更新</string>

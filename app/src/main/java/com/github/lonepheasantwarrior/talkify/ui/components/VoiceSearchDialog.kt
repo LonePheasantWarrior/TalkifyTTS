@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -230,7 +229,7 @@ private fun VoiceSearchDialogContent(
     ) {
         Surface(
             modifier = Modifier.imePadding().padding(12.dp).widthIn(max = 600.dp).fillMaxWidth().fillMaxHeight(.94f),
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = colors.surfaceContainer,
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -455,14 +454,14 @@ private fun errorResource(e: Exception, usingProxy: Boolean, supportsProxy: Bool
 private fun SourceTabs(source: VoiceSource, sources: List<VoiceSource>, onSelect: (VoiceSource) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).selectableGroup()
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectableGroup()
             .background(colors.surfaceContainerHighest, CircleShape)
-            .padding(4.dp),
+            .padding(2.dp),
     ) {
         sources.forEach { option ->
             val active = source == option
             Box(
-                Modifier.weight(1f).heightIn(min = 32.dp).clip(CircleShape)
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape)
                     .then(if (active) Modifier.background(colors.primary) else Modifier)
                     .selectable(active, role = Role.Tab) { onSelect(option) }
                     .padding(vertical = 8.dp, horizontal = 4.dp),

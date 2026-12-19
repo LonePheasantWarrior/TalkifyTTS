@@ -124,6 +124,17 @@ fun AppSnackbarHost(
             } else {
                 SnackbarDefaults.contentColor
             },
+            // 错误态承载在 errorContainer 上：操作/关闭按钮配色跟随正文，避免默认反色对比不足
+            actionContentColor = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                SnackbarDefaults.actionContentColor
+            },
+            dismissActionContentColor = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                SnackbarDefaults.dismissActionContentColor
+            },
         )
     }
 }
