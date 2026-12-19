@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  * 主界面 ViewModel —— 组合根
  *
  * 本身不承载业务状态，仅将独立状态域组合后暴露给 MainScreen：
- * - [StartupCoordinator]：启动检查状态机（网络/权限/电池/更新/默认供应商检测）
+ * - [StartupCoordinator]：启动检查状态机（网络/权限/电池/更新/默认引擎检测）
  * - [PreviewPlaybackController]：语音预览播放
  * - [LocalModelDownloadController]：本地模型下载进度与冲突管理
  * - 沉浸式朗读状态：首页只消费开关态与异常态（呼吸按钮），切换供应商时退出该模式
@@ -47,7 +47,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- 启动流程状态（委托 StartupCoordinator）---
     val startupState: StateFlow<StartupState> = startup.startupState
-    val isDefaultProvider: StateFlow<Boolean> = startup.isDefaultProvider
+    val isDefaultEngine: StateFlow<Boolean> = startup.isDefaultEngine
 
     // --- 语音预览状态（委托 PreviewPlaybackController）---
     val isPreviewPlaying: StateFlow<Boolean> = previewPlayback.isPreviewPlaying
@@ -70,11 +70,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         get() = modelDownload.lastFailureMessage
 
     // --- 配置面板状态 ---
-    private val _isConfigSheetOpen = MutableStateFlow(false)
-    val isConfigSheetOpen: StateFlow<Boolean> = _isConfigSheetOpen.asStateFlow()
+    // 编辑目标独立于当前朗读供应商，修复其他方案时不应改变主路由。
+    private val _configProviderId = MutableStateFlow<String?>(null)
+    val configProviderId: StateFlow<String?> = _configProviderId.asStateFlow()
 
-    fun openConfigSheet() {
-        _isConfigSheetOpen.value = true
+    fun openConfigSheet(providerId: String) {
+        _configProviderId.value = providerId
     }
 
     /**
@@ -82,6 +83,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 方案与角色配置保持不变，用户可随时在沉浸式朗读页重新开启。
      */
     fun onProviderSwitched() {
+        previewPlayback.release()
         viewModelScope.launch {
             val result = immersiveReadingRepository.update { it.disabledOnProviderSwitch() }
             if (result is ImmersiveReadingUpdateResult.Failure) {
@@ -94,12 +96,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeConfigSheet() {
-        _isConfigSheetOpen.value = false
+        _configProviderId.value = null
     }
 
     // --- 委托：启动流程 ---
 
-    fun refreshDefaultProviderStatus() = startup.refreshDefaultProviderStatus()
+    fun refreshDefaultEngineStatus() = startup.refreshDefaultEngineStatus()
 
     fun onNetworkBlockedAcknowledged() = startup.onNetworkBlockedAcknowledged()
 

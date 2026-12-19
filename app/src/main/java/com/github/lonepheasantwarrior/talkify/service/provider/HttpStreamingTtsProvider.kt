@@ -2,6 +2,7 @@ package com.github.lonepheasantwarrior.talkify.service.provider
 
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.ProviderHttpClients
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
 import kotlinx.coroutines.CancellationException
@@ -12,15 +13,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -85,31 +86,22 @@ abstract class HttpStreamingTtsProvider(
     protected open fun httpClientFor(config: BaseProviderConfig): OkHttpClient =
         if (config is ProxyConfigurable) httpClients.forProxy(config) else sharedOkHttpClient
 
-    /**
-     * 自定义 API 地址的明文端点校验（N19-f）
-     *
-     * targetSdk 28+ 在 Android 9+ 默认禁明文（cleartext）流量；Android 7-8 虽默认允许，
-     * 为保持全版本一致的安全策略，统一在配置校验层显式拦截 http:// 并给出可操作提示。
-     * 刻意不开 networkSecurityConfig 明文白名单（默认禁明文是安全资产）
-     */
-    protected fun validateCleartextEndpoint(apiUrl: String): String? {
-        if (apiUrl.trim().startsWith("http://", ignoreCase = true)) {
-            return "系统安全策略禁止明文 HTTP 端点，请改用 https:// 地址"
-        }
-        return null
+    /** 与请求构建使用同一 URL 解析器，拒绝无效地址及明文协议的非标准写法。 */
+    protected fun validateHttpsEndpoint(apiUrl: String): String? {
+        if (apiUrl.isBlank()) return null
+        val url = apiUrl.trim().toHttpUrlOrNull() ?: return "API 地址无效，请填写完整的 https:// 地址"
+        return if (url.isHttps) null else "系统安全策略禁止明文 HTTP 端点，请改用 https:// 地址"
     }
 
     // ==================== 共享设施 ====================
 
-    protected val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    protected var isCancelled = false
+    private var isCancelled = false
 
-    /** in-flight HTTP 请求集合：流水线下多块并发，stop() 需全部取消 */
-    private val inFlightCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
-
-    /** 当前在飞的合成任务：新会话入口先取消，防止旧任务在 isCancelled 复位后复活（P1-15） */
+    // 仅串行化会话切换；网络 I/O 和监听器回调均在锁外。
+    private val sessionLock = Any()
     private var synthesisJob: Job? = null
 
     final override fun synthesize(
@@ -142,30 +134,26 @@ abstract class HttpStreamingTtsProvider(
         logInfo("Starting synthesis: textLength=${text.length}, pitch=${params.pitch}, speechRate=${params.speechRate}")
         logDebug("Audio config: ${defaultAudioConfig.getFormatDescription()}")
 
-        // 会话代际：入口自增并捕获快照，全部回调出口校验（P1-15）
-        val session = beginSynthesisSession()
-        isCancelled = false
-
-        val textChunks = TextChunkSplitter.split(text, chunkMaxLength)
-
-        logDebug("Text split into ${textChunks.size} chunks")
-
-        // 入口取消上一会话（对齐 MiniMax/LocalModelProvider）：stop() 是异步语义，
-        // 上一次"尚未完全终止的合成"的协程与阻塞 HTTP 请求若不显式取消，
-        // 会在 isCancelled 复位后继续跑完并占用连接/配额（P1-15）
-        synthesisJob?.cancel()
-        cancelInFlightCalls()
-        val guarded = SessionListener(session, listener)
-        // 流水线本身留在 IO 线程池：预取子协程必须在监听器阻塞（如 AudioTrack 写入）时
-        // 仍能发起请求；监听器回调单独经 callbackDispatcher 串行派发，避免并发/乱序。
-        synthesisJob = providerScope.launch {
-            try {
-                synthesizePipelined(textChunks, config, params, guarded)
-            } catch (e: Exception) {
-                if (!isCancelled && e !is CancellationException && isSynthesisSessionActive(session)) {
-                    logError("Synthesis error", e)
-                    withContext(callbackDispatcher) {
-                        guarded.onError(TtsErrorMessages.synthesisFailed())
+        synchronized(sessionLock) {
+            checkNotReleased()
+            val session = beginSynthesisSession()
+            isCancelled = false
+            synthesisJob?.cancel()
+            // 预取留在 IO 池，不被串行的播放回调阻塞。
+            synthesisJob = providerScope.launch {
+                val guarded = SessionListener(session, listener, coroutineContext.job)
+                try {
+                    // 纯标点独立成块时不发请求，避免把空响应误报为失败。
+                    val chunks = TextChunkSplitter.split(text, chunkMaxLength)
+                    val readable = if (chunks.size == 1) chunks else chunks.filter(::containsReadableText)
+                    logDebug("Text split into ${readable.size} chunks")
+                    synthesizePipelined(readable, config, params, guarded)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (guarded.active) {
+                        logError("Synthesis error", e)
+                        withContext(callbackDispatcher) { guarded.onError(TtsErrorMessages.synthesisFailed()) }
                     }
                 }
             }
@@ -173,20 +161,21 @@ abstract class HttpStreamingTtsProvider(
     }
 
     override fun stop() {
-        logInfo("Stopping synthesis")
-        isCancelled = true
-        // N1：作废当前会话——stop 后残留的音频/错误回调被出口校验静默丢弃
-        invalidateSynthesisSession()
-        cancelInFlightCalls()
-        synthesisJob?.cancel()
+        synchronized(sessionLock) {
+            isCancelled = true
+            invalidateSynthesisSession()
+            synthesisJob?.cancel()
+            synthesisJob = null
+        }
     }
 
     override fun release() {
-        logInfo("Releasing provider")
-        isCancelled = true
-        cancelInFlightCalls()
-        providerScope.cancel()
-        super.release()
+        synchronized(sessionLock) {
+            isCancelled = true
+            super.release()
+            providerScope.cancel()
+            synthesisJob = null
+        }
     }
 
     /**
@@ -232,20 +221,16 @@ abstract class HttpStreamingTtsProvider(
 
     /** 供子类的阻塞读取循环判断当前监听器所属会话是否仍有效（新会话/停止后及时退出） */
     protected fun TtsSynthesisListener.isStreamSessionActive(): Boolean =
-        (this as? SessionAwareListener)?.isActiveSession ?: !isCancelled
-
-    private interface SessionAwareListener : TtsSynthesisListener {
-        val isActiveSession: Boolean
-    }
+        (this as? SessionListener)?.active ?: !isCancelled
 
     /** 预取失败、正常完成与兜底错误共享同一终态，不能覆盖另一会话。 */
     private inner class SessionListener(
-        val session: Long,
+        private val session: Long,
         private val delegate: TtsSynthesisListener,
-    ) : SessionAwareListener, TtsSynthesisListener by delegate {
+        private val job: Job,
+    ) : TtsSynthesisListener by delegate {
         private val terminal = AtomicBoolean()
-        val active: Boolean get() = !terminal.get() && !isCancelled && isSynthesisSessionActive(session)
-        override val isActiveSession: Boolean get() = active
+        val active: Boolean get() = job.isActive && !terminal.get() && !isCancelled && isSynthesisSessionActive(session)
 
         private val started = AtomicBoolean()
 
@@ -263,7 +248,11 @@ abstract class HttpStreamingTtsProvider(
         }
 
         override fun onError(error: String) {
-            if (active && terminal.compareAndSet(false, true)) delegate.onError(error)
+            if (active && terminal.compareAndSet(false, true)) {
+                // 预取也可能先报错。只取消本次合成，不能误伤回调中新启动的会话。
+                job.cancel()
+                delegate.onError(error)
+            }
         }
 
         override fun onSynthesisCompleted() {
@@ -298,9 +287,8 @@ abstract class HttpStreamingTtsProvider(
                         } +
                         PcmAlignmentElement(frames)
                 ) {
-                    val success = fetchChunk(chunks[index], index, config, params, listener, listener.session)
-                    // 其他块已有音频不能证明本块成功。纯标点尾块允许静音。
-                    success && (hasAudio || !containsReadableText(chunks[index]))
+                    val success = fetchChunk(chunks[index], index, config, params, listener)
+                    success && hasAudio
                 }
             },
             emit = { data ->
@@ -330,7 +318,7 @@ abstract class HttpStreamingTtsProvider(
     /**
      * 拉取单块文本：发起 HTTP 请求并流式解析响应。
      * 音频数据经子类 [processStreamResponse] → [emitAudio] 写入当前块缓冲。
-     * [session] 用于错误出口的会话代际校验——stop() 后被取消的在飞请求会以
+     * [listener] 用于错误出口的会话代际校验——stop() 后被取消的在飞请求会以
      * IOException 形态抵达此处，旧会话的错误不得上报给监听器（P1-15 契约闭环）
      */
     private suspend fun fetchChunk(
@@ -338,28 +326,31 @@ abstract class HttpStreamingTtsProvider(
         chunkIndex: Int,
         config: BaseProviderConfig,
         params: SynthesisParams,
-        listener: TtsSynthesisListener,
-        session: Long
+        listener: SessionListener
     ): Boolean {
         try {
             val request = buildHttpRequest(text, config, params)
 
+            // 地址路径、查询参数和任意请求/响应头都可能携带凭据或私有音色 ID。
+            logDebug("HTTP request host: ${request.url.host}")
             val call = httpClientFor(config).newCall(request)
-            inFlightCalls.add(call)
+            // execute() 与响应体读取都是阻塞操作。用一个无协程体的子 Job 绑定 Call，
+            // 让流水线淘汰预取块、替换会话和 stop 都能立即中断 I/O，而不是等读超时。
+            val lifetime = Job(currentCoroutineContext().job)
+            lifetime.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
 
             try {
-                // stop 可能发生在构造请求和登记 Call 之间，此时取消扫描看不到它。
-                if (isCancelled || !isSynthesisSessionActive(session)) return false
+                if (!lifetime.isActive || !listener.active) return false
                 // use{} 收拢 Response 生命周期：成功路径的关闭不再依赖子类自觉，
                 // body-null 早退与异常路径不再泄漏连接（P2-B1）
                 val response = call.execute()
                 response.use { resp ->
                     if (!resp.isSuccessful) {
-                        val errorBody = resp.body?.string() ?: "No error body"
+                        val errorBody = resp.peekBody(MAX_ERROR_BODY_BYTES).string()
                         logError("HTTP error: ${resp.code}")
 
                         val errorMessage = mapHttpError(errorBody)
-                        if (isSynthesisSessionActive(session)) {
+                        if (listener.active) {
                             withContext(callbackDispatcher) {
                                 listener.onError(errorMessage)
                             }
@@ -368,17 +359,14 @@ abstract class HttpStreamingTtsProvider(
                     }
 
                     logDebug("HTTP Response Code: ${resp.code}")
-                    // 响应头与请求头同走脱敏通道，避免服务端回显的凭据/标识泄露（P2-B9）
-                    logDebug("HTTP Response Headers: ${resp.headers.toMaskedString()}")
-
                     return processStreamResponse(resp, chunkIndex, config, params, listener)
                 }
             } finally {
-                inFlightCalls.remove(call)
+                lifetime.complete()
             }
         } catch (e: SocketTimeoutException) {
             logError("Network timeout", e)
-            if (isSynthesisSessionActive(session)) {
+            if (listener.active) {
                 withContext(callbackDispatcher) {
                     listener.onError(TtsErrorMessages.networkTimeout())
                 }
@@ -387,7 +375,7 @@ abstract class HttpStreamingTtsProvider(
         } catch (e: IOException) {
             // 仅 isCancelled 判定不够：stop→synthesize 交错时新会话入口会把 isCancelled
             // 复位为 false，旧会话被取消的在飞请求会误报为网络错误——以会话代际为准
-            if (!isCancelled && isSynthesisSessionActive(session)) {
+            if (listener.active) {
                 logError("Network error", e)
                 withContext(callbackDispatcher) {
                     listener.onError(TtsErrorMessages.networkUnavailable())
@@ -399,23 +387,13 @@ abstract class HttpStreamingTtsProvider(
             throw e
         } catch (e: Exception) {
             logError("Unexpected error during synthesis", e)
-            if (isSynthesisSessionActive(session)) {
+            if (listener.active) {
                 withContext(callbackDispatcher) {
                     listener.onError(TtsErrorMessages.synthesisFailed())
                 }
             }
             return false
         }
-    }
-
-    private fun cancelInFlightCalls() {
-        for (call in inFlightCalls) {
-            try {
-                call.cancel()
-            } catch (_: Exception) {
-            }
-        }
-        inFlightCalls.clear()
     }
 }
 
@@ -428,37 +406,8 @@ internal object TtsErrorMessages {
     fun synthesisFailed(): String = TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED)
 }
 
-/**
- * 将请求头转换为脱敏字符串用于日志输出。
- *
- * 名称包含 key/token/secret/authorization（不区分大小写）的头做掩码处理。
- * 掩码强度：≤8 字符整段掩码（区间重叠时 take/takeLast 会拼出原值）；更长的
- * 值仅保留首尾各 2 字符用于人工核对（P3-25）。
- */
-internal fun okhttp3.Headers.toMaskedString(): String {
-    val sb = StringBuilder("{")
-    for (i in 0 until size) {
-        val name = name(i)
-        val value = value(i)
-        val maskedValue = if (SENSITIVE_HEADER_REGEX.containsMatchIn(name.lowercase())) {
-            value.maskSecret()
-        } else {
-            value
-        }
-        sb.append("$name=$maskedValue")
-        if (i < size - 1) sb.append(", ")
-    }
-    sb.append("}")
-    return sb.toString()
-}
-
-/** 凭据掩码：短值整段掩码，长值仅保留首尾各 2 字符（P3-25） */
-internal fun String.maskSecret(): String = when {
-    length <= 8 -> "****"
-    else -> "${take(2)}****${takeLast(2)}"
-}
-
-private val SENSITIVE_HEADER_REGEX = Regex("key|token|secret|authorization")
+// 网关错误页或异常大响应不应整体载入内存。
+private const val MAX_ERROR_BODY_BYTES = 64L * 1024
 
 /**
  * 音频写入通道的协程上下文元素：

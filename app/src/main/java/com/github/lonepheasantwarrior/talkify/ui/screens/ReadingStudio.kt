@@ -339,16 +339,17 @@ private fun CastingDialog(
         text = {
             Column {
                 Text(stringResource(R.string.studio_choose_hint, limit))
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(names, key = { it }) { name ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = name in selected,
-                                enabled = name in selected || selected.size < limit,
-                                onCheckedChange = { selected = if (it) selected + name else selected - name },
-                            )
-                            Text(name)
-                        }
+                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    itemsIndexed(names, key = { _, name -> name }) { index, name ->
+                        val checked = name in selected
+                        val enabled = checked || selected.size < limit
+                        SegmentedListItem(
+                            checked = checked,
+                            enabled = enabled,
+                            onCheckedChange = { selected = if (it) selected + name else selected - name },
+                            shapes = ListItemDefaults.segmentedShapes(index, names.size),
+                            leadingContent = { Checkbox(checked, onCheckedChange = null, enabled = enabled) },
+                        ) { Text(name) }
                     }
                 }
             }

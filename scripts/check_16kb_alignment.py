@@ -19,7 +19,7 @@ PT_LOAD = 1
 REQUIRED_ALIGN = 16384
 
 
-def max_pt_load_align(elf: bytes) -> int:
+def min_pt_load_align(elf: bytes) -> int:
     if len(elf) < 0x40 or elf[:4] != b"\x7fELF":
         raise ValueError("not an ELF file")
     is64 = elf[4] == 2
@@ -34,12 +34,16 @@ def max_pt_load_align(elf: bytes) -> int:
         e_phnum = struct.unpack_from("<H", elf, 0x2C)[0]
         fmt, size = "<IIIIIIII", 32
     assert struct.calcsize(fmt) == size
-    best = 0
+    if e_phentsize < size or e_phoff + e_phnum * e_phentsize > len(elf):
+        raise ValueError("invalid ELF program header table")
+    alignments = []
     for i in range(e_phnum):
         fields = struct.unpack_from(fmt, elf, e_phoff + i * e_phentsize)
         if fields[0] == PT_LOAD:
-            best = max(best, fields[-1])
-    return best
+            alignments.append(fields[-1])
+    if not alignments:
+        raise ValueError("missing PT_LOAD segment")
+    return min(alignments)
 
 
 def main(argv):
@@ -65,15 +69,15 @@ def main(argv):
                     continue
                 data = zf.read(info)
                 try:
-                    align = max_pt_load_align(data)
+                    align = min_pt_load_align(data)
                 except ValueError as e:
                     failures.append(f"{apk.name}:{info.filename}: {e}")
                     continue
                 status = "OK" if align >= REQUIRED_ALIGN else "TOO SMALL"
-                print(f"{apk.name}  {info.filename}  PT_LOAD align={align}  {status}")
+                print(f"{apk.name}  {info.filename}  min PT_LOAD align={align}  {status}")
                 if align < REQUIRED_ALIGN:
                     failures.append(
-                        f"{apk.name}:{info.filename}: PT_LOAD align={align} < {REQUIRED_ALIGN}"
+                        f"{apk.name}:{info.filename}: min PT_LOAD align={align} < {REQUIRED_ALIGN}"
                     )
     if failures:
         print("\nFAILED — 16KB page alignment violations:")

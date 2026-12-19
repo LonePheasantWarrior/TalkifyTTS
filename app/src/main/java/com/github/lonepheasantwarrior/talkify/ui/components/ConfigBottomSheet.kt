@@ -30,7 +30,6 @@ import com.github.lonepheasantwarrior.talkify.domain.model.AzureConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ConfigItem
 import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LanguageBoost
@@ -42,6 +41,8 @@ import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
+import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TencentCloudConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProvider
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
@@ -57,8 +58,6 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
-import com.github.lonepheasantwarrior.talkify.service.TtsLogger
-import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
@@ -74,7 +73,6 @@ import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadPr
  * 使用供应商的 [TtsProviderApi.getConfigLabel] 方法获取本地化的配置项标签
  *
  * @param modifier 修饰符
- * @param isOpen 是否展开弹窗
  * @param onDismiss 关闭弹窗的回调
  * @param currentProvider 当前选中的供应商
  * @param configRepository 配置仓储
@@ -87,10 +85,9 @@ import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadPr
 @Composable
 fun ConfigBottomSheet(
     modifier: Modifier = Modifier,
-    isOpen: Boolean,
     onDismiss: () -> Unit,
     currentProvider: TtsProvider,
-    provider: TtsProviderApi?,
+    provider: TtsProviderApi,
     configRepository: ProviderConfigRepository,
     voiceRepository: VoiceRepository,
     onConfigSaved: (() -> Unit)? = null,
@@ -104,28 +101,12 @@ fun ConfigBottomSheet(
 
     val context = LocalContext.current
 
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
-            // 抽屉打开是有限枚举事件，不伪装成 pageview（U07）
-            AppPageTracker.surfaceOpened(AppPageTracker.SURFACE_CONFIG, AppPageTracker.SOURCE_MAIN)
-        } else if (sheetState.isVisible) {
-            sheetState.hide()
-        }
+    LaunchedEffect(currentProvider.id) {
+        AppPageTracker.surfaceOpened(AppPageTracker.SURFACE_CONFIG, AppPageTracker.SOURCE_MAIN)
     }
 
-    val savedConfig = remember(currentProvider, isOpen) {
-        configRepository.getConfig(currentProvider.id)
-    }
-
-    val defaultConfig = remember(currentProvider.id) {
-        // 工厂返回 null 属异常数据（注册表与展示列表失同步），
-        // 组合期抛异常会直接崩溃整个界面，降级为可恢复的空配置
-        provider?.createDefaultConfig()
-            ?: run {
-                TtsLogger.e("ConfigBottomSheet: provider not found: ${currentProvider.id}")
-                LocalModelConfig()
-            }
-    }
+    val savedConfig = remember(currentProvider.id) { configRepository.getConfig(currentProvider.id) }
+    val defaultConfig = remember(provider) { provider.createDefaultConfig() }
 
     val configForEdit: BaseProviderConfig = remember(savedConfig, defaultConfig) {
         savedConfig.takeIf { defaultConfig.javaClass.isInstance(it) } ?: defaultConfig
@@ -133,15 +114,15 @@ fun ConfigBottomSheet(
 
     val getLabel: (String) -> String? = remember(provider) {
         { key: String ->
-            provider?.getConfigLabel(key, context)
+            provider.getConfigLabel(key, context)
         }
     }
 
     val defaultApiUrl = remember(currentProvider.id) {
-        provider?.getDefaultApiUrl() ?: ""
+        provider.getDefaultApiUrl()
     }
     val defaultModelId = remember(currentProvider.id) {
-        provider?.getDefaultModelId() ?: ""
+        provider.getDefaultModelId()
     }
 
     val isLocalModel = configForEdit is LocalModelConfig
@@ -155,29 +136,26 @@ fun ConfigBottomSheet(
         }
     }
 
-    var configItems by remember(currentProvider, configForEdit, isOpen, getLabel) {
-        mutableStateOf(
-            buildConfigItems(configForEdit, getLabel, defaultApiUrl, defaultModelId, context)
-        )
+    val initialItems = remember(configForEdit, getLabel) {
+        buildConfigItems(configForEdit, getLabel, defaultApiUrl, defaultModelId, context)
     }
+    var configItems by remember(initialItems) { mutableStateOf(initialItems) }
+    val initialLanguage = (configForEdit as? SearchableVoiceConfig)?.voiceLanguage ?: VoiceLanguage.ALL
 
-    var catalog by remember(currentProvider, isOpen) {
+    var catalog by remember(currentProvider) {
         mutableStateOf(VoiceCatalog(emptyList()))
     }
-    var voiceLanguage by remember(currentProvider, isOpen) {
-        mutableStateOf((configForEdit as? SearchableVoiceConfig)?.voiceLanguage ?: VoiceLanguage.ALL)
+    var voiceLanguage by remember(currentProvider) {
+        mutableStateOf(initialLanguage)
     }
-    var originalCatalog by remember(currentProvider, isOpen) { mutableStateOf(catalog) }
-    var isVoicesLoading by remember(currentProvider, isOpen) { mutableStateOf(isOpen) }
+    var originalCatalog by remember(currentProvider) { mutableStateOf(catalog) }
+    var isVoicesLoading by remember(currentProvider) { mutableStateOf(true) }
 
     // 下载确认对话框状态
     var showDownloadDialog by remember { mutableStateOf(false) }
     var pendingModelId by remember { mutableStateOf("") }
-    var pendingModelDisplayName by remember { mutableStateOf("") }
 
-    LaunchedEffect(currentProvider, isOpen) {
-        // 关闭态不解析音色 XML（音色表动辄上百条），仅在打开面板时加载
-        if (!isOpen) return@LaunchedEffect
+    LaunchedEffect(currentProvider) {
         isVoicesLoading = true
         try {
             val loaded = voiceRepository.catalogFor(currentProvider)
@@ -199,7 +177,7 @@ fun ConfigBottomSheet(
         onConfigSaved?.invoke()
     }
 
-    val catalogKey = if (configForEdit is SearchableVoiceConfig && isOpen) {
+    val catalogKey = if (configForEdit is SearchableVoiceConfig) {
         configItems.first { it.key == "api_key" }.value.trim()
     } else null
     val proxy = remember(configItems) { configItems.proxyConfig() }
@@ -215,108 +193,107 @@ fun ConfigBottomSheet(
         }
     }
 
-    if (isOpen) {
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = sheetState,
-            sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth,
-            modifier = modifier
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 32.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 32.dp)
-            ) {
-                Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-                ConfigEditor(
-                    providerName = currentProvider.name,
-                    configItems = editorItems,
-                    availableVoices = compatibleVoices,
-                    validationError = proxyError,
-                    voiceEditor = if (catalogKey != null && voiceRepository is SearchableVoiceRepository) {
-                        { item, change ->
-                            VoiceSearchDialog(
-                                providerName = currentProvider.name,
-                                supportsProxy = configForEdit is ProxyConfigurable,
-                                repository = voiceRepository,
-                                apiKey = catalogKey,
-                                proxy = proxy,
-                                proxyError = proxyError,
-                                selected = catalog[item.value],
-                                recentVoices = catalog.voices,
-                                initialLanguage = voiceLanguage,
-                                onSelect = { voice, page, language ->
-                                    voiceLanguage = language
-                                    catalog = VoiceCatalog(RecentVoiceCatalog.merge(voice, page, catalog.voices))
-                                    change(voice.voiceId)
-                                },
+            ConfigEditor(
+                providerName = currentProvider.name,
+                isModified = configItems != initialItems || voiceLanguage != initialLanguage ||
+                    catalog.voices != originalCatalog.voices,
+                configItems = editorItems,
+                availableVoices = compatibleVoices,
+                validationError = proxyError,
+                voiceEditor = if (catalogKey != null && voiceRepository is SearchableVoiceRepository) {
+                    { item, change ->
+                        VoiceSearchDialog(
+                            providerName = currentProvider.name,
+                            supportsProxy = configForEdit is ProxyConfigurable,
+                            repository = voiceRepository,
+                            apiKey = catalogKey,
+                            proxy = proxy,
+                            proxyError = proxyError,
+                            selected = catalog[item.value],
+                            recentVoices = catalog.voices,
+                            initialLanguage = voiceLanguage,
+                            onSelect = { voice, page, language ->
+                                voiceLanguage = language
+                                catalog = VoiceCatalog(RecentVoiceCatalog.merge(voice, page, catalog.voices))
+                                change(voice.voiceId)
+                            },
+                        )
+                    }
+                } else null,
+                onItemValueChange = { changedItem, newValue ->
+                    val resetVoices = catalogKey != null && changedItem.key == "api_key" && newValue.trim() != catalogKey
+                    // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
+                    val restored = (configForEdit as? SearchableVoiceConfig)?.takeIf {
+                        resetVoices && newValue.trim() == it.apiKey.trim()
+                    }
+                    if (resetVoices) {
+                        catalog = if (restored != null) originalCatalog else VoiceCatalog(emptyList())
+                        voiceLanguage = restored?.voiceLanguage ?: VoiceLanguage.ALL
+                    }
+                    configItems = configItems.map { item ->
+                        when {
+                            resetVoices && item.key == "voice_id" -> item.copy(value = restored?.voiceId.orEmpty())
+                            item.key == changedItem.key -> item.copy(value = newValue)
+                            // 自定义声音 ID 输入联动：声音选择即时切换为"自定义"展示
+                            changedItem.key == "custom_voice_id" && item.key == "voice_id" ->
+                                item.copy(displayValue = customVoiceDisplayValue(newValue, context))
+                            // 接口规范切换联动：API 地址语义随规范变化，占位符即时切换
+                            changedItem.key == "api_spec" && item.key == "api_url" ->
+                                item.copy(placeholder = googleApiUrlPlaceholder(newValue))
+                            else -> item
+                        }
+                    }
+                },
+                onSaveClick = {
+                    val newConfig = buildConfigFromItems(editorItems, defaultConfig, voiceLanguage)
+                    if (newConfig is LocalModelConfig) {
+                        val modelId = newConfig.modelId
+                        val modelInfo = LocalModelRegistry.getModel(modelId)
+                        val status = LocalModelManager.getModelStatus(modelId)
+                        if (modelInfo != null && status == ModelDownloadStatus.NOT_DOWNLOADED) {
+                            // 模型未下载，显示下载确认对话框
+                            pendingModelId = modelId
+                            AppPageTracker.surfaceOpened(
+                                AppPageTracker.SURFACE_MODEL_DOWNLOAD_CONFIRM,
+                                AppPageTracker.SOURCE_CONFIG_SHEET
                             )
+                            showDownloadDialog = true
+                            return@ConfigEditor
                         }
-                    } else null,
-                    onItemValueChange = { changedItem, newValue ->
-                        val resetVoices = catalogKey != null && changedItem.key == "api_key" && newValue.trim() != catalogKey
-                        // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
-                        val restored = (configForEdit as? SearchableVoiceConfig)?.takeIf {
-                            resetVoices && newValue.trim() == it.apiKey.trim()
+                    }
+                    // 已下载或其他供应商，直接保存
+                    persistConfig(newConfig)
+                    onDismiss()
+                },
+                advancedItemKeys = advancedItemKeys,
+                downloadingModelProgress = downloadProgress,
+                onVoiceSelected = { voice ->
+                    configItems = configItems.map { item ->
+                        when (item.key) {
+                            // 选中内置音色即退出"自定义声音"模式，恢复常规展示
+                            "voice_id" -> item.copy(value = voice.voiceId, displayValue = null)
+                            "custom_voice_id" -> item.copy(value = "")
+                            else -> item
                         }
-                        if (resetVoices) {
-                            catalog = if (restored != null) originalCatalog else VoiceCatalog(emptyList())
-                            voiceLanguage = restored?.voiceLanguage ?: VoiceLanguage.ALL
-                        }
-                        configItems = configItems.map { item ->
-                            when {
-                                resetVoices && item.key == "voice_id" -> item.copy(value = restored?.voiceId.orEmpty())
-                                item.key == changedItem.key -> item.copy(value = newValue)
-                                // 自定义声音 ID 输入联动：声音选择即时切换为"自定义"展示
-                                changedItem.key == "custom_voice_id" && item.key == "voice_id" ->
-                                    item.copy(displayValue = customVoiceDisplayValue(newValue, context))
-                                // 接口规范切换联动：API 地址语义随规范变化，占位符即时切换
-                                changedItem.key == "api_spec" && item.key == "api_url" ->
-                                    item.copy(placeholder = googleApiUrlPlaceholder(newValue))
-                                else -> item
-                            }
-                        }
-                    },
-                    onSaveClick = {
-                        val newConfig = buildConfigFromItems(editorItems, defaultConfig, voiceLanguage)
-                        if (newConfig is LocalModelConfig) {
-                            val modelId = newConfig.modelId
-                            val modelInfo = LocalModelRegistry.getModel(modelId)
-                            val status = LocalModelManager.getModelStatus(modelId)
-                            if (modelInfo != null && status == ModelDownloadStatus.NOT_DOWNLOADED) {
-                                // 模型未下载，显示下载确认对话框
-                                pendingModelId = modelId
-                                pendingModelDisplayName = modelInfo.displayName
-                                AppPageTracker.surfaceOpened(
-                                    AppPageTracker.SURFACE_MODEL_DOWNLOAD_CONFIRM,
-                                    AppPageTracker.SOURCE_CONFIG_SHEET
-                                )
-                                showDownloadDialog = true
-                                return@ConfigEditor
-                            }
-                        }
-                        // 已下载或其他供应商，直接保存
-                        persistConfig(newConfig)
-                        onDismiss()
-                    },
-                    advancedItemKeys = advancedItemKeys,
-                    downloadingModelProgress = downloadProgress,
-                    onVoiceSelected = { voice ->
-                        configItems = configItems.map { item ->
-                            when (item.key) {
-                                // 选中内置音色即退出"自定义声音"模式，恢复常规展示
-                                "voice_id" -> item.copy(value = voice.voiceId, displayValue = null)
-                                "custom_voice_id" -> item.copy(value = "")
-                                else -> item
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    voicesLoading = isVoicesLoading,
-                )
-            }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                voicesLoading = isVoicesLoading,
+            )
         }
     }
 
@@ -369,7 +346,7 @@ fun ConfigBottomSheet(
                     }
                 ) {
                     Text(
-                        text = stringResource(R.string.confirm),
+                        text = stringResource(R.string.model_save_download),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -391,7 +368,7 @@ fun ConfigBottomSheet(
                     }
                 ) {
                     Text(
-                        text = stringResource(R.string.cancel),
+                        text = stringResource(R.string.model_save_only),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -824,8 +801,8 @@ private fun buildConfigFromItems(
 ): BaseProviderConfig {
     val proxy = items.proxyConfig()
     val voiceId = items.find { it.key == "voice_id" }?.value ?: defaultConfig.voiceId
-    val apiUrl = items.find { it.key == "api_url" }?.value ?: ""
-    val modelId = items.find { it.key == "model_id" }?.value ?: ""
+    val apiUrl = items.find { it.key == "api_url" }?.value.orEmpty().trim()
+    val modelId = items.find { it.key == "model_id" }?.value.orEmpty().trim()
 
     return when (defaultConfig) {
         is ElevenLabsConfig -> ElevenLabsConfig(
@@ -844,7 +821,7 @@ private fun buildConfigFromItems(
             proxyPort = proxy.proxyPort,
         )
         is AliyunBailianConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             AliyunBailianConfig(
                 apiKey = apiKey,
                 voiceId = voiceId,
@@ -853,7 +830,7 @@ private fun buildConfigFromItems(
             )
         }
         is VolcengineConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
             VolcengineConfig(
                 apiKey = apiKey,
@@ -864,9 +841,9 @@ private fun buildConfigFromItems(
             )
         }
         is TencentCloudConfig -> {
-            val appId = items.find { it.key == "app_id" }?.value ?: ""
-            val secretId = items.find { it.key == "secret_id" }?.value ?: ""
-            val secretKey = items.find { it.key == "secret_key" }?.value ?: ""
+            val appId = items.find { it.key == "app_id" }?.value.orEmpty().trim()
+            val secretId = items.find { it.key == "secret_id" }?.value.orEmpty().trim()
+            val secretKey = items.find { it.key == "secret_key" }?.value.orEmpty().trim()
             TencentCloudConfig(
                 appId = appId,
                 secretId = secretId,
@@ -881,7 +858,7 @@ private fun buildConfigFromItems(
             )
         }
         is XiaomiConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
             XiaomiConfig(
                 apiKey = apiKey,
@@ -892,7 +869,7 @@ private fun buildConfigFromItems(
             )
         }
         is MiniMaxConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             val continuousSound = when (val csVal = items.find { it.key == "continuous_sound" }?.value) {
                 "default", null -> null
                 else -> csVal.toBooleanStrictOrNull()
@@ -914,7 +891,7 @@ private fun buildConfigFromItems(
             )
         }
         is GoogleConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
             val apiSpec = items.find { it.key == "api_spec" }?.value
                 ?.ifBlank { GoogleConfig.SPEC_INTERACTIONS }
@@ -932,9 +909,9 @@ private fun buildConfigFromItems(
             )
         }
         is OpenAIConfig -> {
-            val apiKey = items.find { it.key == "api_key" }?.value ?: ""
+            val apiKey = items.find { it.key == "api_key" }?.value.orEmpty().trim()
             val styleInstruction = items.find { it.key == "style_instruction" }?.value ?: ""
-            val customVoiceId = items.find { it.key == "custom_voice_id" }?.value ?: ""
+            val customVoiceId = items.find { it.key == "custom_voice_id" }?.value.orEmpty().trim()
             OpenAIConfig(
                 apiKey = apiKey,
                 voiceId = voiceId,

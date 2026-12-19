@@ -1,7 +1,13 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider
 
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyParseResult
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySetting
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 // OkHttp 连接池配置：火山服务端 keep-alive 为 1 分钟，
@@ -26,4 +32,27 @@ internal val sharedOkHttpClient: OkHttpClient by lazy {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+}
+
+internal fun ProxySetting.toJavaProxy(): Proxy = Proxy(
+    if (isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+    InetSocketAddress(host, port),
+)
+
+/**
+ * 合成与音色查询使用同一套路由规则。每个使用方仅缓存最近的代理客户端，
+ * 共享底层连接池；无效配置绝不回退直连。代理主机可能需要 DNS 解析，调用方须在 IO 线程执行。
+ */
+internal class ProviderHttpClients(private val base: OkHttpClient = sharedOkHttpClient) {
+    private var cached: Pair<ProxySetting, OkHttpClient>? = null
+
+    fun forProxy(config: ProxyConfigurable): OkHttpClient = when (val result = ProxySettings.parse(config)) {
+        ProxyParseResult.NotConfigured -> base
+        is ProxyParseResult.Invalid -> throw IllegalArgumentException(result.reason)
+        is ProxyParseResult.Valid -> synchronized(this) {
+            val setting = result.setting
+            cached?.takeIf { it.first == setting }?.second
+                ?: base.newBuilder().proxy(setting.toJavaProxy()).build().also { cached = setting to it }
+        }
+    }
 }

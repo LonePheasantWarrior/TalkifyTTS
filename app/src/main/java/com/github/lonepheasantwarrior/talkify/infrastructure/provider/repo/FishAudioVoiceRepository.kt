@@ -8,8 +8,8 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceRepos
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.ProviderHttpClients
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
-import com.github.lonepheasantwarrior.talkify.service.provider.ProviderHttpClients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl

@@ -17,7 +17,12 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +45,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -334,156 +343,61 @@ fun AboutScreen(
 
                 Spacer(modifier = Modifier.height(32.dp))
 
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            // N19-i：TalkBack 语义标签——与下方用户手册入口的"打开用户手册"区分
-                            onClickLabel = stringResource(R.string.about_github_open_action)
-                        ) {
-                            AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
-                            openUriSafely(uriHandler, githubUrl)
-                        },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ),
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.about_github),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = githubUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
+                SegmentedListItem(
+                    onClick = {
+                        AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_USER_MANUAL, AppActionTracker.URL_ABOUT)
+                        openUriSafely(uriHandler, userManualUrl)
+                    },
+                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shapes = ListItemDefaults.segmentedShapes(0, 2),
+                    leadingContent = { Icon(Icons.AutoMirrored.Rounded.MenuBook, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.about_user_manual_open_action)) },
+                    supportingContent = { Text(stringResource(R.string.about_manual_summary)) },
+                ) { Text(stringResource(R.string.about_user_manual)) }
+                Spacer(Modifier.height(2.dp))
+                SegmentedListItem(
+                    onClick = {
+                        AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_GITHUB, AppActionTracker.URL_ABOUT)
+                        openUriSafely(uriHandler, githubUrl)
+                    },
+                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shapes = ListItemDefaults.segmentedShapes(1, 2),
+                    leadingContent = { Icon(Icons.Rounded.Code, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.about_github_open_action)) },
+                    supportingContent = { Text(stringResource(R.string.about_source_summary)) },
+                ) { Text(stringResource(R.string.about_github)) }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            onClickLabel = stringResource(R.string.about_user_manual_open_action)
-                        ) {
-                            AppActionTracker.externalLinkOpen(AppActionTracker.TARGET_USER_MANUAL, AppActionTracker.URL_ABOUT)
-                            openUriSafely(uriHandler, userManualUrl)
+                SegmentedListItem(
+                    onClick = {
+                        AppPageTracker.surfaceOpened(AppPageTracker.SURFACE_PRIVACY, AppPageTracker.SOURCE_ABOUT)
+                        showPrivacyDialog = true
+                    },
+                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shapes = ListItemDefaults.segmentedShapes(0, 2),
+                    leadingContent = { Icon(Icons.Rounded.PrivacyTip, null) },
+                    supportingContent = { Text(stringResource(R.string.about_privacy_description)) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                ) { Text(stringResource(R.string.about_privacy)) }
+                Spacer(Modifier.height(2.dp))
+                val appConfigRepository = remember(context) { SharedPreferencesAppConfigRepository(context) }
+                var telemetryEnabled by remember { mutableStateOf(appConfigRepository.isTelemetryEnabled()) }
+                SegmentedListItem(
+                    modifier = Modifier.toggleable(
+                        value = telemetryEnabled,
+                        role = Role.Switch,
+                        onValueChange = { checked ->
+                            telemetryEnabled = checked
+                            TelemetryController.setTelemetryEnabled(context, checked)
                         },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.about_user_manual),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = userManualUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 关于隐私
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            AppPageTracker.surfaceOpened(
-                                AppPageTracker.SURFACE_PRIVACY,
-                                AppPageTracker.SOURCE_ABOUT
-                            )
-                            showPrivacyDialog = true
-                        },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ),
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_privacy),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.about_privacy_description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // 匿名使用统计：关闭后立即停止新的上报
-                        val appConfigRepository = remember {
-                            com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository(context)
-                        }
-                        var telemetryEnabled by remember { mutableStateOf(appConfigRepository.isTelemetryEnabled()) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.about_telemetry_toggle),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(R.string.about_telemetry_toggle_description),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = telemetryEnabled,
-                                onCheckedChange = { checked ->
-                                    telemetryEnabled = checked
-                                    TelemetryController.setTelemetryEnabled(context, checked)
-                                }
-                            )
-                        }
-                    }
-                }
+                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shapes = ListItemDefaults.segmentedShapes(1, 2),
+                    leadingContent = { Icon(Icons.Rounded.BarChart, null) },
+                    supportingContent = { Text(stringResource(R.string.about_telemetry_toggle_description)) },
+                    trailingContent = { Switch(checked = telemetryEnabled, onCheckedChange = null) },
+                ) { Text(stringResource(R.string.about_telemetry_toggle)) }
 
                 Spacer(modifier = Modifier.height(16.dp))
 

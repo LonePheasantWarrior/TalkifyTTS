@@ -4,6 +4,10 @@ import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.OpenAIConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxyParseResult
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySetting
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.toJavaProxy
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.FishAudioProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.GoogleProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.impl.OpenAIProvider
@@ -23,6 +27,7 @@ class ProxySettingTest {
         val fish = FishAudioConfig(apiKey = "key", voiceId = "voice",
             proxyProtocol = "http", proxyHost = "127.0.0.1", proxyPort = "7890")
         val provider = FishAudioProvider()
+        assertTrue(!provider.isConfigured(fish.copy(proxyPort = "")))
         assertTrue(provider.validateConfig(fish.copy(proxyPort = ""))?.contains("端口") == true)
         val cases = listOf(
             provider to fish,

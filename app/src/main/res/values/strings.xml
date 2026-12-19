@@ -9,26 +9,26 @@
     <!-- 主界面 -->
     <string name="app_subtitle">AI 语音合成</string>
 
-    <string name="current_model">当前模型</string>
+    <string name="current_provider">当前供应商</string>
     <string name="select_provider">选择供应商</string>
-    <string name="provider_format">供应商: %1$s</string>
     <string name="checking_network">正在检查网络连接…</string>
 
     <!-- 语音预览 -->
     <string name="voice_preview">音色试听</string>
-    <string name="input_text_label">输入要合成的文本</string>
+    <string name="input_text_label">试听文本</string>
     <string name="input_text_placeholder">在这里输入文本…</string>
-    <string name="select_voice">选择声音</string>
+    <string name="select_voice">选择音色</string>
     <string name="play">播放</string>
     <string name="stop">停止</string>
-    <string name="no_voices_available">暂无可用声音</string>
-    <string name="input_empty_hint">请输入要合成的文本</string>
+    <string name="no_voices_available">暂无可用音色</string>
+    <string name="input_empty_hint">请输入试听文本</string>
     <string name="provider_not_configured_hint">请先完成供应商配置</string>
+    <string name="provider_unavailable">供应商加载失败，请切换供应商后重试。</string>
 
     <!-- 配置编辑 -->
     <string name="config_title_format">%1$s 配置</string>
     <string name="api_key_label">API Key</string>
-    <string name="voice_select_label">声音选择</string>
+    <string name="voice_select_label">默认音色</string>
     <string name="api_url_label">API 地址</string>
     <string name="model_id_label">模型 ID</string>
     <string name="label_style_instruction">风格指令（可选）</string>
@@ -54,10 +54,10 @@
     <string name="gemini_style_instruction_guide_content">### 自然语言风格控制\n\nGemini TTS 将输入文本严格视为**逐字稿**，朗读风格通过风格指令（speech_metadata.style）单独控制，适合描述贯穿整段的情感、语体、语速与音量。\n\n**示例：**\n\n&gt; 用温柔的语气朗读\n\n&gt; 用新闻播报的风格朗读，吐字清晰，语速平稳\n\n&gt; 压低声音，缓慢地朗读，营造深夜电台的氛围\n\n**使用建议：**\n\n- 先留空风格指令试听，多数文本无需额外描述即可获得自然的朗读效果\n- 需要微调时使用简短的风格描述（如 “casual, friendly”），同一场景保持描述一致可稳定音色\n- 系统语速明显调快或调慢时，应用会自动附加语速提示，无需在指令中重复描述\n\n**行内标签：**\n\n可在朗读文本中使用英文尖括号标签控制瞬时的发声与停顿，例如：\n\n&gt; Hold on, let me think… &lt;short pause&gt; Alright, I\'ve got it.\n\n常用标签：`&lt;laugh&gt;`、`&lt;sigh&gt;`、`&lt;cough&gt;`、`&lt;breath&gt;`、`&lt;short pause&gt;`、`&lt;long pause&gt;`。标签属于逐字稿的一部分，不要写入风格指令。</string>
     <string name="openai_style_instruction_guide_content">### 自然语言风格控制\n\nOpenAI 语音合成（gpt-4o-mini-tts）通过风格指令（instructions）控制朗读风格，可描述口音、情感、语调、语气、语速、耳语等维度，适合描述贯穿整段的持续演绎方式。\n\n**示例：**\n\n&gt; 用专业新闻主播的口吻朗读，字正腔圆，语速适中\n\n&gt; 用一位耐心的导师口吻讲解，语气亲切、鼓励\n\n&gt; 压低声音，像在讲述一个秘密，营造戏剧张力\n\n**使用建议：**\n\n- 先留空风格指令试听，默认风格已足够自然\n- 指令描述的是贯穿整段的风格，而非某个词的瞬时效果\n- 系统语速明显调快或调慢时，应用会自动附加语速提示，无需在指令中重复描述\n- 声音（voice）与风格（指令）相互独立：声音决定音质与声线，指令决定演绎方式\n- 官方声音为英文优化，朗读中文等其他语言同样可用，但情感细腻度可能有所差异</string>
     <string name="volcengine_style_instruction_guide_content">### 自然语言风格控制\n\n豆包语音合成 3.0 支持通过风格指令（voice_settings.instructions）描述朗读风格、情绪、语气与方言，适合描述贯穿整段的演绎方式。\n\n**示例：**\n\n&gt; 用温柔自然的语气朗读\n\n&gt; 用悬疑解说的口吻，压低声音，语速稍慢\n\n&gt; 用四川话朗读，语气亲切活泼\n\n**使用建议：**\n\n- 先留空风格指令试听，默认风格已足够自然\n- 指令描述的是贯穿整段的风格，而非某个词的瞬时效果\n- 语速、音量与音调由系统参数单独控制，无需在指令中重复描述\n- 所有 3.0 音色均支持指令遵循与跨语种朗读，可结合音色特点微调</string>
-    <string name="custom_voice_id_label">自定义声音 ID（可选）</string>
+    <string name="custom_voice_id_label">自定义音色 ID（可选）</string>
     <string name="custom_voice_id_placeholder">第三方平台的自定义音色 ID</string>
     <string name="voice_custom_display">自定义</string>
-    <string name="voice_select_placeholder">请选择声音</string>
+    <string name="voice_select_placeholder">请选择音色</string>
     <string name="voice_search_placeholder">搜索音色名称、分组或语言</string>
     <string name="voice_search_empty">没有匹配的音色</string>
 
@@ -179,20 +179,20 @@
     <string name="immersive_delimiter_remove">移除</string>
 
     <!-- 沉浸式朗读：音色选择 -->
-    <string name="immersive_voice_search">搜索音色</string>
+    <string name="voice_default">自动选择</string>
     <string name="immersive_voice_loading">正在加载音色…</string>
     <string name="immersive_voice_empty">该供应商暂无可用音色；请先完成供应商配置或下载本地模型。</string>
     <string name="immersive_voice_failed">音色加载失败，请检查供应商配置后重试。</string>
     <string name="immersive_retry">重试</string>
-    <string name="immersive_voice_preview">试听</string>
-    <string name="immersive_voice_preview_stop">停止试听</string>
 
     <string name="immersive_default_role_hint">小说中分行对白可用应答声接话。音色不足时复用旁白。</string>
     <string name="immersive_delimiter_system_note">【】在某些作品中是系统提示；是否作为台词符号由你决定。</string>
     <string name="immersive_help_session">切换方案或开关后，若阅读软件仍显示旧音色，请在阅读软件中重新选择 Talkify 或重启其 TTS 会话。</string>
     <string name="immersive_voice_custom_current">自定义声音（当前配置）</string>
     <string name="immersive_voice_preview_failed">音色试听失败，请检查供应商配置。</string>
-    <string name="immersive_voice_format_note">同一方案的音频格式必须一致，避免中途变速或失真。</string>
+    <string name="voice_preview_named">试听 · %1$s</string>
+    <string name="voice_stop_named">停止试听 · %1$s</string>
+    <string name="voice_selection_hint">点播放键试听，点音色选用。</string>
     <!-- 沉浸式朗读：试听与分析 -->
     <string name="immersive_use_sample">使用示例</string>
     <string name="immersive_analysis_narration">旁白</string>
@@ -286,8 +286,7 @@
     <string name="tts_error_foreground_service_failed">启动朗读服务失败，语音合成可能受限</string>
 
     <!-- 内容描述（辅助功能） -->
-    <string name="cd_play_button">播放语音</string>
-    <string name="cd_settings_button">打开设置</string>
+    <string name="cd_settings_button">打开供应商配置</string>
     <string name="cd_back">返回</string>
 
     <!-- 网络检查 -->
@@ -336,13 +335,13 @@
     <string name="notification_title">Talkify 正在朗读</string>
     <string name="notification_text">点击打开应用</string>
 
-    <!-- 默认供应商提示 -->
-    <string name="default_provider_banner_title">设为默认供应商</string>
-    <string name="default_provider_banner_content">点击此处将 Talkify 设为默认语音合成供应商</string>
+    <!-- 默认引擎提示 -->
+    <string name="default_engine_banner_title">设为默认朗读引擎</string>
+    <string name="default_engine_banner_content">在系统「文字转语音」设置中选择 Talkify</string>
 
     <!-- 关于页面提示 -->
     <string name="about_page_hint_banner_title">关于应用</string>
-    <string name="about_page_hint_banner_content">点击上方的 Talkify 标题可打开关于页面</string>
+    <string name="about_page_hint_banner_content">查看使用手册、版本更新和项目信息</string>
 
     <!-- 关于页面 -->
         <!-- 通用操作键（N19-k：多弹窗同文案复用同一键，新增语境键前先查此处） -->
@@ -353,14 +352,16 @@
     <string name="about_version_format">版本 %1$s</string>
     <string name="about_github">开源仓库</string>
     <string name="about_github_url">https://github.com/LonePheasantWarrior/TalkifyTTS</string>
-    <string name="about_description">一款基于 Android 的现代化 TTS 引擎应用，连接云端大模型的高质量语音合成能力</string>
+    <string name="about_description">用喜欢的声音听书，在线离线都能听。</string>
+    <string name="about_manual_summary">安装、选声与常见问题</string>
+    <string name="about_source_summary">在 GitHub 查看源码与反馈问题</string>
     <string name="about_user_manual">用户手册</string>
     <string name="about_user_manual_url">https://talkify.private-cloud.site</string>
     <string name="about_user_manual_open_action">打开用户手册</string>
     <string name="about_github_open_action">打开 GitHub 仓库</string>
     <string name="about_donate">打赏支持</string>
     <string name="about_donate_description">如果这个项目对你有帮助，欢迎打赏支持</string>
-    <string name="about_privacy">隐私相关</string>
+    <string name="about_privacy">隐私说明</string>
     <string name="about_privacy_description">了解匿名统计的范围</string>
     <string name="about_privacy_dialog_title">匿名信息收集声明</string>
     <string name="about_privacy_dialog_summary">匿名统计仅用于了解功能使用与合成质量，包含大致IP归属地区、设备与版本、功能操作、供应商与耗时及无消息内容的崩溃摘要；不收集朗读文本、API Key、自定义模型/音色原始 ID 或设备标识符。</string>
@@ -400,6 +401,8 @@
 
     <!-- 本地模型 -->
     <string name="model_select_label">选择模型</string>
+    <string name="model_save_only">仅保存</string>
+    <string name="model_save_download">保存并下载</string>
     <string name="model_download_confirm_title">下载模型</string>
     <string name="model_download_confirm_message">该模型大小约 %1$s，需要下载后方可使用，是否立即下载？</string>
     <string name="model_downloading_title">正在下载 %1$s</string>
@@ -436,7 +439,7 @@
     <string name="online_voice_key_first">请先输入 API Key 再选择音色</string>
     <string name="online_voice_browse">浏览 %1$s 音色</string>
     <string name="online_voice_picker">音色选择</string>
-    <string name="online_voice_clear_search">清空搜索</string>
+    <string name="clear_voice_search">清空搜索</string>
     <string name="online_voice_search_online">在「%1$s」中查找</string>
     <string name="online_voice_search_recent">搜索近期音色或 ID</string>
     <string name="online_voice_recent_count">共 %1$d 个音色</string>

@@ -8,6 +8,12 @@ class ProviderErrorParsersTest {
     // ---- Volcengine ----
 
     @Test
+    fun `volcengine explains missing seed tts resource grant`() {
+        val body = """{"error":{"message":"[resource_id=volc.seedtts3.default] requested resource not granted"}}"""
+        assertEquals("火山引擎资源未授权：请检查当前 API Key 是否已开通豆包语音合成 3.0", VolcengineErrorParser.parse(body))
+    }
+
+    @Test
     fun `volcengine parses error event message`() {
         val body = """
             {"event":"error","error":{"type":"authentication_error","code":"invalid_api_key","message":"API key is invalid","param":null,"request_id":"req-1"}}

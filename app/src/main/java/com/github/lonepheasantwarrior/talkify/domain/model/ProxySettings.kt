@@ -1,11 +1,4 @@
-package com.github.lonepheasantwarrior.talkify.service.provider
-
-import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
-import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfigurable
-import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
-import okhttp3.OkHttpClient
-import java.net.InetSocketAddress
-import java.net.Proxy
+package com.github.lonepheasantwarrior.talkify.domain.model
 
 /**
  * 供应商网络代理设置（纯数据）
@@ -16,22 +9,16 @@ import java.net.Proxy
  * @property host 代理主机地址（IP 或域名）
  * @property port 代理端口（1-65535）
  */
-data class ProxySetting(
+internal data class ProxySetting(
     val isSocks: Boolean,
     val host: String,
     val port: Int
-) {
-    /** 转换为 OkHttp/JDK 网络栈使用的 [Proxy] 实例 */
-    fun toJavaProxy(): Proxy = Proxy(
-        if (isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP,
-        InetSocketAddress(host, port)
-    )
-}
+)
 
 /**
  * 代理配置解析结果
  */
-sealed interface ProxyParseResult {
+internal sealed interface ProxyParseResult {
     /** 未配置代理（协议关闭），直连 */
     data object NotConfigured : ProxyParseResult
 
@@ -95,22 +82,4 @@ internal object ProxySettings {
 
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65535
-}
-
-/**
- * 合成与音色查询使用同一套路由规则。每个使用方仅缓存最近的代理客户端，
- * 共享底层连接池；无效配置绝不回退直连。代理主机可能需要 DNS 解析，调用方须在 IO 线程执行。
- */
-internal class ProviderHttpClients(private val base: OkHttpClient = sharedOkHttpClient) {
-    private var cached: Pair<ProxySetting, OkHttpClient>? = null
-
-    fun forProxy(config: ProxyConfigurable): OkHttpClient = when (val result = ProxySettings.parse(config)) {
-        ProxyParseResult.NotConfigured -> base
-        is ProxyParseResult.Invalid -> throw IllegalArgumentException(result.reason)
-        is ProxyParseResult.Valid -> synchronized(this) {
-            val setting = result.setting
-            cached?.takeIf { it.first == setting }?.second
-                ?: base.newBuilder().proxy(setting.toJavaProxy()).build().also { cached = setting to it }
-        }
-    }
 }

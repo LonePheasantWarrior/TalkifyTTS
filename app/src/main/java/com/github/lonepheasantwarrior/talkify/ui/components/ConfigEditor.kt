@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -90,6 +88,7 @@ import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadPr
 @Composable
 fun ConfigEditor(
     providerName: String,
+    isModified: Boolean,
     configItems: List<ConfigItem>,
     availableVoices: List<VoiceInfo>,
     onItemValueChange: (ConfigItem, String) -> Unit,
@@ -102,7 +101,6 @@ fun ConfigEditor(
     voiceEditor: (@Composable (ConfigItem, (String) -> Unit) -> Unit)? = null,
     voicesLoading: Boolean = false,
 ) {
-    var isModified by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
 
     val regularItems = configItems.filter { it.key !in advancedItemKeys }
@@ -133,7 +131,6 @@ fun ConfigEditor(
             regularItems.forEach { item ->
                 AnimatedConfigItem(item = item, allItems = configItems) {
                     val change: (String) -> Unit = { newValue ->
-                        isModified = true
                         onItemValueChange(item, newValue)
                     }
                     if (item.isVoiceSelector && voicesLoading) {
@@ -183,7 +180,6 @@ fun ConfigEditor(
                     availableVoices = availableVoices,
                     voicesLoading = voicesLoading,
                     onValueChange = { item, newValue ->
-                        isModified = true
                         onItemValueChange(item, newValue)
                     },
                     onVoiceSelected = onVoiceSelected
@@ -397,95 +393,34 @@ private fun ConfigItemEditor(
 ) {
     if (item.isVoiceSelector && availableVoices.isNotEmpty()) {
         var expanded by remember { mutableStateOf(false) }
-        var query by remember { mutableStateOf("") }
         val selectedVoice = availableVoices.find { it.voiceId == item.value }
-
         ExposedDropdownMenuBox(
             expanded = expanded,
-            onExpandedChange = {
-                expanded = it
-                if (!it) query = ""
-            },
-            modifier = modifier
+            onExpandedChange = { expanded = it },
+            modifier = modifier,
         ) {
             OutlinedTextField(
-                value = item.displayValue
-                    ?: selectedVoice?.displayName
-                    ?: stringResource(R.string.voice_select_placeholder),
+                value = item.displayValue ?: selectedVoice?.displayName
+                    ?: item.value.ifBlank { stringResource(R.string.voice_default) },
                 onValueChange = {},
                 readOnly = true,
                 label = { Text(item.label) },
                 shape = MaterialTheme.shapes.medium,
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
             )
-
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = {
+        }
+        if (expanded) {
+            CatalogVoicePicker(
+                title = stringResource(R.string.select_voice),
+                voices = availableVoices,
+                selectedId = selectedVoice?.voiceId?.takeIf { item.displayValue == null },
+                onSelect = { voice ->
+                    onVoiceSelected(voice)
                     expanded = false
-                    query = ""
-                }
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.voice_search_placeholder)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                )
-                val keyword = query.trim()
-                val filteredVoices = if (keyword.isEmpty()) {
-                    availableVoices
-                } else {
-                    availableVoices.filter { voice ->
-                        voice.displayName.contains(keyword, ignoreCase = true) ||
-                            voice.voiceId.contains(keyword, ignoreCase = true) ||
-                            voice.group?.contains(keyword, ignoreCase = true) == true ||
-                            voice.languages.label.contains(keyword, ignoreCase = true) ||
-                            voice.languages.tags.any { it.contains(keyword, ignoreCase = true) }
-                    }
-                }
-                if (filteredVoices.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.voice_search_empty)) },
-                        onClick = {},
-                        enabled = false
-                    )
-                } else {
-                    // 阿里云 153 项量级：懒加载 + 搜索，而非展开时一次性组合全部菜单项
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                    ) {
-                        items(filteredVoices, key = { it.voiceId }) { voice ->
-                            val label = voice.group?.takeIf { it.isNotBlank() }
-                                ?.let { "$it · ${voice.displayName}" }
-                                ?: voice.displayName
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = label,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                onClick = {
-                                    onValueChange(voice.voiceId)
-                                    onVoiceSelected(voice)
-                                    query = ""
-                                    expanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
+                },
+                onDismiss = { expanded = false },
+            )
         }
     } else if (item.dropdownOptions != null) {
         var expanded by remember { mutableStateOf(false) }
@@ -536,7 +471,12 @@ private fun ConfigItemEditor(
             label = { Text(item.label) },
             placeholder = item.placeholder?.let { { Text(it) } },
             keyboardOptions = KeyboardOptions(
-                keyboardType = if (item.isNumericKeyboard) KeyboardType.Number else KeyboardType.Text
+                keyboardType = when {
+                    item.isPassword -> KeyboardType.Password
+                    item.isNumericKeyboard -> KeyboardType.Number
+                    item.key == "api_url" -> KeyboardType.Uri
+                    else -> KeyboardType.Text
+                }
             ),
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,

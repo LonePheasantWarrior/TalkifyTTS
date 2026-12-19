@@ -102,7 +102,7 @@ class MiniMaxProvider : AbstractTtsProvider() {
 
     override fun getProviderId(): String = ProviderIds.MiniMax.providerId
 
-    override fun getProviderName(): String = ProviderIds.MiniMax.provider
+    override fun getProviderName(): String = ProviderIds.MiniMax.displayName
 
     override fun getDefaultApiUrl(): String = DEFAULT_WSS_URL
 
@@ -255,7 +255,12 @@ class MiniMaxProvider : AbstractTtsProvider() {
                 currentWebSocket = created
             }
 
-            val webSocket = connectionDeferred.await()
+            // connectTimeout 不覆盖 TCP 建连后的协议升级；readTimeout 为 0 时必须单独限时。
+            val webSocket = withTimeoutOrNull(PROTOCOL_IDLE_TIMEOUT_MS) { connectionDeferred.await() }
+                ?: run {
+                    created.cancel()
+                    throw java.net.SocketTimeoutException("等待语音合成连接超时")
+                }
 
             if (!isSynthesisSessionActive(session)) {
                 webSocket.close(1000, "Cancelled")
@@ -671,19 +676,6 @@ class MiniMaxProvider : AbstractTtsProvider() {
             )
         }
     }
-
-    /**
-     * 根据语言解析对应的默认音色
-     *
-     * 当用户未指定音色时，根据目标语言选取合适的默认音色：
-     * - 中文语言：使用 [male-qn-qingse]
-     * - 英语语言：使用 [English_Graceful_Lady]
-     * - 其他语言：回退到通用默认值
-     *
-     * @param voiceId 用户指定的音色 ID，为空时使用语言匹配的默认值
-     * @param language 目标语言代码（zho/eng 等）
-     * @return 解析后的音色 ID
-     */
 
     /**
      * 停止当前语音合成

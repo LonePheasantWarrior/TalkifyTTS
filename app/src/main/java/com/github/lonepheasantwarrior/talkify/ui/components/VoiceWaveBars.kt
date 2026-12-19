@@ -21,22 +21,24 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun VoiceWaveBars(
-    amplitudes: FloatArray,
+    amplitudes: () -> FloatArray,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     barCount: Int = 22,
 ) {
     Spacer(
         modifier = modifier.drawBehind {
-            if (amplitudes.isEmpty() || barCount <= 0) return@drawBehind
+            // 在绘制阶段读取波形，采样更新不触发首页或试听卡片重组。
+            val samples = amplitudes()
+            if (samples.isEmpty() || barCount <= 0) return@drawBehind
             val slot = size.width / barCount
             val barWidth = slot * 0.62f
             val minBarHeight = 2.dp.toPx()
             val centerY = size.height / 2f
-            val lastIndex = amplitudes.size - 1
+            val lastIndex = samples.size - 1
             for (i in 0 until barCount) {
                 val t = if (barCount == 1) 1f else i / (barCount - 1f)
-                val amp = amplitudes[(t * lastIndex).roundToInt()].coerceIn(0f, 1f)
+                val amp = samples[(t * lastIndex).roundToInt()].coerceIn(0f, 1f)
                 val barHeight = (amp * size.height).coerceAtLeast(minBarHeight)
                 drawRoundRect(
                     color = color.copy(alpha = 0.35f + 0.65f * t),

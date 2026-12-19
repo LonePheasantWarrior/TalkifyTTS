@@ -4,21 +4,18 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
-import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
-import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
-import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONObject
 import kotlin.math.log10
 
-class FishAudioProvider : HttpStreamingTtsProvider() {
+class FishAudioProvider : RawPcmHttpTtsProvider() {
     override val chunkMaxLength = 768
     override val defaultAudioConfig = AudioConfig.PCM_16BIT_24K_MONO
     override val configLabels = mapOf(
@@ -30,7 +27,7 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
     override val supportedLanguages = arrayOf("zho", "eng", "jpn", "kor", "fra", "deu", "spa", "por", "rus", "ara", "ita")
 
     override fun getProviderId() = ProviderIds.FishAudio.providerId
-    override fun getProviderName() = ProviderIds.FishAudio.provider
+    override fun getProviderName() = ProviderIds.FishAudio.displayName
     override fun getDefaultModelId() = ProviderIds.FishAudio.defaultModelId
     override fun getKnownModelIds(): Set<String> = FishAudioConfig.models
     override fun createDefaultConfig() = FishAudioConfig()
@@ -88,22 +85,6 @@ class FishAudioProvider : HttpStreamingTtsProvider() {
                 "Fish Audio 音色不可用，请重新选择"
             } else "Fish Audio 合成失败，请检查音色与模型配置"
         }
-    }
-
-    override suspend fun processStreamResponse(
-        response: Response,
-        chunkIndex: Int,
-        config: BaseProviderConfig,
-        params: SynthesisParams,
-        listener: TtsSynthesisListener,
-    ): Boolean {
-        val source = response.body?.source() ?: return false
-        return readPcmStream(
-            source = source,
-            frameSizeBytes = defaultAudioConfig.frameSizeBytes,
-            active = { listener.isStreamSessionActive() },
-            emit = { emitAudio(it, listener) },
-        )
     }
 
     private companion object {

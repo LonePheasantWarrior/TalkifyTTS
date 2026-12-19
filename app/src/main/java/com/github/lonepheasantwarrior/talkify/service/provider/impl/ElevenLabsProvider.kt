@@ -5,19 +5,16 @@ import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
-import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
-import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONObject
 
-class ElevenLabsProvider : HttpStreamingTtsProvider() {
+class ElevenLabsProvider : RawPcmHttpTtsProvider() {
     override val chunkMaxLength = 768
     override val defaultAudioConfig = AudioConfig.PCM_16BIT_24K_MONO
     override val configLabels = mapOf(
@@ -26,7 +23,7 @@ class ElevenLabsProvider : HttpStreamingTtsProvider() {
     override val supportedLanguages = arrayOf("zho", "eng", "jpn", "kor", "fra", "deu", "spa", "por", "rus", "ara", "ita", "hin")
 
     override fun getProviderId() = ProviderIds.ElevenLabs.providerId
-    override fun getProviderName() = ProviderIds.ElevenLabs.provider
+    override fun getProviderName() = ProviderIds.ElevenLabs.displayName
     override fun getDefaultModelId() = ProviderIds.ElevenLabs.defaultModelId
     override fun getKnownModelIds(): Set<String> = ElevenLabsConfig.models
     override fun createDefaultConfig() = ElevenLabsConfig()
@@ -77,21 +74,5 @@ class ElevenLabsProvider : HttpStreamingTtsProvider() {
             "too_many_concurrent_requests", "rate_limit_exceeded" -> "ElevenLabs 请求过于频繁，请稍后重试"
             else -> "ElevenLabs 合成失败，请检查密钥、音色和模型权限"
         }
-    }
-
-    override suspend fun processStreamResponse(
-        response: Response,
-        chunkIndex: Int,
-        config: BaseProviderConfig,
-        params: SynthesisParams,
-        listener: TtsSynthesisListener,
-    ): Boolean {
-        val source = response.body?.source() ?: return false
-        return readPcmStream(
-            source = source,
-            frameSizeBytes = defaultAudioConfig.frameSizeBytes,
-            active = { listener.isStreamSessionActive() },
-            emit = { emitAudio(it, listener) },
-        )
     }
 }

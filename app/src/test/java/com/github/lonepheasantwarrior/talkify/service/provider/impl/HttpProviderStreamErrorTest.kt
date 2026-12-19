@@ -25,6 +25,7 @@ class HttpProviderStreamErrorTest {
 
     private class RecordingListener : TtsSynthesisListener {
         val errors = CopyOnWriteArrayList<String>()
+        val audio = CopyOnWriteArrayList<ByteArray>()
 
         override fun onSynthesisStarted() = Unit
         override fun onAudioAvailable(
@@ -32,7 +33,7 @@ class HttpProviderStreamErrorTest {
             sampleRate: Int,
             audioFormat: Int,
             channelCount: Int,
-        ) = Unit
+        ) { audio.add(audioData) }
 
         override fun onSynthesisCompleted() = Unit
         override fun onError(error: String) {
@@ -47,6 +48,30 @@ class HttpProviderStreamErrorTest {
         .message("OK")
         .body(lines.toResponseBody("text/event-stream".toMediaType()))
         .build()
+
+    @Test
+    fun `raw PCM providers reject mislabeled success responses before the first sample`() = runBlocking {
+        for (provider in listOf(OpenAIProvider(), FishAudioProvider(), ElevenLabsProvider())) {
+            try {
+                val listener = RecordingListener()
+                for (mime in listOf("text/html", "application/problem+json", "audio/mpeg", "audio/wav", "application/octet-stream", "audio/pcm")) {
+                    val response = Response.Builder()
+                        .request(Request.Builder().url("https://provider.example.com/stream").build())
+                        .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(byteArrayOf(1, 2).toResponseBody(mime.toMediaType())).build()
+                    val success = response.use {
+                        provider.processStreamResponse(it, 0, provider.createDefaultConfig(), SynthesisParams(), listener)
+                    }
+                    val raw = mime == "application/octet-stream" || mime == "audio/pcm"
+                    assertEquals(mime, raw, success)
+                    assertEquals(mime, if (raw) 1 else 0, listener.audio.size)
+                    listener.audio.clear()
+                }
+            } finally {
+                provider.release()
+            }
+        }
+    }
 
     @Test
     fun `google error event uses injected dispatcher and reports server message`() = runBlocking {

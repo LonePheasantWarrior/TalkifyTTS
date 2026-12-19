@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -34,9 +33,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -57,7 +53,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -84,7 +85,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -105,7 +105,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.immersive.Role
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.RoleId
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.VoiceRef
 import com.github.lonepheasantwarrior.talkify.domain.immersive.ReadingLayer
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
+import com.github.lonepheasantwarrior.talkify.ui.components.CatalogVoicePicker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.ui.components.MarkdownText
 import com.github.lonepheasantwarrior.talkify.ui.feedback.AppSnackbarHost
@@ -127,7 +127,7 @@ import com.github.lonepheasantwarrior.talkify.ui.viewmodel.immersive.VoiceLoadSt
 @Composable
 fun ImmersiveReadingScreen(
     onBack: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
+    onOpenProviderSettings: (String?) -> Unit,
     viewModel: ImmersiveReadingViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -149,7 +149,7 @@ fun ImmersiveReadingScreen(
         if (state.dirty) {
             leaveForSettings = true
             confirmLeave = true
-        } else onOpenProviderSettings()
+        } else onOpenProviderSettings(state.editingProfile?.providerId)
     }
     val leave: () -> Unit = {
         leaveForSettings = false
@@ -161,7 +161,7 @@ fun ImmersiveReadingScreen(
             onDismissRequest = { confirmLeave = false },
             title = { Text(stringResource(R.string.studio_discard)) },
             confirmButton = {
-                TextButton(onClick = { confirmLeave = false; if (leaveForSettings) onOpenProviderSettings() else onBack() }) {
+                TextButton(onClick = { confirmLeave = false; if (leaveForSettings) onOpenProviderSettings(state.editingProfile?.providerId) else onBack() }) {
                     Text(stringResource(R.string.studio_leave))
                 }
             },
@@ -842,31 +842,22 @@ private fun VoiceRow(
     state: ImmersiveReadingState,
     onClick: () -> Unit,
 ) {
+    val load = state.voices[providerId]
+    val name = when {
+        load?.loading == true -> stringResource(R.string.immersive_voice_loading)
+        voiceId != null -> voiceDisplayName(load, voiceId)
+        else -> stringResource(R.string.immersive_voice_unset)
+    }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = if (state.voices[providerId]?.loading == true) {
-                    stringResource(R.string.immersive_voice_loading)
-                } else {
-                    voiceId?.let { voiceDisplayName(state.voices[providerId], it) }
-                        ?: stringResource(R.string.immersive_voice_unset)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        TextButton(onClick = onClick) {
-            Text(stringResource(R.string.immersive_change_voice))
-        }
+        Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1155,30 +1146,19 @@ private fun SwitchProfileDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                state.settings.profiles.forEach { profile ->
-                    val selected = profile.id == state.settings.activeProfileId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(profile.id) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selected, onClick = { onSelect(profile.id) })
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(profile.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = profileSummary(profile),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (selected) {
-                            Text(
-                                text = stringResource(R.string.immersive_current_tag),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    state.settings.profiles.forEachIndexed { index, profile ->
+                        val selected = profile.id == state.settings.activeProfileId
+                        SegmentedListItem(
+                            selected = selected,
+                            onClick = { onSelect(profile.id) },
+                            shapes = ListItemDefaults.segmentedShapes(index, state.settings.profiles.size),
+                            supportingContent = { Text(profileSummary(profile)) },
+                            trailingContent = if (!selected) null else ({
+                                Icon(Icons.Rounded.Check, stringResource(R.string.immersive_current_tag))
+                            }),
+                        ) {
+                            Text(profile.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1526,132 +1506,20 @@ private fun VoicePickerDialog(
     onSelect: (String) -> Unit,
     onTogglePreview: (String, String) -> Unit,
 ) {
-    var search by remember { mutableStateOf("") }
     LaunchedEffect(target.providerId) { onLoadVoices(target.providerId) }
-    val voiceState = state.voices[target.providerId]
-    val filtered = remember(voiceState?.voices, search) {
-        val all = voiceState?.voices.orEmpty()
-        if (search.isBlank()) all else all.filter {
-            it.displayName.contains(search, ignoreCase = true) ||
-                it.voiceId.contains(search, ignoreCase = true)
-        }
-    }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.widthIn(max = 560.dp),
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(target.titleRes),
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = providerName(target.providerId),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    placeholder = { Text(stringResource(R.string.immersive_voice_search)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                when {
-                    voiceState == null || voiceState.loading -> {
-                        Text(stringResource(R.string.immersive_voice_loading))
-                    }
-                    voiceState.failed -> {
-                        Text(
-                            text = stringResource(R.string.immersive_voice_failed),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        TextButton(onClick = { onLoadVoices(target.providerId) }) {
-                            Text(stringResource(R.string.immersive_retry))
-                        }
-                    }
-                    filtered.isEmpty() -> {
-                        Text(stringResource(R.string.immersive_voice_empty))
-                    }
-                    else -> {
-                        LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
-                            items(filtered, key = { it.voiceId }) { voice ->
-                                VoicePickerRow(
-                                    voice = voice,
-                                    selected = voice.voiceId == target.currentVoiceId,
-                                    previewPlaying = state.voicePreviewPlayingId == voice.voiceId,
-                                    onClick = { onSelect(voice.voiceId) },
-                                    onPreview = {
-                                        onTogglePreview(target.providerId, voice.voiceId)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.immersive_voice_format_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.immersive_close))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoicePickerRow(
-    voice: VoiceInfo,
-    selected: Boolean,
-    previewPlaying: Boolean,
-    onClick: () -> Unit,
-    onPreview: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = voice.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            voice.group?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        IconButton(onClick = onPreview) {
-            Icon(
-                if (previewPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                contentDescription = stringResource(
-                    if (previewPlaying) R.string.immersive_voice_preview_stop
-                    else R.string.immersive_voice_preview
-                )
-            )
-        }
-    }
+    val catalog = state.voices[target.providerId]
+    CatalogVoicePicker(
+        title = stringResource(target.titleRes),
+        subtitle = providerName(target.providerId),
+        voices = catalog?.voices.orEmpty(),
+        selectedId = target.currentVoiceId,
+        loading = catalog == null || catalog.loading,
+        onRetry = if (catalog?.failed == true) ({ onLoadVoices(target.providerId) }) else null,
+        playingId = state.voicePreviewPlayingId,
+        onPreview = { onTogglePreview(target.providerId, it.voiceId) },
+        onSelect = { onSelect(it.voiceId) },
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

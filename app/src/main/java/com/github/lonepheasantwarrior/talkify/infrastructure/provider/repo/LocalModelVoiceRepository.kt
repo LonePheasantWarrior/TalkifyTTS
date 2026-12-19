@@ -38,7 +38,7 @@ class LocalModelVoiceRepository(
         return VoiceCatalog(voices.map { voice ->
             VoiceInfo(
                 voiceId = voice.voiceId,
-                displayName = "${voice.displayName} (${voice.language.uppercase()})",
+                displayName = voice.displayName,
                 sampleRate = modelInfo.sampleRate,
                 languages = VoiceLanguages.fromCatalog(
                     label = voice.language,

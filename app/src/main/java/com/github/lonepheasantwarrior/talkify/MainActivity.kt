@@ -29,6 +29,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.ScreenTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.recorder.UmamiRecorder
@@ -140,9 +141,11 @@ class MainActivity : ComponentActivity() {
                                         composable(ROUTE_IMMERSIVE_READING) {
                                             ImmersiveReadingScreen(
                                                 onBack = { navController.popBackStack() },
-                                                onOpenProviderSettings = {
+                                                onOpenProviderSettings = { profileProviderId ->
                                                     navController.popBackStack(ROUTE_MAIN, inclusive = false)
-                                                    mainViewModel.openConfigSheet()
+                                                    val id = profileProviderId ?: SharedPreferencesAppConfigRepository(this@MainActivity)
+                                                        .getSelectedProviderId()
+                                                    mainViewModel.openConfigSheet(TtsProviderRegistry.getProviderOrDefault(id).id)
                                                 },
                                             )
                                         }

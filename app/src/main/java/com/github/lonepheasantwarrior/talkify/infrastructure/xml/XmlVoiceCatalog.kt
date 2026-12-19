@@ -29,6 +29,7 @@ internal object XmlVoiceCatalog {
                 VoiceInfo(
                     voiceId = it.id,
                     displayName = it.displayName,
+                    scenario = it.scenario.ifBlank { null },
                     group = it.group,
                     sampleRate = VoiceSampleRateParser.parseMaxHz(it.sampleRate),
                     languages = VoiceLanguages.fromCatalog(
@@ -46,6 +47,7 @@ internal object XmlVoiceCatalog {
                 VoiceInfo(
                     voiceId = it.id,
                     displayName = it.displayName,
+                    scenario = it.scenario.ifBlank { null },
                     languages = VoiceLanguages.fromCatalog(
                         label = it.language,
                         tags = languageTagsFor(discoveryCodes),
@@ -67,6 +69,7 @@ internal object XmlVoiceCatalog {
             VoiceInfo(
                 voiceId = it.id,
                 displayName = it.displayName,
+                scenario = it.scenario.ifBlank { null },
                 languages = VoiceLanguages.fromCatalog(
                     label = it.language,
                     tags = labelLanguageTags(it.language),
@@ -92,7 +95,8 @@ internal fun labelLanguageTags(label: String): List<String> {
     val trimmed = label.trim()
     return when (trimmed) {
         "中文", "中文(普通话)", "中文（普通话）", "普通话" -> listOf("zh")
-        "英文" -> listOf("en")
+        "英文", "英语" -> listOf("en")
+        "中文(粤语)", "中文（粤语）" -> listOf("yue")
         "中英文" -> listOf("zh", "en")
         "粤语", "广东话" -> listOf("yue")
         "日语" -> listOf("ja")

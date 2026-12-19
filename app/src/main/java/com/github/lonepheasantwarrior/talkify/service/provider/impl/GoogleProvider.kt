@@ -4,17 +4,16 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.GoogleConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.TtsErrorCode
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.GoogleErrorParser
 import com.github.lonepheasantwarrior.talkify.service.provider.GoogleParamMapper
 import com.github.lonepheasantwarrior.talkify.service.provider.HttpStreamingTtsProvider
-import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListener
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
-import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -81,7 +80,7 @@ class GoogleProvider internal constructor(
 
     override fun getProviderId(): String = ProviderIds.Google.providerId
 
-    override fun getProviderName(): String = ProviderIds.Google.provider
+    override fun getProviderName(): String = ProviderIds.Google.displayName
 
     override fun getDefaultApiUrl(): String = GoogleInteractionsApi.DEFAULT_API_URL
 
@@ -112,7 +111,7 @@ class GoogleProvider internal constructor(
             return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
         }
         // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
-        validateCleartextEndpoint(config.apiUrl)?.let { return it }
+        validateHttpsEndpoint(config.apiUrl)?.let { return it }
         return ProxySettings.validationError(config)
     }
 
@@ -126,9 +125,6 @@ class GoogleProvider internal constructor(
         val voiceId = resolveVoiceId(googleConfig, params)
         val effectiveModel = googleConfig.modelId.ifBlank { getDefaultModelId() }
         val style = buildStyle(googleConfig.styleInstruction, params.speechRate)
-        if (style != null) {
-            logDebug("speech_metadata.style: $style")
-        }
 
         val endpoint = spec.buildEndpoint(googleConfig.apiUrl, effectiveModel)
         val requestBody = spec.buildRequestBody(
@@ -141,18 +137,13 @@ class GoogleProvider internal constructor(
 
         val body = requestBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-        val request = Request.Builder()
+        return Request.Builder()
             .url(endpoint)
             .post(body)
             .header("x-goog-api-key", googleConfig.apiKey)
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .build()
-
-        logDebug("HTTP Request URL: ${request.url}")
-        logDebug("HTTP Request Headers (masked for log): ${request.headers.toMaskedString()}")
-
-        return request
     }
 
     /**

@@ -72,7 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -84,25 +84,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.LocalModelRegistry
-import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.SearchableVoiceConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.TtsProviderRegistry
 import com.github.lonepheasantwarrior.talkify.domain.model.apiUrl
 import com.github.lonepheasantwarrior.talkify.domain.model.immersive.ImmersiveReadingStorageState
 import com.github.lonepheasantwarrior.talkify.domain.model.modelId
-import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.ProviderConfigRepository
+import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
+import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
+import com.github.lonepheasantwarrior.talkify.domain.repository.AppConfigRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
-import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.permission.PermissionChecker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.power.PowerOptimizationHelper
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.repo.SharedPreferencesAppConfigRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.TelemetryIds
-import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.AliyunBailianConfigRepository
-import com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo.AliyunBailianVoiceRepository
 import com.github.lonepheasantwarrior.talkify.service.TtsLogger
 import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderFactory
 import com.github.lonepheasantwarrior.talkify.ui.components.BatteryOptimizationDialog
@@ -126,7 +124,10 @@ import com.github.lonepheasantwarrior.talkify.ui.theme.fillContentWidth
 import com.github.lonepheasantwarrior.talkify.ui.theme.horizontalSafeArea
 import com.github.lonepheasantwarrior.talkify.ui.theme.sharedBrandBounds
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.MainViewModel
+import com.github.lonepheasantwarrior.talkify.ui.viewmodel.preview.PreviewVoiceOptions
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.startup.StartupState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -146,7 +147,7 @@ fun MainScreen(
 
     // --- 启动流程状态管理 ---
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
-    val isDefaultProvider by viewModel.isDefaultProvider.collectAsStateWithLifecycle()
+    val isDefaultEngine by viewModel.isDefaultEngine.collectAsStateWithLifecycle()
     val immersiveReadingStorageState by viewModel.immersiveReadingStorageState.collectAsStateWithLifecycle()
     val immersiveReadingEnabled = immersiveReadingStorageState?.let { state ->
         state.failure == null && state.settings.enabled && state.settings.activeProfile() != null
@@ -159,7 +160,7 @@ fun MainScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 when {
-                    startupState == StartupState.Completed -> viewModel.refreshDefaultProviderStatus()
+                    startupState == StartupState.Completed -> viewModel.refreshDefaultEngineStatus()
                     startupState is StartupState.NetworkBlocked -> viewModel.retryStartupCheck()
                 }
             }
@@ -187,18 +188,6 @@ fun MainScreen(
 
     // --- 现有业务逻辑 ---
 
-    // 根据当前供应商获取对应的声音仓储
-    fun getVoiceRepository(providerId: String): VoiceRepository {
-        return TtsProviderFactory.createVoiceRepository(providerId, context)
-            ?: AliyunBailianVoiceRepository(context)
-    }
-
-    // 根据当前供应商获取对应的配置仓储
-    fun getConfigRepository(providerId: String): ProviderConfigRepository {
-        return TtsProviderFactory.createConfigRepository(providerId, context)
-            ?: AliyunBailianConfigRepository(context)
-    }
-
     val appConfigRepository: AppConfigRepository = remember {
         SharedPreferencesAppConfigRepository(context)
     }
@@ -206,28 +195,19 @@ fun MainScreen(
     val availableProviders = TtsProviderRegistry.availableProviders
     val defaultProvider = TtsProviderRegistry.defaultProvider
 
-    var currentProvider by remember {
-        mutableStateOf(defaultProvider)
+    val initialProviderId = remember(appConfigRepository) { appConfigRepository.getSelectedProviderId() }
+    var currentProvider by remember(initialProviderId) {
+        mutableStateOf(TtsProviderRegistry.getProviderOrDefault(initialProviderId))
+    }
+    LaunchedEffect(initialProviderId) {
+        if (initialProviderId == null) appConfigRepository.saveSelectedProviderId(defaultProvider.id)
     }
 
-    // 配置版本号，用于在配置保存后触发供应商列表展示刷新
     var configVersion by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(appConfigRepository) {
-        val savedProviderId = appConfigRepository.getSelectedProviderId()
-        if (savedProviderId != null) {
-            TtsProviderRegistry.getProvider(savedProviderId)?.let { provider ->
-                currentProvider = provider
-            }
-        } else {
-            appConfigRepository.saveSelectedProviderId(defaultProvider.id)
-        }
-    }
-
-    // 语音预览状态观察
     val isPreviewPlaying by viewModel.isPreviewPlaying.collectAsStateWithLifecycle()
     val previewError by viewModel.previewErrorMessage.collectAsStateWithLifecycle()
-    val previewWaveform by viewModel.previewWaveform.collectAsStateWithLifecycle()
+    val previewWaveform = viewModel.previewWaveform.collectAsStateWithLifecycle()
     // 提示文案提升到 Composable 顶层获取（回调 lambda 内不可调用 stringResource）
     val emptyInputHint = stringResource(R.string.input_empty_hint)
     val providerNotConfiguredHint = stringResource(R.string.provider_not_configured_hint)
@@ -267,49 +247,24 @@ fun MainScreen(
         }
     }
 
-    val providerApi = remember(currentProvider.id) {
-        TtsProviderFactory.createProvider(currentProvider.id)
+    val currentResources = rememberProviderResources(currentProvider.id)
+    val (providerApi, configRepository, voiceRepository) = currentResources
+    val savedConfig = remember(currentProvider.id, configVersion) {
+        configRepository?.getConfig(currentProvider.id)
     }
 
-    // 该实例用于配置元数据和试听前置校验：切换供应商或离开组合时归还资源
-    DisposableEffect(providerApi) {
-        onDispose {
-            try {
-                providerApi?.release()
-            } catch (e: Exception) {
-                TtsLogger.w("MainScreen: provider release failed: ${e.javaClass.simpleName}")
-            }
-        }
-    }
+    var previewOptions by remember(currentProvider.id, configVersion) { mutableStateOf(PreviewVoiceOptions()) }
+    val customVoiceLabel = stringResource(R.string.voice_custom_display)
+    var selectedVoice by remember(currentProvider.id, configVersion) { mutableStateOf<VoiceInfo?>(null) }
+    var voicesLoading by remember(currentProvider.id, configVersion) { mutableStateOf(true) }
 
-    // 试听与配置面板共享仓储，按 providerId 记忆：MainScreen body 订阅了预览波形等高频状态
-    // （预览播放期约 30 次重组/秒），实参表达式直接内联会让每次重组都构造全新仓储
-    // 并重跑一遍构造期迁移扫描
-    val configRepository = remember(currentProvider.id) {
-        getConfigRepository(currentProvider.id)
-    }
-    val voiceRepository = remember(currentProvider.id) {
-        getVoiceRepository(currentProvider.id)
-    }
+    val resources = LocalResources.current
+    var inputText by rememberSaveable { mutableStateOf(resources.getStringArray(R.array.demo_texts).random()) }
+    val configProviderId by viewModel.configProviderId.collectAsStateWithLifecycle()
 
-    var savedConfig by remember(currentProvider.id) {
-        mutableStateOf(configRepository.getConfig(currentProvider.id))
-    }
-
-    var availableVoices by remember(currentProvider.id) { mutableStateOf<List<VoiceInfo>>(emptyList()) }
-    var selectedVoice by remember(currentProvider.id) { mutableStateOf<VoiceInfo?>(null) }
-    var voicesLoading by remember(currentProvider.id) { mutableStateOf(true) }
-
-    val sampleTexts = stringArrayResource(R.array.demo_texts)
-    val defaultInputText = remember(sampleTexts) {
-        sampleTexts.random()
-    }
-    var inputText by rememberSaveable { mutableStateOf(defaultInputText) }
-    val isConfigSheetOpen by viewModel.isConfigSheetOpen.collectAsStateWithLifecycle()
-
-    fun classifyVoice(id: String, privateIds: Boolean = savedConfig.hasPrivateVoiceIds) =
-        TelemetryIds.voice(id, isKnown = { candidate -> availableVoices.any { it.voiceId == candidate } },
-            forcedCustom = privateIds)
+    fun classifyVoice(id: String) =
+        TelemetryIds.voice(id, isKnown = previewOptions::isCatalogVoice,
+            forcedCustom = savedConfig?.hasPrivateVoiceIds ?: true)
 
     // 预览"播放"按钮点击埋点（含被拦截的分支，构成完整漏斗）；
     // 音色先经白名单分类，避免自定义声音 ID 原样外传
@@ -327,40 +282,44 @@ fun MainScreen(
     var pendingLocalModelConfig by remember { mutableStateOf<LocalModelConfig?>(null) }
 
     LaunchedEffect(currentProvider, configVersion) {
-        val freshConfig = configRepository.getConfig(currentProvider.id)
-        savedConfig = freshConfig
-        if (availableVoices.isEmpty()) voicesLoading = true
+        val freshConfig = savedConfig ?: return@LaunchedEffect
+        if (voiceRepository == null || providerApi == null) return@LaunchedEffect
         try {
             val voices = voiceRepository.voicesFor(currentProvider, freshConfig.modelId)
-            // 只筛选首页试听，保留完整目录供切换语言和沉浸式角色选声。
-            val preview = if (freshConfig is SearchableVoiceConfig) freshConfig.previewVoices(voices) else voices
-            availableVoices = preview
-            selectedVoice = preview.find { it.voiceId == freshConfig.voiceId } ?: preview.firstOrNull()
+            previewOptions = PreviewVoiceOptions(voices, freshConfig, providerApi.getEffectiveVoiceId(freshConfig), customVoiceLabel)
+            selectedVoice = previewOptions.initial
         } finally {
             voicesLoading = false
         }
     }
 
-    // 根据用户自定义模型 ID 计算当前供应商的展示信息（模型名称自适应）
-    val displayProvider = remember(savedConfig, currentProvider, configVersion) {
-        val effectiveModelId = savedConfig.modelId.ifBlank {
-            // 用户未自定义模型 ID 时，使用供应商默认模型 ID（若支持），否则保持原始展示
-            defaultModelIdOf(currentProvider.id).ifBlank { currentProvider.subtitle }
-        }
-        currentProvider.copy(subtitle = effectiveModelId)
+    // 展示副标题不参与供应商身份和路由；当前配置变更时只刷新本项。
+    val displayProvider = remember(savedConfig, currentProvider) {
+        currentProvider.copy(subtitle = savedConfig?.modelId.orEmpty().ifBlank { currentProvider.subtitle })
     }
-
-    // 供应商列表展示也自适应各供应商的自定义模型 ID
-    val displayProviders = remember(availableProviders, configVersion) {
-        availableProviders.map { provider ->
-            val config = getConfigRepository(provider.id).getConfig(provider.id)
-            val effectiveModelId = config.modelId.ifBlank {
-                defaultModelIdOf(provider.id).ifBlank { provider.subtitle }
+    // 仅首次展开时在后台读取其他供应商的模型名，避免启动和每次保存都遍历所有仓储。
+    var loadModelNames by remember { mutableStateOf(false) }
+    var modelNames by remember { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(loadModelNames) {
+        if (!loadModelNames) return@LaunchedEffect
+        val names = withContext(Dispatchers.IO) {
+            availableProviders.associate { provider ->
+                val repo = TtsProviderFactory.createConfigRepository(provider.id, context)
+                provider.id to repo?.getConfig(provider.id)?.modelId.orEmpty()
             }
-            provider.copy(subtitle = effectiveModelId)
+        }
+        // 读取期间可能已保存配置，新值优先。
+        modelNames = names + modelNames
+    }
+    val displayProviders = remember(modelNames, displayProvider) {
+        availableProviders.map { provider ->
+            if (provider.id == displayProvider.id) displayProvider
+            else provider.copy(subtitle = modelNames[provider.id].orEmpty().ifBlank { provider.subtitle })
         }
     }
 
+    val unavailableHint = stringResource(R.string.provider_unavailable)
+    val providerReady = providerApi != null && savedConfig != null && voiceRepository != null
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         bottomBar = {
@@ -384,7 +343,10 @@ fun MainScreen(
                     },
                 )
                 FloatingActionButton(
-                    onClick = { viewModel.openConfigSheet() },
+                    onClick = {
+                        if (providerReady) viewModel.openConfigSheet(currentProvider.id)
+                        else messenger.show(unavailableHint, FeedbackTone.ERROR)
+                    },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
@@ -495,10 +457,9 @@ fun MainScreen(
             ) {
                 // 经领域仓储读取，键名收敛在仓储实现内（与 MainActivity 的写入对称）
                 val aboutPageOpenedBefore = remember { appConfigRepository.hasOpenedAboutPage() }
-                var aboutHintDismissed by remember { mutableStateOf(false) }
 
                 AnimatedVisibility(
-                    visible = !aboutPageOpenedBefore && !aboutHintDismissed && startupState == StartupState.Completed,
+                    visible = !aboutPageOpenedBefore && startupState == StartupState.Completed,
                     enter = expandVertically(
                         expandFrom = Alignment.Top,
                         animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
@@ -509,12 +470,12 @@ fun MainScreen(
                     ) + fadeOut(TalkifyMotion.effectsDefault)
                 ) {
                     AboutPageHintBanner(
-                        onClick = { aboutHintDismissed = true }
+                        onClick = onAboutClick
                     )
                 }
 
                 AnimatedVisibility(
-                    visible = !isDefaultProvider && startupState == StartupState.Completed,
+                    visible = !isDefaultEngine && startupState == StartupState.Completed,
                     enter = expandVertically(
                         expandFrom = Alignment.Top,
                         animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
@@ -524,7 +485,7 @@ fun MainScreen(
                         animationSpec = TalkifyMotion.spatialDefaultOf(IntSize.VisibilityThreshold)
                     ) + fadeOut(TalkifyMotion.effectsDefault)
                 ) {
-                     DefaultProviderBanner(
+                     DefaultEngineBanner(
                          onClick = {
                              AppActionTracker.settingsJump(
                                  AppActionTracker.TARGET_TTS,
@@ -593,11 +554,12 @@ fun MainScreen(
                             ProviderSelector(
                                 currentProvider = displayProvider,
                                 availableProviders = displayProviders,
+                                onOpen = { loadModelNames = true },
                                 onProviderSelected = { provider ->
                                     if (provider.id != currentProvider.id) {
                                         val wasImmersiveReadingEnabled = immersiveReadingEnabled
                                         AppActionTracker.providerSwitched(currentProvider.id, provider.id)
-                                        currentProvider = provider
+                                        currentProvider = TtsProviderRegistry.getProviderOrDefault(provider.id)
                                         appConfigRepository.saveSelectedProviderId(provider.id)
                                         // 切换供应商后退出沉浸式朗读，新供应商立即接管系统朗读
                                         viewModel.onProviderSwitched()
@@ -609,15 +571,19 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
+                            if (!providerReady) {
+                                Text(unavailableHint, color = MaterialTheme.colorScheme.error)
+                                return@Column
+                            }
                             VoicePreview(
                                 inputText = inputText,
                                 onInputTextChange = { inputText = it },
-                                availableVoices = availableVoices,
+                                availableVoices = previewOptions.voices,
                                 voicesLoading = voicesLoading,
                                 selectedVoice = selectedVoice,
                                 languageLabel = (savedConfig as? SearchableVoiceConfig)?.voiceLanguage?.filterLabel(),
                                 onBrowseVoices = if (voiceRepository is SearchableVoiceRepository) {
-                                    viewModel::openConfigSheet
+                                    { viewModel.openConfigSheet(currentProvider.id) }
                                 } else null,
                                 onVoiceSelected = { voice ->
                                     AppActionTracker.previewVoiceSelected(
@@ -627,7 +593,7 @@ fun MainScreen(
                                     selectedVoice = voice
                                 },
                                 isPlaying = isPreviewPlaying,
-                                waveform = previewWaveform,
+                                waveform = { previewWaveform.value },
                                 onPlayClick = {
                                     if (inputText.isBlank()) {
                                         trackPlayClick(AppActionTracker.OUTCOME_EMPTY_TEXT)
@@ -638,8 +604,8 @@ fun MainScreen(
                                     // 首页音色列表是试听视图：选中音色作为请求级覆盖传入，
                                     // 不复制/改写持久配置；合成入口仍以 isConfigured(savedConfig) 预检。
                                     val config = savedConfig
-                                    val voiceId = selectedVoice?.voiceId ?: config.voiceId
-                                    val isConfigured = providerApi?.isConfigured(config) == true
+                                    val voiceId = previewOptions.overrideFor(selectedVoice)
+                                    val isConfigured = providerApi.isConfigured(config)
                                     if (!isConfigured) {
                                         // 本地模型：已选择模型但未下载 → 弹出下载确认对话框
                                         if (config is LocalModelConfig && config.modelId.isNotBlank()) {
@@ -651,8 +617,9 @@ fun MainScreen(
                                             pendingLocalModelConfig = config
                                         } else {
                                             trackPlayClick(AppActionTracker.OUTCOME_NOT_CONFIGURED)
-                                            messenger.show(providerNotConfiguredHint, FeedbackTone.ERROR)
-                                            viewModel.openConfigSheet()
+                                            val reason = providerApi.validateConfig(config) ?: providerNotConfiguredHint
+                                            messenger.show(reason, FeedbackTone.ERROR)
+                                            viewModel.openConfigSheet(currentProvider.id)
                                         }
                                         return@VoicePreview
                                     }
@@ -689,33 +656,46 @@ fun MainScreen(
         }
     }
 
-    ConfigBottomSheet(
-        provider = providerApi,
-        onConfigSaved = {
-            val freshConfig = configRepository.getConfig(currentProvider.id)
-            AppActionTracker.configSaved(
-                currentProvider.id,
-                isLocalModel = freshConfig is LocalModelConfig,
-                hasCustomApiUrl = freshConfig.apiUrl.isNotBlank() && freshConfig !is LocalModelConfig,
-                hasCustomModelId = freshConfig.modelId.isNotBlank() && freshConfig !is LocalModelConfig,
-                voiceId = classifyVoice(freshConfig.voiceId, freshConfig.hasPrivateVoiceIds)
-            )
-            savedConfig = freshConfig
-            configVersion++
-        },
-        isOpen = isConfigSheetOpen,
-        onDismiss = { viewModel.closeConfigSheet() },
-        downloadProgress = downloadProgress,
-        currentProvider = currentProvider,
-        configRepository = configRepository,
-        voiceRepository = voiceRepository,
-        onDownloadRequested = { modelId ->
-            val conflict = viewModel.startModelDownload(modelId)
-            if (conflict != null) {
-                messenger.show(conflict, FeedbackTone.ERROR)
+    configProviderId?.let { id ->
+        androidx.compose.runtime.key(id) {
+            val target = TtsProviderRegistry.getProvider(id)
+            val (api, configs, voices) = if (id == currentProvider.id) currentResources else rememberProviderResources(id)
+            if (target == null || api == null || configs == null || voices == null) {
+                LaunchedEffect(id) {
+                    viewModel.closeConfigSheet()
+                    messenger.show(unavailableHint, FeedbackTone.ERROR)
+                }
+            } else {
+                ConfigBottomSheet(
+                    provider = api,
+                    currentProvider = target,
+                    configRepository = configs,
+                    voiceRepository = voices,
+                    downloadProgress = downloadProgress,
+                    onDismiss = viewModel::closeConfigSheet,
+                    onConfigSaved = {
+                        val config = configs.getConfig(id)
+                        AppActionTracker.configSaved(
+                            id,
+                            isLocalModel = config is LocalModelConfig,
+                            hasCustomApiUrl = config.apiUrl.isNotBlank() && config !is LocalModelConfig,
+                            hasCustomModelId = config.modelId.isNotBlank() && config !is LocalModelConfig,
+                            voiceId = TelemetryIds.voice(
+                                api.getEffectiveVoiceId(config),
+                                api.discoveryFor(config)::isVoiceIdCorrect,
+                                forcedCustom = config.hasPrivateVoiceIds,
+                            ),
+                        )
+                        modelNames = modelNames + (id to config.modelId)
+                        if (id == currentProvider.id) configVersion++
+                    },
+                    onDownloadRequested = { modelId ->
+                        viewModel.startModelDownload(modelId)?.let { messenger.show(it, FeedbackTone.ERROR) }
+                    },
+                )
             }
         }
-    )
+    }
 
     // --- 本地模型下载确认对话框 ---
     val pendingConfig = pendingLocalModelConfig
@@ -851,7 +831,7 @@ fun MainScreen(
 }
 
 @Composable
-fun DefaultProviderBanner(
+fun DefaultEngineBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -882,13 +862,13 @@ fun DefaultProviderBanner(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = stringResource(R.string.default_provider_banner_title),
+                    text = stringResource(R.string.default_engine_banner_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.default_provider_banner_content),
+                    text = stringResource(R.string.default_engine_banner_content),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
                 )
@@ -944,10 +924,6 @@ fun AboutPageHintBanner(
     }
 }
 
-/** 供应商默认模型 ID 直接取自静态元数据，不为展示创建临时 Provider 实例 */
-private fun defaultModelIdOf(providerId: String): String =
-    ProviderIds.entries.firstOrNull { it.providerId == providerId }?.defaultModelId.orEmpty()
-
 /**
  * 首页底栏沉浸式朗读入口。
  *
@@ -1001,4 +977,33 @@ private fun rememberBreathingFraction(active: Boolean): Float {
         label = "immersive_fab_breath_fraction",
     )
     return fraction
+}
+
+/** 首页与配置抽屉共享当前供应商；编辑其他方案时单独持有，离开组合即释放。 */
+private data class ProviderResources(
+    val api: TtsProviderApi?,
+    val configs: ProviderConfigRepository?,
+    val voices: VoiceRepository?,
+)
+
+@Composable
+private fun rememberProviderResources(id: String): ProviderResources {
+    val context = LocalContext.current
+    val resources = remember(id, context) {
+        ProviderResources(
+            TtsProviderFactory.createProvider(id),
+            TtsProviderFactory.createConfigRepository(id, context),
+            TtsProviderFactory.createVoiceRepository(id, context),
+        )
+    }
+    DisposableEffect(resources) {
+        onDispose {
+            try {
+                resources.api?.release()
+            } catch (e: Exception) {
+                TtsLogger.w("MainScreen: provider release failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+    return resources
 }

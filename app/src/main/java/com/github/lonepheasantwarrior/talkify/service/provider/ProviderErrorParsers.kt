@@ -22,7 +22,10 @@ internal object VolcengineErrorParser {
             val json = JSONObject(errorBody)
             val errorObject = json.optJSONObject("error")
                 ?: return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_SYNTHESIS_FAILED)
-            val message = errorObject.optString("message", "")
+            val message = (errorObject.opt("message") as? String).orEmpty()
+            if (message.contains("requested resource not granted", ignoreCase = true)) {
+                return "火山引擎资源未授权：请检查当前 API Key 是否已开通豆包语音合成 3.0"
+            }
             if (message.isNotBlank()) return message
 
             val code = errorObject.optString("code", "")

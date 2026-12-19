@@ -18,8 +18,7 @@ import androidx.compose.ui.geometry.Rect
 /**
  * Talkify Expressive 动效规格。
  *
- * material3 1.4.0 的 MotionScheme 为 internal API，此处按官方 ExpressiveMotionTokens
- * 参数自建同款弹簧：位置/尺寸/旋转类用 spatial，颜色/透明度/数值类用 effects。
+ * 标准组件使用 MaterialExpressiveTheme 的动效；自定义转场区分空间变化与颜色、透明度。
  */
 object TalkifyMotion {
     val spatialDefault: SpringSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 380f)

@@ -60,21 +60,25 @@ class PcmFrameAssemblerTest {
 
     @Test
     fun `concatenated output equals original stream minus incomplete trailing frame`() {
-        val frameSize = 2
-        val original = ByteArray(10_000) { ((it * 31) % 251).toByte() }
-        val assembler = PcmFrameAssembler(frameSize)
-        val output = ByteArrayOutputStream()
-        val random = Random(20261021)
-
-        var offset = 0
-        while (offset < original.size) {
-            val size = minOf(original.size - offset, random.nextInt(1, 38))
-            output.write(assembler.feed(original.copyOfRange(offset, offset + size)))
-            offset += size
+        val original = ByteArray(10_003) { ((it * 31) % 251).toByte() }
+        for (frameSize in listOf(1, 2, 4, 8)) {
+            val assembler = PcmFrameAssembler(frameSize)
+            val output = ByteArrayOutputStream()
+            val random = Random(20261021)
+            var offset = 0
+            while (offset < original.size) {
+                val size = minOf(original.size - offset, random.nextInt(1, 38))
+                val packet = original.copyOfRange(offset, offset + size)
+                val aligned = assembler.feed(packet)
+                assertEquals(0, aligned.size % frameSize)
+                output.write(aligned)
+                packet.fill(0) // 上游可在回调结束后复用缓冲区，尾字节必须由对齐器持有。
+                offset += size
+            }
+            val expectedSize = original.size - original.size % frameSize
+            assertArrayEquals(original.copyOf(expectedSize), output.toByteArray())
+            assertEquals(expectedSize != original.size, assembler.hasPendingBytes)
         }
-
-        val expectedSize = original.size - original.size % frameSize
-        assertArrayEquals(original.copyOf(expectedSize), output.toByteArray())
     }
 
     @Test

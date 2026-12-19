@@ -16,9 +16,9 @@ internal class PcmFrameAssembler(private val frameSizeBytes: Int) {
         require(frameSizeBytes > 0) { "frameSizeBytes must be > 0" }
     }
 
-    /** 尚未凑满一帧的尾字节；null 表示无余量 */
-    private var carry: ByteArray? = null
-    val hasPendingBytes: Boolean get() = carry != null
+    private val tail = ByteArray(frameSizeBytes - 1)
+    private var pending = 0
+    val hasPendingBytes: Boolean get() = pending != 0
 
     /**
      * 输入一段任意长度的 PCM 字节，返回其中可安全按帧消费的完整前缀。
@@ -26,15 +26,22 @@ internal class PcmFrameAssembler(private val frameSizeBytes: Int) {
      */
     fun feed(data: ByteArray): ByteArray {
         if (data.isEmpty()) return data
-        val pending = carry
-        val combined = if (pending == null) data else pending + data
-        val usable = combined.size - combined.size % frameSizeBytes
-        carry = if (usable == combined.size) null else combined.copyOfRange(usable, combined.size)
-        return when {
-            usable == combined.size -> combined
-            usable == 0 -> EMPTY
-            else -> combined.copyOf(usable)
+        val total = pending + data.size
+        val remainder = total % frameSizeBytes
+        if (pending == 0 && remainder == 0) return data
+        if (total < frameSizeBytes) {
+            data.copyInto(tail, destinationOffset = pending)
+            pending = total
+            return EMPTY
         }
+
+        // 先拼入上次的尾字节，再直接复制有效前缀；避免先拼接整包再裁掉帧尾。
+        val output = ByteArray(total - remainder)
+        tail.copyInto(output, endIndex = pending)
+        data.copyInto(output, destinationOffset = pending, endIndex = data.size - remainder)
+        if (remainder != 0) data.copyInto(tail, startIndex = data.size - remainder)
+        pending = remainder
+        return output
     }
 
     private companion object {

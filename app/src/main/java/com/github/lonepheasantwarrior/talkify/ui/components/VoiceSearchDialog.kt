@@ -1,6 +1,5 @@
 package com.github.lonepheasantwarrior.talkify.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -57,7 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,13 +65,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
+import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceLookupException
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
-import com.github.lonepheasantwarrior.talkify.service.provider.ProxySettings
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -170,31 +169,21 @@ private fun VoiceSearchDialogContent(
     }
     var language by remember { mutableStateOf(initialLanguage) }
     val trimmedQuery = query.trim()
-    // 输入停顿后再发请求；保留旧结果直至新结果返回，避免逐字清空列表造成闪烁。
-    var debouncedQuery by remember { mutableStateOf("") }
-    LaunchedEffect(query, source == VoiceSource.RECENT) {
-        val target = query.trim()
-        if (target.isEmpty() || source == VoiceSource.RECENT) {
-            debouncedQuery = target
-        } else {
-            delay(350)
-            debouncedQuery = target
-        }
-    }
-    val cursors = remember(debouncedQuery, source, language) { mutableStateListOf<String>() }
+    val cursors = remember(repository, apiKey, proxy, trimmedQuery, source, language) { mutableStateListOf<String>() }
     val page = cursors.size + 1
-    var retry by remember(debouncedQuery, source, language, page) { mutableIntStateOf(0) }
+    var retry by remember(trimmedQuery, source, language, page) { mutableIntStateOf(0) }
+    var lastSearch by remember { mutableStateOf("") }
     var ui by remember { mutableStateOf(VoiceSearchUiState()) }
     var revision by remember { mutableIntStateOf(0) }
     val usingProxy = ProxySettings.isEnabled(proxy.proxyProtocol) && proxyError == null
 
-    LaunchedEffect(apiKey, proxy, debouncedQuery, source, language, page, retry) {
+    LaunchedEffect(repository, apiKey, proxy, proxyError, trimmedQuery, source, language, page, retry, recentVoices) {
         if (source == VoiceSource.RECENT) {
-            val id = repository.exactVoiceId(debouncedQuery)
+            val id = repository.exactVoiceId(trimmedQuery)
             val filtered = recentVoices.filter {
                 if (id != null) it.voiceId == id
-                else language.matches(it) && (it.displayName.contains(debouncedQuery, ignoreCase = true) ||
-                    it.voiceId.contains(debouncedQuery, ignoreCase = true))
+                else language.matches(it) && (it.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                    it.voiceId.contains(trimmedQuery, ignoreCase = true))
             }
             ui = VoiceSearchUiState(voices = filtered, loading = false, loaded = true)
             revision++
@@ -204,13 +193,14 @@ private fun VoiceSearchDialogContent(
             ui = VoiceSearchUiState(loading = false, loaded = true)
             return@LaunchedEffect
         }
-        // 输入尚未完成防抖时（如同时切换语言），不发旧查询请求，等 debouncedQuery 更新。
-        if (query.trim() != debouncedQuery) return@LaunchedEffect
-        ui = ui.copy(loading = true, errorRes = null)
+        // 输入变化立即取消旧请求；在同一个 effect 中防抖，避免切换筛选后删回原词时漏查。
+        ui = ui.copy(loading = true, errorRes = null, nextCursor = null)
         try {
+            if (trimmedQuery.isNotEmpty() && trimmedQuery != lastSearch) delay(350)
+            lastSearch = trimmedQuery
             val result: VoicePage = repository.search(
                 key = apiKey,
-                query = debouncedQuery,
+                query = trimmedQuery,
                 source = source,
                 cursor = cursors.lastOrNull(),
                 proxy = proxy,
@@ -268,7 +258,7 @@ private fun VoiceSearchDialogContent(
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = if (query.isEmpty()) null else ({
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, stringResource(R.string.online_voice_clear_search))
+                            Icon(Icons.Rounded.Close, stringResource(R.string.clear_voice_search))
                         }
                     }),
                     shape = CircleShape,
@@ -394,12 +384,13 @@ private fun VoiceSearchDialogContent(
                             }
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize().selectableGroup(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp),
                             ) {
-                                items(ui.voices, key = { "voice:" + it.voiceId }) { voice ->
-                                    VoiceCard(voice, voice.voiceId == selected?.voiceId) {
+                                itemsIndexed(ui.voices, key = { _, voice -> voice.voiceId }) { index, voice ->
+                                    VoiceListItem(voice, index, ui.voices.size, voice.voiceId == selected?.voiceId,
+                                        enabled = !ui.loading, showId = true) {
                                         // 精确 ID 直达详情，即使与当前筛选不符也能选中。
                                         val effective = if (language.matches(voice)) language else VoiceLanguage.ALL
                                         onSelect(
@@ -410,36 +401,35 @@ private fun VoiceSearchDialogContent(
                                         onDismiss()
                                     }
                                 }
-                                if (page > 1 || ui.nextCursor != null) {
-                                    item(key = "pagination") {
-                                        val next = ui.nextCursor?.takeUnless { it in cursors }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            TextButton(
-                                                enabled = !ui.loading && page > 1,
-                                                onClick = { cursors.removeLastOrNull() },
-                                            ) {
-                                                Text(stringResource(R.string.online_voice_prev))
-                                            }
-                                            Text(
-                                                stringResource(R.string.online_voice_page, page),
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                            TextButton(
-                                                enabled = !ui.loading && next != null,
-                                                onClick = {
-                                                    if (next != null && cursors.size == page - 1) cursors.add(next)
-                                                },
-                                            ) {
-                                                Text(stringResource(R.string.online_voice_next))
-                                            }
-                                        }
-                                    }
-                                }
                             }
+                        }
+                    }
+                }
+                // 客户端过滤后可能整页为空；失败页也必须能返回上一页。
+                if (page > 1 || ui.nextCursor != null) {
+                    val next = ui.nextCursor?.takeUnless { it in cursors }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            enabled = !ui.loading && page > 1,
+                            onClick = { cursors.removeLastOrNull() },
+                        ) {
+                            Text(stringResource(R.string.online_voice_prev))
+                        }
+                        Text(
+                            stringResource(R.string.online_voice_page, page),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        TextButton(
+                            enabled = !ui.loading && next != null,
+                            onClick = {
+                                if (next != null && cursors.size == page - 1) cursors.add(next)
+                            },
+                        ) {
+                            Text(stringResource(R.string.online_voice_next))
                         }
                     }
                 }
@@ -517,70 +507,4 @@ private fun LanguageChips(selected: VoiceLanguage, onSelect: (VoiceLanguage) -> 
 internal fun VoiceLanguage.filterLabel(): String = when (this) {
     VoiceLanguage.ALL -> stringResource(R.string.online_voice_all_languages)
     else -> remember(this) { Locale.forLanguageTag(tag).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE) }
-}
-
-@Composable
-private fun VoiceCard(voice: VoiceInfo, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val title = voice.displayName.ifBlank { voice.voiceId }
-    val initial = remember(title) {
-        if (title.isEmpty()) "?" else title.substring(0, title.offsetByCodePoints(0, 1))
-    }
-    val languages = remember(voice.languages.tags) {
-        voice.languages.tags.joinToString(" · ") { tag ->
-            Locale.forLanguageTag(tag.replace('_', '-')).getDisplayName(Locale.SIMPLIFIED_CHINESE).ifBlank { tag }
-        }
-    }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) colors.primaryContainer else colors.surfaceContainerLowest,
-        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
-    ) {
-        Row(
-            Modifier.fillMaxWidth()
-                .selectable(selected, role = Role.RadioButton, onClick = onClick)
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val (background, foreground) = when (voice.voiceId.hashCode().and(3)) {
-                0 -> colors.tertiaryContainer to colors.onTertiaryContainer
-                1 -> colors.secondaryContainer to colors.onSecondaryContainer
-                else -> colors.primaryContainer to colors.onPrimaryContainer
-            }
-            Box(Modifier.size(44.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
-                if (selected) {
-                    Icon(Icons.Rounded.Check, null, tint = foreground)
-                } else {
-                    Text(
-                        initial,
-                        color = foreground,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    languages.ifEmpty { stringResource(R.string.online_voice_unknown_language) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                "…" + voice.voiceId.takeLast(5),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.outline,
-                maxLines = 1,
-            )
-        }
-    }
 }

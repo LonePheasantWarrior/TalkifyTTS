@@ -129,7 +129,7 @@ class AliyunBailianProvider internal constructor(
 
     override fun getProviderId(): String = ProviderIds.AliyunBailian.providerId
 
-    override fun getProviderName(): String = ProviderIds.AliyunBailian.provider
+    override fun getProviderName(): String = ProviderIds.AliyunBailian.displayName
 
     override fun getDefaultApiUrl(): String = DEFAULT_API_URL
 

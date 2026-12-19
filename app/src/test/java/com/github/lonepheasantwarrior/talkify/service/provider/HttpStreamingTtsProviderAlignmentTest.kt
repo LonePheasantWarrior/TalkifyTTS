@@ -3,6 +3,8 @@ package com.github.lonepheasantwarrior.talkify.service.provider
 import android.media.AudioFormat
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import kotlinx.coroutines.Dispatchers
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -26,6 +28,44 @@ import java.util.concurrent.atomic.AtomicInteger
  * 而不是仅验证 [PcmFrameAssembler] 自身的拼接逻辑。
  */
 class HttpStreamingTtsProviderAlignmentTest {
+
+    @Test
+    fun `failed first chunk interrupts a blocked prefetch before reporting fallback error`() {
+        val fetching = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .eventListener(object : EventListener() {
+                override fun canceled(call: Call) {
+                    if (call.request().header("X-Test-Chunk") == "second") {
+                        cancelled.countDown()
+                        unblock.countDown()
+                    }
+                }
+            })
+            .addInterceptor { chain ->
+                if (chain.request().header("X-Test-Chunk") == "second") {
+                    fetching.countDown()
+                    unblock.await(10, TimeUnit.SECONDS)
+                } else {
+                    check(fetching.await(3, TimeUnit.SECONDS))
+                }
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(byteArrayOf().toResponseBody()).build()
+            }.build()
+        val provider = AlignmentTestProvider(readBufferSize = 3, client = client)
+        val listener = CollectingListener()
+        try {
+            provider.synthesize("测试测试", SynthesisParams(), TestConfig(), listener)
+            assertTrue("blocked prefetch was not cancelled", cancelled.await(5, TimeUnit.SECONDS))
+            assertTrue(listener.completion.await(5, TimeUnit.SECONDS))
+            assertEquals(1, listener.errors.size)
+            assertTrue(listener.audio.isEmpty())
+        } finally {
+            unblock.countDown()
+            provider.release()
+        }
+    }
 
     @Test
     fun `empty readable response cannot silently skip a chunk`() {
@@ -98,6 +138,7 @@ class HttpStreamingTtsProviderAlignmentTest {
             assertTrue(listener.completion.await(5, TimeUnit.SECONDS))
             assertTrue(listener.errors.isEmpty())
             assertTrue(listener.audio.isNotEmpty())
+            assertEquals(1, provider.requests.get())
         } finally {
             provider.release()
         }
@@ -148,11 +189,13 @@ class HttpStreamingTtsProviderAlignmentTest {
         private val readBufferSize: Int,
         private val emptySecond: Boolean = false,
         private val failExplicitly: Boolean = false,
+        private val client: OkHttpClient? = null,
     ) : HttpStreamingTtsProvider(callbackDispatcher = Dispatchers.Unconfined) {
 
         val baseClient get() = super.httpClientFor(TestConfig())
 
         val errorsSent = CountDownLatch(1)
+        val requests = AtomicInteger()
         override val chunkMaxLength: Int = 3
 
         override fun getProviderId(): String = "alignment-test"
@@ -207,8 +250,9 @@ class HttpStreamingTtsProviderAlignmentTest {
         override fun mapHttpError(errorBody: String): String = errorBody
 
         override fun httpClientFor(config: BaseProviderConfig): OkHttpClient =
-            OkHttpClient.Builder()
+            client ?: OkHttpClient.Builder()
                 .addInterceptor { chain ->
+                    requests.incrementAndGet()
                     val payload = if (chain.request().header(CHUNK_HEADER) == FIRST_CHUNK) {
                         byteArrayOf(0, 1, 2, 3, 4)
                     } else if (emptySecond) {

@@ -75,5 +75,8 @@ class PreviewPlaybackController {
         previewPlayer?.release()
         previewPlayer = null
         currentPreviewProviderId = null
+        _isPreviewPlaying.value = false
+        _previewWaveform.value = emptyWaveform
+        _previewErrorMessage.value = null
     }
 }

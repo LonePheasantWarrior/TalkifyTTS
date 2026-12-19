@@ -164,13 +164,13 @@ class TencentCloudProvider internal constructor(
 
     override fun getProviderId(): String = ProviderIds.TencentCloud.providerId
 
-    override fun getProviderName(): String = ProviderIds.TencentCloud.provider
+    override fun getProviderName(): String = ProviderIds.TencentCloud.displayName
 
     /**
      * 流式文本合成接口没有可自定义的 model 字段（音色 ID 决定合成模型），
      * 返回空字符串让配置界面隐藏"模型 ID"项，避免暴露无效配置。
      */
-    override fun getDefaultModelId(): String = ""
+    override fun getDefaultModelId(): String = ProviderIds.TencentCloud.defaultModelId
 
     @Synchronized
     override fun synthesize(

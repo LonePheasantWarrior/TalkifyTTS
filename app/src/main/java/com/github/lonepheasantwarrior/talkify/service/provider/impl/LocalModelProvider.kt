@@ -175,7 +175,7 @@ class LocalModelProvider : AbstractTtsProvider() {
     // ==================== 供应商身份 ====================
 
     override fun getProviderId(): String = ProviderIds.LocalModel.providerId
-    override fun getProviderName(): String = ProviderIds.LocalModel.provider
+    override fun getProviderName(): String = ProviderIds.LocalModel.displayName
     override fun getDefaultModelId(): String = ProviderIds.LocalModel.defaultModelId
     override fun getDefaultApiUrl(): String = ""  // 不使用 API 地址
     override fun getKnownModelIds(): Set<String> = LocalModelRegistry.ALL_MODELS.map { it.id }.toSet()

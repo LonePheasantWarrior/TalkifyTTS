@@ -508,7 +508,8 @@ class TalkifyTtsService : TextToSpeechService() {
             }
             if (!providerInstance.isConfigured(config)) {
                 attempt.markError("not_configured", TtsTelemetryTracker.STAGE_PREPARATION)
-                notifyOnce("not_configured", getString(R.string.tts_error_config_not_ready))
+                val reason = providerInstance.validateConfig(config)
+                notifyOnce("not_configured", reason ?: getString(R.string.tts_error_config_not_ready))
                 blockedByConfiguration = true
                 return
             }

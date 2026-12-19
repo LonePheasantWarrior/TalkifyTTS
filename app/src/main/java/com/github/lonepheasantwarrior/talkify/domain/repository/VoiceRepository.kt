@@ -13,6 +13,7 @@ import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
  * @param group 声音分组，用于 UI 分组显示（可选）
  * @param sampleRate 声音支持的采样率（Hz，可选），用于供应商动态选择音频配置
  * @param languages 语言元数据（展示标签/筛选标签/系统发现代码，语义见 [VoiceLanguages]）
+ * @param scenario 目录提供的场景或声音特点，仅供展示和检索
  * @param supportedModelIds 目录声明的可用模型 ID；空集合表示目录未对该音色施加模型限制
  */
 data class VoiceInfo(
@@ -22,6 +23,7 @@ data class VoiceInfo(
     val sampleRate: Int? = null,
     val languages: VoiceLanguages = VoiceLanguages.NONE,
     val supportedModelIds: Set<String> = emptySet(),
+    val scenario: String? = null,
 ) {
     fun supportsLanguageTag(tag: String): Boolean = languages.supports(tag)
 

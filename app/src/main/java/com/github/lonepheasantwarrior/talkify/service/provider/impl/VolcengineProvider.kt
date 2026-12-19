@@ -16,10 +16,8 @@ import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityRe
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.baseLanguageTag
 import com.github.lonepheasantwarrior.talkify.service.provider.isCantoneseTag
-import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -80,7 +78,7 @@ class VolcengineProvider internal constructor(
 
     override fun getProviderId(): String = ProviderIds.Volcengine.providerId
 
-    override fun getProviderName(): String = ProviderIds.Volcengine.provider
+    override fun getProviderName(): String = ProviderIds.Volcengine.displayName
 
     override fun getDefaultApiUrl(): String = DEFAULT_API_URL
 
@@ -112,11 +110,7 @@ class VolcengineProvider internal constructor(
         if (config.apiKey.isBlank()) {
             return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
         }
-        // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
-        validateCleartextEndpoint(config.apiUrl)?.let { return it }
-        val endpoint = VolcengineRequestBuilder.buildEndpoint(config.apiUrl, fallbackVoiceId)
-        if (endpoint.toHttpUrlOrNull()?.isHttps != true) return "接口地址无效：请使用 HTTPS 地址"
-        return null
+        return validateHttpsEndpoint(VolcengineRequestBuilder.buildEndpoint(config.apiUrl, fallbackVoiceId))
     }
 
     override fun buildHttpRequest(
@@ -141,18 +135,13 @@ class VolcengineProvider internal constructor(
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val body = requestBody.toString().toRequestBody(mediaType)
 
-        val request = Request.Builder()
+        return Request.Builder()
             .url(endpoint)
             .post(body)
             .header("X-Api-Key", volcConfig.apiKey)
             .header("Content-Type", "application/json")
             .header("X-Request-Id", UUID.randomUUID().toString())
             .build()
-
-        logDebug("HTTP Request host: ${request.url.host}")
-        logDebug("HTTP Request Headers (masked for log): ${request.headers.toMaskedString()}")
-
-        return request
     }
 
     /**

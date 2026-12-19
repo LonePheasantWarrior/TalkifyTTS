@@ -14,7 +14,6 @@ import com.github.lonepheasantwarrior.talkify.service.provider.TtsSynthesisListe
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
 import com.github.lonepheasantwarrior.talkify.service.provider.baseLanguageTag
-import com.github.lonepheasantwarrior.talkify.service.provider.toMaskedString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -62,7 +61,7 @@ class XiaomiProvider internal constructor(
 
     override fun getProviderId(): String = ProviderIds.Xiaomi.providerId
 
-    override fun getProviderName(): String = ProviderIds.Xiaomi.provider
+    override fun getProviderName(): String = ProviderIds.Xiaomi.displayName
 
     override fun getDefaultApiUrl(): String = DEFAULT_API_URL
 
@@ -93,7 +92,7 @@ class XiaomiProvider internal constructor(
             return TtsErrorCode.getErrorMessage(TtsErrorCode.ERROR_PROVIDER_NOT_CONFIGURED)
         }
         // N19-f：明文端点在配置校验层显式拦截（平台禁明文，晚拦只会得到"网络不可用"）
-        validateCleartextEndpoint(config.apiUrl)?.let { return it }
+        validateHttpsEndpoint(config.apiUrl)?.let { return it }
         return null
     }
 
@@ -146,7 +145,7 @@ class XiaomiProvider internal constructor(
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val body = requestBody.toString().toRequestBody(mediaType)
 
-        val request = Request.Builder()
+        return Request.Builder()
             .url(mimoConfig.apiUrl.ifBlank { DEFAULT_API_URL })
             .post(body)
             .header("api-key", mimoConfig.apiKey)
@@ -154,11 +153,6 @@ class XiaomiProvider internal constructor(
             .header("Accept", "text/event-stream")
             .header("Connection", "keep-alive")
             .build()
-
-        logDebug("HTTP Request URL: ${request.url}")
-        logDebug("HTTP Request Headers (masked for log): ${request.headers.toMaskedString()}")
-
-        return request
     }
 
     /**

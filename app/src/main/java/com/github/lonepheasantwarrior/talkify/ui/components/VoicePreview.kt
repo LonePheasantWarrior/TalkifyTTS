@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -46,7 +47,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +70,7 @@ fun VoicePreview(
     onVoiceSelected: (VoiceInfo) -> Unit,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    waveform: FloatArray = FloatArray(0),
+    waveform: () -> FloatArray,
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
     onBrowseVoices: (() -> Unit)? = null,
@@ -144,7 +144,7 @@ fun VoicePreview(
                     modifier = Modifier.padding(vertical = 16.dp)
                 )
             } else {
-                val hasGroups = availableVoices.any { it.group != null }
+                val hasGroups = remember(availableVoices) { availableVoices.any { it.group != null } }
                 if (hasGroups) {
                     GroupedVoiceList(
                         voices = availableVoices,
@@ -152,20 +152,7 @@ fun VoicePreview(
                         onVoiceSelected = onVoiceSelected
                     )
                 } else {
-                    key(languageLabel, availableVoices.first().voiceId) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp)
-                        ) {
-                            items(availableVoices) { voice ->
-                                VoiceItem(
-                                    voiceInfo = voice,
-                                    isSelected = voice.voiceId == selectedVoice?.voiceId,
-                                    onClick = { onVoiceSelected(voice) }
-                                )
-                            }
-                        }
-                    }
+                    VoiceStrip(availableVoices, selectedVoice, onVoiceSelected)
                 }
             }
 
@@ -193,35 +180,42 @@ private fun GroupedVoiceList(
     selectedVoice: VoiceInfo?,
     onVoiceSelected: (VoiceInfo) -> Unit
 ) {
-    val groupedVoices = remember(voices) { voices.groupBy { it.group } }
-
+    val groups = remember(voices) { voices.groupBy { it.group }.entries.toList() }
+    val initialGroup = remember(voices) { groups.indexOfFirst { it.key == selectedVoice?.group }.coerceAtLeast(0) }
     LazyColumn(
+        state = rememberLazyListState(initialFirstVisibleItemIndex = initialGroup),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.heightIn(max = 200.dp)
     ) {
-        groupedVoices.forEach { (group, groupVoices) ->
-            item {
-                if (group != null) {
-                    Text(
-                        text = group,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) {
-                    items(groupVoices) { voice ->
-                        VoiceItem(
-                            voiceInfo = voice,
-                            isSelected = voice.voiceId == selectedVoice?.voiceId,
-                            onClick = { onVoiceSelected(voice) }
-                        )
-                    }
-                }
+        items(groups) { (group, entries) ->
+            if (group != null) {
+                Text(
+                    text = group,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
             }
+            VoiceStrip(entries, selectedVoice, onVoiceSelected)
+        }
+    }
+}
+
+@Composable
+private fun VoiceStrip(
+    voices: List<VoiceInfo>,
+    selected: VoiceInfo?,
+    onSelect: (VoiceInfo) -> Unit,
+) {
+    // 仅目录首次显示时定位已保存音色，点选时不自动滚动或重排。
+    val initial = remember(voices) { voices.indexOfFirst { it.voiceId == selected?.voiceId }.coerceAtLeast(0) }
+    LazyRow(
+        state = rememberLazyListState(initialFirstVisibleItemIndex = initial),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) {
+        items(voices, key = { it.voiceId }) { voice ->
+            VoiceItem(voice, voice.voiceId == selected?.voiceId, onClick = { onSelect(voice) })
         }
     }
 }
@@ -292,7 +286,7 @@ private fun VoiceItem(
 @Composable
 private fun PlayStopButton(
     isPlaying: Boolean,
-    waveform: FloatArray,
+    waveform: () -> FloatArray,
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -335,6 +329,7 @@ private fun PlayStopButton(
             .clip(shape)
             .background(containerColor)
             .clickable(
+                role = Role.Button,
                 interactionSource = interactionSource,
                 indication = LocalIndication.current
             ) {
@@ -372,7 +367,7 @@ private fun PlayStopButton(
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_play_button),
+                        contentDescription = null,
                         tint = contentColor
                     )
                 }

@@ -70,8 +70,8 @@ class StartupCoordinator(
     private val _startupState = MutableStateFlow<StartupState>(StartupState.CheckingNetwork)
     val startupState: StateFlow<StartupState> = _startupState.asStateFlow()
 
-    private val _isDefaultProvider = MutableStateFlow(true)
-    val isDefaultProvider: StateFlow<Boolean> = _isDefaultProvider.asStateFlow()
+    private val _isDefaultEngine = MutableStateFlow(true)
+    val isDefaultEngine: StateFlow<Boolean> = _isDefaultEngine.asStateFlow()
 
     /** 当前启动序列 Job：重复触发（如从系统设置返回）时先取消旧序列，防止状态机交错 */
     private var sequenceJob: Job? = null
@@ -87,8 +87,8 @@ class StartupCoordinator(
     private val generationLock = Any()
     private var startupGeneration = 0L
 
-    /** 默认供应商检测 Job：防重复并发 */
-    private var defaultProviderJob: Job? = null
+    /** 默认引擎检测 Job：防重复并发 */
+    private var defaultEngineJob: Job? = null
 
     init {
         startStartupSequence()
@@ -255,19 +255,19 @@ class StartupCoordinator(
     private fun finishStartup() {
         TtsLogger.i(logTag) { "Startup sequence completed." }
         _startupState.value = StartupState.Completed
-        checkDefaultProvider()
+        checkDefaultEngine()
     }
 
-    // --- 默认供应商检测 ---
+    // --- 默认引擎检测 ---
 
-    fun refreshDefaultProviderStatus() {
-        checkDefaultProvider()
+    fun refreshDefaultEngineStatus() {
+        checkDefaultEngine()
     }
 
-    private fun checkDefaultProvider() {
+    private fun checkDefaultEngine() {
         // 防重复并发：快速进出前台可能连续触发
-        defaultProviderJob?.cancel()
-        defaultProviderJob = scope.launch {
+        defaultEngineJob?.cancel()
+        defaultEngineJob = scope.launch {
             val isDefault = withContext(Dispatchers.IO) {
                 try {
                     // 直接读系统默认 TTS 引擎设置项：与 TextToSpeech.getDefaultEngine()
@@ -284,12 +284,12 @@ class StartupCoordinator(
                     // 同类应用误判为本应用（P3-19）
                     systemDefaultEngine == talkifyPackageName
                 } catch (e: Exception) {
-                    TtsLogger.e("Failed to get default TTS provider", e, logTag)
+                    TtsLogger.e("Failed to get default TTS engine", e, logTag)
                     false
                 }
             }
-            _isDefaultProvider.value = isDefault
-            TtsLogger.i(logTag) { "Talkify is default provider: $isDefault" }
+            _isDefaultEngine.value = isDefault
+            TtsLogger.i(logTag) { "Talkify is default engine: $isDefault" }
         }
     }
 

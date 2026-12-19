@@ -267,7 +267,7 @@ class AzureProvider : AbstractTtsProvider() {
     }
 
     override fun getProviderId(): String = ProviderIds.Azure.providerId
-    override fun getProviderName(): String = ProviderIds.Azure.provider
+    override fun getProviderName(): String = ProviderIds.Azure.displayName
     override fun getDefaultModelId(): String = ProviderIds.Azure.defaultModelId
 
     override fun getDefaultApiUrl(): String = DEFAULT_WSS_URL
