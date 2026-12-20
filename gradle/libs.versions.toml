@@ -13,7 +13,7 @@ jlayer = "1.0.1"
 navigationCompose = "2.10.2"
 # OkHttp 4.12.0（WebSocket/HTTP 流式供应商共用）
 #noinspection NewerVersionAvailable
-okhttp = "4.12.0"
+okhttp = "5.5.1"
 # 腾讯云流式 TTS SDK 内部依赖 Gson（必选），保持 2.8.9 兼容版本
 #noinspection NewerVersionAvailable
 gson = "2.8.9"
