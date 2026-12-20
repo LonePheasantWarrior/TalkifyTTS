@@ -16,7 +16,7 @@ navigationCompose = "2.10.2"
 okhttp = "4.12.0"
 # 腾讯云流式 TTS SDK 内部依赖 Gson（必选），保持 2.8.9 兼容版本
 #noinspection NewerVersionAvailable
-gson = "2.8.9"
+gson = "2.15.0"
 commons-compress = "1.28.0"
 org-json = "20261213"
 datastore = "1.3.0"
