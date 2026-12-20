@@ -48,6 +48,19 @@ class ElevenLabsRepositoryTest {
     }
 
     @Test
+    fun customAddressAppliesToBothVoiceApiVersions() = runBlocking {
+        val base = "https://gateway.example/eleven/"
+        val repo = repository("""{"voices":[]}""", voice)
+        repo.search("draft", "", VoiceSource.ALL, apiUrl = base)
+        repo.search("draft", id, VoiceSource.ALL, apiUrl = base)
+        assertEquals(base + "v2/voices", requests.first().url.toString().substringBefore('?'))
+        assertEquals(base + "v1/voices/$id", requests.last().url.toString())
+        val config = ElevenLabsConfig("key", id, "custom-eleven", apiUrl = base)
+        configs.saveConfig(provider.id, config)
+        assertEquals(config, configs.getConfig(provider.id))
+    }
+
+    @Test
     fun searchUsesOpaqueTokensAndDoesNotPersistBrowsing() = runBlocking {
         val repo = repository(
             """{"voices":[$voice,$voice,{}],"has_more":true,"next_page_token":"a+/=","total_count":1}""",
@@ -60,7 +73,7 @@ class ElevenLabsRepositoryTest {
         assertEquals("/v2/voices", request.url.encodedPath)
         assertEquals("workspace", request.url.queryParameter("voice_type"))
         assertEquals("茶 & 书", request.url.queryParameter("search"))
-        assertEquals("zh", request.url.queryParameter("language"))
+        assertNull(request.url.queryParameter("language"))
         assertEquals("false", request.url.queryParameter("include_total_count"))
         assertNull(request.url.queryParameter("next_page_token"))
         assertEquals("a+/=", page.nextCursor)
@@ -72,13 +85,27 @@ class ElevenLabsRepositoryTest {
     }
 
     @Test
-    fun personalResultsWithMissingLabelsKeepSearchLanguageAndStopOnRepeatedCursor() = runBlocking {
+    fun missingLanguagesAreNotInferredAndRepeatedCursorStopsSearch() = runBlocking {
         val repo = repository("""{"voices":[{"voice_id":"a","name":null}],"has_more":true,"next_page_token":"same"}""")
         val page = repo.search("key", "", VoiceSource.PERSONAL, "same", language = VoiceLanguage.JAPANESE)
         assertEquals("personal", requests.single().url.queryParameter("voice_type"))
         assertFalse(page.hasNext)
-        assertEquals("a", page.voices.single().displayName)
-        assertTrue(VoiceLanguage.JAPANESE.matches(page.voices.single()))
+        assertTrue(page.voices.isEmpty())
+    }
+
+    @Test
+    fun languageFiltersUseDisplayedTagsAndSkipPagesWithoutMatches() = runBlocking {
+        val english = """{"voice_id":"eng","labels":{"language":"en"}}"""
+        val chinese = """{"voice_id":"cn","labels":{"language":"zh-CN"}}"""
+        val repo = repository(
+            """{"voices":[$english],"has_more":true,"next_page_token":"second"}""",
+            """{"voices":[$english,$voice,$chinese],"has_more":true,"next_page_token":"third"}""",
+        )
+        val result = repo.search("key", "", VoiceSource.ALL, language = VoiceLanguage.CHINESE)
+        assertEquals(listOf(id, "cn"), result.voices.map { it.voiceId })
+        assertEquals("third", result.nextCursor)
+        assertEquals("second", requests.last().url.queryParameter("next_page_token"))
+        assertTrue(requests.all { it.url.queryParameter("language") == null })
     }
 
     @Test

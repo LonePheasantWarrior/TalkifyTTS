@@ -18,6 +18,7 @@ class FishAudioConfigRepository private constructor(context: Context?, store: Ke
     )
 
     override fun deserialize(values: Map<String, String>) = FishAudioConfig(
+        apiUrl = values["api_url"].orEmpty(),
         apiKey = values["api_key"].orEmpty(),
         voiceId = values["voice_id"].orEmpty(),
         modelId = values["model_id"].orEmpty(),

@@ -76,6 +76,7 @@ interface SearchableVoiceRepository : VoiceRepository {
     suspend fun search(
         key: String, query: String, source: VoiceSource, cursor: String? = null,
         proxy: ProxyConfig = ProxyConfig(), language: VoiceLanguage = VoiceLanguage.ALL,
+        apiUrl: String = "",
     ): VoicePage
 
     /** 保存用户确认后的近期目录（本地缓存，不涉及凭据或配置字段）。 */

@@ -64,6 +64,8 @@
 
 **在线选声**：Fish Audio 和 ElevenLabs 填入 API Key 后，可按名称或音色 ID 查找，按语言筛选，选中后保存。下次可从「近期」直接切换，朗读仍需联网。
 
+**自定义接口与模型**：Fish Audio 和 ElevenLabs 可从下拉列表选择模型，也可直接输入模型 ID。在「高级设置」中填写 API 基础地址，例如 `https://gateway.example/fish`，无需附加 `/v1/tts` 等接口路径。音色搜索和合成都会向该地址发送 API Key，请仅使用可信服务。清空相应字段即可恢复默认值。
+
 **网络代理**：如无法直连 Google Gemini、OpenAI 或 Fish Audio，可在对应供应商的「高级设置」中选择 HTTP 或 SOCKS，填写主机和端口。Fish Audio 的代理也用于在线选声。
 
 ## 文档

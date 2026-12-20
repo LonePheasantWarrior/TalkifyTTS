@@ -6,9 +6,9 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
  * 可从远端目录搜索音色的供应商配置。
  *
  * 近期音色目录由独立的本地缓存仓储维护，不随配置保存，也不参与配置相等性判断；
- * 配置只保留密钥、选中音色、模型与筛选偏好。
+ * 配置只保留 API 地址、密钥、选中音色、模型与筛选偏好。
  */
-abstract class SearchableVoiceConfig : BaseProviderConfig(), ModelIdConfigurable {
+abstract class SearchableVoiceConfig : BaseProviderConfig(), ModelIdConfigurable, ApiUrlConfigurable {
     abstract val apiKey: String
     abstract override val voiceId: String
     abstract val voiceLanguage: VoiceLanguage

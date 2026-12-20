@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
+import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
@@ -9,10 +10,10 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.ProviderHttpClients
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiEndpoint
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -30,13 +31,13 @@ internal class FishAudioVoiceRepository(
 
     override suspend fun search(
         key: String, query: String, source: VoiceSource, cursor: String?, proxy: ProxyConfig,
-        language: VoiceLanguage,
+        language: VoiceLanguage, apiUrl: String,
     ): VoicePage {
         val page = cursor?.toInt() ?: 1
         val client = withContext(Dispatchers.IO) { clients.forProxy(proxy) }
         val term = query.trim()
         val id = exactVoiceId(term)
-        val url = "https://api.fish.audio/model".toHttpUrl().newBuilder().apply {
+        val url = apiEndpoint(apiUrl, FishAudioConfig.DEFAULT_API_URL, "model").apply {
             if (id != null) addPathSegment(id)
             else {
                 addQueryParameter("page_number", page.toString())

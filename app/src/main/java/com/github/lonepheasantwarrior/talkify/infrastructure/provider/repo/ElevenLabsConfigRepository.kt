@@ -13,6 +13,7 @@ class ElevenLabsConfigRepository private constructor(context: Context?, store: K
     override fun serialize(config: ElevenLabsConfig) = searchableVoiceValues(config)
 
     override fun deserialize(values: Map<String, String>) = ElevenLabsConfig(
+        apiUrl = values["api_url"].orEmpty(),
         apiKey = values["api_key"].orEmpty(),
         voiceId = values["voice_id"].orEmpty(),
         modelId = values["model_id"].orEmpty(),

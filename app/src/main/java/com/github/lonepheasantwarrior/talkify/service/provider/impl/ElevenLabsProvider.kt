@@ -4,11 +4,12 @@ import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiEndpoint
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiUrlError
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceOutputCapability
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -18,12 +19,15 @@ class ElevenLabsProvider : RawPcmHttpTtsProvider() {
     override val chunkMaxLength = 768
     override val defaultAudioConfig = AudioConfig.PCM_16BIT_24K_MONO
     override val configLabels = mapOf(
+        "api_url" to R.string.voice_api_base_label,
+        "model_id" to R.string.editable_model_id_label,
         "api_key" to R.string.api_key_label,
     )
     override val supportedLanguages = arrayOf("zho", "eng", "jpn", "kor", "fra", "deu", "spa", "por", "rus", "ara", "ita", "hin")
 
     override fun getProviderId() = ProviderIds.ElevenLabs.providerId
     override fun getProviderName() = ProviderIds.ElevenLabs.displayName
+    override fun getDefaultApiUrl() = ElevenLabsConfig.DEFAULT_API_URL
     override fun getDefaultModelId() = ProviderIds.ElevenLabs.defaultModelId
     override fun getKnownModelIds(): Set<String> = ElevenLabsConfig.models
     override fun createDefaultConfig() = ElevenLabsConfig()
@@ -37,8 +41,7 @@ class ElevenLabsProvider : RawPcmHttpTtsProvider() {
     override fun validateConfig(config: BaseProviderConfig): String? = when {
         config !is ElevenLabsConfig || config.apiKey.isBlank() -> "请先配置 ElevenLabs API Key"
         config.voiceId.isBlank() -> "请先选择 ElevenLabs 音色"
-        getEffectiveModelId(config) !in ElevenLabsConfig.models -> "请选择有效的 ElevenLabs 合成模型"
-        else -> null
+        else -> apiUrlError(config.apiUrl)
     }
 
     override fun getVoiceOutputCapability(config: BaseProviderConfig, voiceId: String) =
@@ -49,7 +52,7 @@ class ElevenLabsProvider : RawPcmHttpTtsProvider() {
     override fun buildHttpRequest(text: String, config: BaseProviderConfig, params: SynthesisParams): Request {
         config as ElevenLabsConfig
         val voiceId = resolveRequestVoiceId(config.voiceId, params)
-        val url = "https://api.elevenlabs.io/v1/text-to-speech".toHttpUrl().newBuilder()
+        val url = apiEndpoint(config.apiUrl, getDefaultApiUrl(), "v1/text-to-speech")
             .addPathSegment(voiceId)
             .addPathSegment("stream")
             .addQueryParameter("output_format", "pcm_24000")

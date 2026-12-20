@@ -55,6 +55,7 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceCatal
 import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceRepository
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiUrlError
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
@@ -130,7 +131,8 @@ fun ConfigBottomSheet(
     val isLocalModel = configForEdit is LocalModelConfig
     val advancedItemKeys = remember(isLocalModel, configForEdit) {
         when {
-            configForEdit is SearchableVoiceConfig -> if (configForEdit is ProxyConfigurable) ProxyConfig.ITEM_KEYS else emptySet()
+            configForEdit is SearchableVoiceConfig -> setOf("api_url") +
+                if (configForEdit is ProxyConfigurable) ProxyConfig.ITEM_KEYS else emptySet()
             isLocalModel -> setOf("api_url")
             configForEdit is GoogleConfig -> GoogleConfig.ADVANCED_ITEM_KEYS
             configForEdit is OpenAIConfig -> OpenAIConfig.ADVANCED_ITEM_KEYS
@@ -188,7 +190,10 @@ fun ConfigBottomSheet(
         configItems.first { it.key == "api_key" }.value.trim()
     } else null
     val proxy = remember(configItems) { configItems.proxyConfig() }
-    val proxyError = remember(proxy) { ProxySettings.validationError(proxy) }
+    val catalogUrl = if (catalogKey != null) configItems.first { it.key == "api_url" }.value.trim() else ""
+    val connectionError = remember(proxy, catalogUrl) {
+        apiUrlError(catalogUrl) ?: ProxySettings.validationError(proxy)
+    }
     val modelIdForVoices = configItems.firstOrNull { it.key == "model_id" }?.value.orEmpty()
     val compatibleVoices = catalog.voicesFor(modelIdForVoices)
     // 派生选择不覆盖原值，切回原模型可恢复原选择。
@@ -220,7 +225,9 @@ fun ConfigBottomSheet(
                     catalog.voices != originalCatalog.voices,
                 configItems = editorItems,
                 availableVoices = compatibleVoices,
-                validationError = proxyError,
+                validationError = connectionError ?: if (configForEdit is FishAudioConfig) {
+                    FishAudioConfig.modelIdError(modelIdForVoices.trim())
+                } else null,
                 voiceEditor = if (catalogKey != null && voiceRepository is SearchableVoiceRepository) {
                     { item, change ->
                         VoiceSearchDialog(
@@ -229,7 +236,8 @@ fun ConfigBottomSheet(
                             repository = voiceRepository,
                             apiKey = catalogKey,
                             proxy = proxy,
-                            proxyError = proxyError,
+                            apiUrl = catalogUrl,
+                            connectionError = connectionError,
                             selected = catalog[item.value],
                             recentVoices = catalog.voices,
                             initialLanguage = voiceLanguage,
@@ -431,8 +439,10 @@ private fun buildConfigItems(
     if (config is SearchableVoiceConfig) {
         items.add(ConfigItem(
             key = "model_id",
-            label = context.getString(R.string.model_select_label),
+            label = getLabel("model_id") ?: context.getString(R.string.model_id_label),
             value = config.modelId.ifBlank { defaultModelId },
+            placeholder = defaultModelId,
+            allowCustomValue = true,
             dropdownOptions = config.modelOptions.map { it to it },
         ))
     } else if (config !is LocalModelConfig && defaultModelId.isNotEmpty()) {
@@ -813,12 +823,14 @@ private fun buildConfigFromItems(
 
     return when (defaultConfig) {
         is ElevenLabsConfig -> ElevenLabsConfig(
+            apiUrl = apiUrl,
             apiKey = items.first { it.key == "api_key" }.value.trim(),
             voiceId = voiceId,
             modelId = modelId.takeUnless { it == ProviderIds.ElevenLabs.defaultModelId }.orEmpty(),
             voiceLanguage = voiceLanguage,
         )
         is FishAudioConfig -> FishAudioConfig(
+            apiUrl = apiUrl,
             apiKey = items.first { it.key == "api_key" }.value.trim(),
             voiceId = voiceId,
             modelId = modelId.takeUnless { it == ProviderIds.FishAudio.defaultModelId }.orEmpty(),

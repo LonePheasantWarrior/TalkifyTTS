@@ -17,6 +17,7 @@ data class ConfigItem(
      * 适用于纯数字输入项（如代理端口），避免用户误输入非数字字符。
      */
     val isNumericKeyboard: Boolean = false,
+    val allowCustomValue: Boolean = false,
     val dropdownOptions: List<Pair<String, String>>? = null,
     val placeholder: String? = null,
     /**

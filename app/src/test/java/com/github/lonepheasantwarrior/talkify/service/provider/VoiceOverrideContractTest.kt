@@ -72,8 +72,27 @@ class VoiceOverrideContractTest {
         assertTrue(config.hasPrivateVoiceIds)
         assertTrue(!provider.discoveryFor(config).isVoiceIdCorrect("narrator::zho"))
         assertTrue(!provider.isConfigured(config.copy(voiceId = "")))
-        assertTrue(!provider.isConfigured(config.copy(modelId = "unknown")))
         assertTrue(provider.isConfigured(config))
+    }
+
+    @Test
+    fun customEndpointsAndModelsPreserveGatewayPathsAndVoiceRouting() {
+        val base = "https://gateway.example:8443/tts/proxy/"
+        val fish = FishAudioProvider()
+        val fishConfig = FishAudioConfig("key", "voice", "future-fish", apiUrl = base)
+        assertTrue(fish.isConfigured(fishConfig))
+        assertTrue(!fish.isConfigured(fishConfig.copy(modelId = "bad\nheader")))
+        val fishRequest = buildRequest(fish, "Hi", fishConfig, SynthesisParams())
+        assertEquals(base + "v1/tts", fishRequest.url.toString())
+        assertEquals("future-fish", fishRequest.header("model"))
+
+        val eleven = ElevenLabsProvider()
+        val config = ElevenLabsConfig("key", "voice", "future-eleven", apiUrl = base.trimEnd('/'))
+        assertTrue(eleven.isConfigured(config))
+        assertTrue(!eleven.isConfigured(config.copy(apiUrl = "invalid")))
+        val request = buildRequest(eleven, "Hi", config, SynthesisParams())
+        assertEquals(base + "v1/text-to-speech/voice/stream?output_format=pcm_24000", request.url.toString())
+        assertEquals("future-eleven", bodyJson(request).getString("model_id"))
     }
 
     @Test

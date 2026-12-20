@@ -435,14 +435,29 @@ private fun ConfigItemEditor(
         ) {
             OutlinedTextField(
                 value = displayText,
-                onValueChange = {},
-                readOnly = true,
+                onValueChange = {
+                    if (item.allowCustomValue) {
+                        expanded = false
+                        onValueChange(it)
+                    }
+                },
+                readOnly = !item.allowCustomValue,
+                singleLine = true,
+                placeholder = item.placeholder?.let { { Text(it) } },
                 label = { Text(item.label) },
                 shape = MaterialTheme.shapes.medium,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                trailingIcon = {
+                    ExposedDropdownMenuDefaults.TrailingIcon(
+                        expanded = expanded,
+                        modifier = if (item.allowCustomValue) {
+                            Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable)
+                        } else Modifier
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().menuAnchor(
+                    if (item.allowCustomValue) ExposedDropdownMenuAnchorType.PrimaryEditable
+                    else ExposedDropdownMenuAnchorType.PrimaryNotEditable
+                )
             )
 
             ExposedDropdownMenu(

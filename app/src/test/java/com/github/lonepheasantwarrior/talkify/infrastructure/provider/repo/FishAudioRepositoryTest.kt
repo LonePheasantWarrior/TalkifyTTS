@@ -44,12 +44,16 @@ class FishAudioRepositoryTest {
     @Test
     fun keyAndProxyCanBeSavedBeforeVoiceSelection() {
         val original = configs.getConfig(provider.id) as FishAudioConfig
+        assertEquals("", original.apiUrl)
         assertEquals("none", original.proxyProtocol)
         configs.saveConfig(provider.id, original.copy(
+            apiUrl = "https://gateway.example/fish", modelId = "custom-fish",
             apiKey = "key", proxyProtocol = "socks", proxyHost = "127.0.0.1", proxyPort = "1080",
         ))
         val saved = configs.getConfig(provider.id) as FishAudioConfig
         assertEquals("key", saved.apiKey)
+        assertEquals("https://gateway.example/fish", saved.apiUrl)
+        assertEquals("custom-fish", saved.modelId)
         assertTrue(saved.voiceId.isEmpty())
         val engine = FishAudioProvider()
         assertFalse(engine.isConfigured(saved))
@@ -194,6 +198,11 @@ class FishAudioRepositoryTest {
         assertEquals("/model/$id", requests.last().url.encodedPath)
         val error = runCatching { repo.search("bad", "", VoiceSource.PUBLIC) }.exceptionOrNull()
         assertEquals(401, (error as VoiceLookupException).status)
+        val base = "https://gateway.example/fish/"
+        repo.search("draft", "", VoiceSource.PUBLIC, apiUrl = base)
+        assertEquals(base + "model", requests.last().url.toString().substringBefore('?'))
+        repo.search("draft", id, VoiceSource.PUBLIC, apiUrl = base)
+        assertEquals(base + "model/$id", requests.last().url.toString())
         assertFalse(configs.hasConfig(provider.id))
     }
 

@@ -29,6 +29,8 @@
     <string name="api_key_label">API Key</string>
     <string name="voice_select_label">默认音色</string>
     <string name="api_url_label">API 地址</string>
+    <string name="voice_api_base_label">API 地址（合成与音色搜索的基础地址）</string>
+    <string name="editable_model_id_label">模型 ID（选择或输入）</string>
     <string name="model_id_label">模型 ID</string>
     <string name="label_style_instruction">风格指令（可选）</string>
     <string name="style_instruction_placeholder">描述想要的语音风格</string>

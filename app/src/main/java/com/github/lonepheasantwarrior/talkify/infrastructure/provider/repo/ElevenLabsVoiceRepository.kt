@@ -1,5 +1,6 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
+import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxyConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
@@ -8,8 +9,9 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.RecentVoiceRepos
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoicePage
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceSource
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiEndpoint
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sharedOkHttpClient
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -25,45 +27,48 @@ internal class ElevenLabsVoiceRepository(
 
     override suspend fun search(
         key: String, query: String, source: VoiceSource, cursor: String?, proxy: ProxyConfig,
-        language: VoiceLanguage,
+        language: VoiceLanguage, apiUrl: String,
     ): VoicePage {
         val term = query.trim()
         // ElevenLabs ID 区分大小写。详情查询不受当前分组和语言标签限制。
         val id = exactVoiceId(term)
-        val url = if (id != null) {
-            "https://api.elevenlabs.io/v1/voices".toHttpUrl().newBuilder().addPathSegment(id).build()
-        } else {
-            "https://api.elevenlabs.io/v2/voices".toHttpUrl().newBuilder().apply {
+        fun request(url: HttpUrl) =
+            Request.Builder().url(url).header("xi-api-key", key.trim()).build()
+
+        if (id != null) {
+            val url = apiEndpoint(apiUrl, ElevenLabsConfig.DEFAULT_API_URL, "v1/voices").addPathSegment(id).build()
+            return fetch(client, request(url)) { VoicePage(listOfNotNull(parseVoice(it))) }
+        }
+
+        // 服务端 language 会漏掉仅在 verified_languages 中匹配的音色。
+        // 按展示的语言集合在本地筛选，跳过没有匹配项的分页。
+        val visited = mutableSetOf<String>()
+        var token = cursor
+        while (true) {
+            if (token != null) visited.add(token)
+            val url = apiEndpoint(apiUrl, ElevenLabsConfig.DEFAULT_API_URL, "v2/voices").apply {
                 addQueryParameter("page_size", "30")
                 addQueryParameter("include_total_count", "false")
-                if (cursor != null) addQueryParameter("next_page_token", cursor)
+                if (token != null) addQueryParameter("next_page_token", token)
                 if (term.isNotEmpty()) addQueryParameter("search", term)
-                if (language != VoiceLanguage.ALL) addQueryParameter("language", language.tag)
                 when (source) {
                     VoiceSource.PERSONAL -> addQueryParameter("voice_type", "personal")
                     VoiceSource.WORKSPACE -> addQueryParameter("voice_type", "workspace")
                     else -> Unit
                 }
             }.build()
-        }
-        val request = Request.Builder().url(url).header("xi-api-key", key.trim()).build()
-        return fetch(client, request) { json ->
-            if (id != null) return@fetch VoicePage(listOfNotNull(parseVoice(json)))
-            val items = json.getJSONArray("voices")
-            val voices = (0 until items.length()).mapNotNull { index ->
-                val voice = items.optJSONObject(index)?.let(::parseVoice) ?: return@mapNotNull null
-                // 查询按语言标签过滤；无元数据时沿用服务端匹配，不覆盖显式语言。
-                when {
-                    language.matches(voice) -> voice
-                    voice.languages.tags.isEmpty() ->
-                        voice.copy(languages = VoiceLanguages.fromTags(listOf(language.tag)))
-                    else -> null
+            val page = fetch(client, request(url)) { json ->
+                val items = json.getJSONArray("voices")
+                val voices = (0 until items.length()).mapNotNull { index ->
+                    items.optJSONObject(index)?.let(::parseVoice)?.takeIf(language::matches)
                 }
+                val next = (json.opt("next_page_token") as? String)?.takeIf {
+                    json.optBoolean("has_more") && it.isNotBlank() && it !in visited
+                }
+                VoicePage(voices.distinctBy { it.voiceId }, next)
             }
-            val next = (json.opt("next_page_token") as? String)?.takeIf {
-                json.optBoolean("has_more") && it.isNotBlank() && it != cursor
-            }
-            VoicePage(voices.distinctBy { it.voiceId }, next)
+            if (language == VoiceLanguage.ALL || page.voices.isNotEmpty() || !page.hasNext) return page
+            token = page.nextCursor
         }
     }
 

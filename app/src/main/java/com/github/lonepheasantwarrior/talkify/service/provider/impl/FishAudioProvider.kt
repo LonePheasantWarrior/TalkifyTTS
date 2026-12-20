@@ -5,6 +5,8 @@ import com.github.lonepheasantwarrior.talkify.domain.model.BaseProviderConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.FishAudioConfig
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.ProxySettings
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiEndpoint
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiUrlError
 import com.github.lonepheasantwarrior.talkify.service.provider.AudioConfig
 import com.github.lonepheasantwarrior.talkify.service.provider.SynthesisParams
 import com.github.lonepheasantwarrior.talkify.service.provider.VoiceCapabilityReason
@@ -19,6 +21,8 @@ class FishAudioProvider : RawPcmHttpTtsProvider() {
     override val chunkMaxLength = 768
     override val defaultAudioConfig = AudioConfig.PCM_16BIT_24K_MONO
     override val configLabels = mapOf(
+        "api_url" to R.string.voice_api_base_label,
+        "model_id" to R.string.editable_model_id_label,
         "api_key" to R.string.api_key_label,
         "proxy_protocol" to R.string.label_proxy_protocol,
         "proxy_host" to R.string.label_proxy_host,
@@ -28,6 +32,7 @@ class FishAudioProvider : RawPcmHttpTtsProvider() {
 
     override fun getProviderId() = ProviderIds.FishAudio.providerId
     override fun getProviderName() = ProviderIds.FishAudio.displayName
+    override fun getDefaultApiUrl() = FishAudioConfig.DEFAULT_API_URL
     override fun getDefaultModelId() = ProviderIds.FishAudio.defaultModelId
     override fun getKnownModelIds(): Set<String> = FishAudioConfig.models
     override fun createDefaultConfig() = FishAudioConfig()
@@ -41,8 +46,8 @@ class FishAudioProvider : RawPcmHttpTtsProvider() {
     override fun validateConfig(config: BaseProviderConfig): String? = when {
         config !is FishAudioConfig || config.apiKey.isBlank() -> "请先配置 Fish Audio API Key"
         config.voiceId.isBlank() -> "请先选择 Fish Audio 音色"
-        getEffectiveModelId(config) !in FishAudioConfig.models -> "请选择有效的 Fish Audio 合成模型"
-        else -> ProxySettings.validationError(config)
+        else -> apiUrlError(config.apiUrl) ?: FishAudioConfig.modelIdError(config.modelId)
+            ?: ProxySettings.validationError(config)
     }
 
     override fun getVoiceOutputCapability(config: BaseProviderConfig, voiceId: String) =
@@ -67,7 +72,7 @@ class FishAudioProvider : RawPcmHttpTtsProvider() {
                 .put("volume", volumeDb)
             )
         return Request.Builder()
-            .url("https://api.fish.audio/v1/tts")
+            .url(apiEndpoint(config.apiUrl, getDefaultApiUrl(), "v1/tts").build())
             .header("Authorization", "Bearer ${config.apiKey.trim()}")
             .header("model", getEffectiveModelId(config))
             .post(body.toString().toRequestBody("application/json".toMediaType()))

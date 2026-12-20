@@ -98,8 +98,9 @@ internal fun VoiceSearchDialog(
     supportsProxy: Boolean,
     repository: SearchableVoiceRepository,
     apiKey: String,
+    apiUrl: String,
     proxy: ProxyConfig,
-    proxyError: String?,
+    connectionError: String?,
     selected: VoiceInfo?,
     recentVoices: List<VoiceInfo>,
     initialLanguage: VoiceLanguage,
@@ -133,8 +134,9 @@ internal fun VoiceSearchDialog(
             supportsProxy = supportsProxy,
             repository = repository,
             apiKey = apiKey,
+            apiUrl = apiUrl,
             proxy = proxy,
-            proxyError = proxyError,
+            connectionError = connectionError,
             selected = selected,
             recentVoices = recentVoices,
             initialLanguage = initialLanguage,
@@ -149,8 +151,9 @@ private fun VoiceSearchDialogContent(
     supportsProxy: Boolean,
     repository: SearchableVoiceRepository,
     apiKey: String,
+    apiUrl: String,
     proxy: ProxyConfig,
-    proxyError: String?,
+    connectionError: String?,
     selected: VoiceInfo?,
     recentVoices: List<VoiceInfo>,
     initialLanguage: VoiceLanguage,
@@ -168,15 +171,15 @@ private fun VoiceSearchDialogContent(
     }
     var language by remember { mutableStateOf(initialLanguage) }
     val trimmedQuery = query.trim()
-    val cursors = remember(repository, apiKey, proxy, trimmedQuery, source, language) { mutableStateListOf<String>() }
+    val cursors = remember(repository, apiKey, apiUrl, proxy, trimmedQuery, source, language) { mutableStateListOf<String>() }
     val page = cursors.size + 1
     var retry by remember(trimmedQuery, source, language, page) { mutableIntStateOf(0) }
     var lastSearch by remember { mutableStateOf("") }
     var ui by remember { mutableStateOf(VoiceSearchUiState()) }
     var revision by remember { mutableIntStateOf(0) }
-    val usingProxy = ProxySettings.isEnabled(proxy.proxyProtocol) && proxyError == null
+    val usingProxy = ProxySettings.isEnabled(proxy.proxyProtocol) && connectionError == null
 
-    LaunchedEffect(repository, apiKey, proxy, proxyError, trimmedQuery, source, language, page, retry, recentVoices) {
+    LaunchedEffect(repository, apiKey, apiUrl, proxy, connectionError, trimmedQuery, source, language, page, retry, recentVoices) {
         if (source == VoiceSource.RECENT) {
             val id = repository.exactVoiceId(trimmedQuery)
             val filtered = recentVoices.filter {
@@ -188,7 +191,7 @@ private fun VoiceSearchDialogContent(
             revision++
             return@LaunchedEffect
         }
-        if (proxyError != null) {
+        if (connectionError != null) {
             ui = VoiceSearchUiState(loading = false, loaded = true)
             return@LaunchedEffect
         }
@@ -199,6 +202,7 @@ private fun VoiceSearchDialogContent(
             lastSearch = trimmedQuery
             val result: VoicePage = repository.search(
                 key = apiKey,
+                apiUrl = apiUrl,
                 query = trimmedQuery,
                 source = source,
                 cursor = cursors.lastOrNull(),
@@ -285,7 +289,7 @@ private fun VoiceSearchDialogContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val summary = when {
-                        ui.errorRes != null || (source != VoiceSource.RECENT && proxyError != null) -> ""
+                        ui.errorRes != null || (source != VoiceSource.RECENT && connectionError != null) -> ""
                         !ui.loaded || (ui.loading && ui.voices.isEmpty()) -> ""
                         source == VoiceSource.RECENT ->
                             stringResource(R.string.online_voice_recent_count, ui.voices.size)
@@ -325,10 +329,10 @@ private fun VoiceSearchDialogContent(
                     val errorRes = ui.errorRes
                     val listState = rememberLazyListState()
                     when {
-                        source != VoiceSource.RECENT && proxyError != null -> Column(
+                        source != VoiceSource.RECENT && connectionError != null -> Column(
                             Modifier.fillMaxSize().padding(top = 12.dp)
                         ) {
-                            Text(proxyError, color = colors.error)
+                            Text(connectionError, color = colors.error)
                         }
                         errorRes != null -> Column(
                             Modifier.fillMaxSize().padding(vertical = 24.dp),
