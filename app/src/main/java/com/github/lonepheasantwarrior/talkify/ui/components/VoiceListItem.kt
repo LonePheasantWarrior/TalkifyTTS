@@ -19,18 +19,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
-import java.util.Locale
-
-/** 中文界面显示可读的语种，保留目录中的方言、场景和分组，不从名字猜测性别或风格。 */
-internal fun VoiceInfo.voiceDetails(): String {
-    val label = languages.label
-    val language = if (label.isNotBlank() && label !in languages.tags) label else {
-        languages.tags.joinToString(" · ") { tag ->
-            Locale.forLanguageTag(tag.replace('_', '-')).getDisplayName(Locale.SIMPLIFIED_CHINESE).ifBlank { tag }
-        }
-    }
-    return listOfNotNull(scenario, group, language).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-}
 
 @Composable
 internal fun VoiceListItem(

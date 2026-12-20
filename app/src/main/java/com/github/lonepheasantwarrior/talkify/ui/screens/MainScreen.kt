@@ -212,6 +212,7 @@ fun MainScreen(
     val previewError by viewModel.previewErrorMessage.collectAsStateWithLifecycle()
     val previewWaveform = viewModel.previewWaveform.collectAsStateWithLifecycle()
     // 提示文案提升到 Composable 顶层获取（回调 lambda 内不可调用 stringResource）
+    val configSavedHint = stringResource(R.string.config_saved)
     val emptyInputHint = stringResource(R.string.input_empty_hint)
     val providerNotConfiguredHint = stringResource(R.string.provider_not_configured_hint)
     val immersiveClosedOnProviderSwitchHint =
@@ -602,6 +603,9 @@ fun MainScreen(
                                         currentProvider.id,
                                         classifyVoice(voice.voiceId)
                                     )
+                                    if (isPreviewPlaying && voice.voiceId != selectedVoice?.voiceId) {
+                                        viewModel.stopPreview()
+                                    }
                                     selectedVoice = voice
                                 },
                                 isPlaying = isPreviewPlaying,
@@ -698,8 +702,12 @@ fun MainScreen(
                                 forcedCustom = config.hasPrivateVoiceIds,
                             ),
                         )
+                        messenger.show(configSavedHint)
                         modelNames = modelNames + (id to config.modelId)
-                        if (id == currentProvider.id) configVersion++
+                        if (id == currentProvider.id) {
+                            if (isPreviewPlaying) viewModel.stopPreview()
+                            configVersion++
+                        }
                     },
                     onDownloadRequested = { modelId ->
                         viewModel.startModelDownload(modelId)?.let { messenger.show(it, FeedbackTone.ERROR) }

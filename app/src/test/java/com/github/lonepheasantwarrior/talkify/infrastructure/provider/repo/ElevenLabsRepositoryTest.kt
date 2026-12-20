@@ -1,6 +1,7 @@
 package com.github.lonepheasantwarrior.talkify.infrastructure.provider.repo
 
 import com.github.lonepheasantwarrior.talkify.domain.model.ElevenLabsConfig
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sameVoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.model.ProviderIds
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguage
 import com.github.lonepheasantwarrior.talkify.domain.model.VoiceLanguages
@@ -45,6 +46,19 @@ class ElevenLabsRepositoryTest {
                 .code(if (body == "denied") 403 else 200).body(body.toResponseBody()).build()
         }.build()
         return ElevenLabsVoiceRepository(configs, recent, client)
+    }
+
+    @Test
+    fun voiceCatalogFollowsKeyAndEffectiveGatewayPath() {
+        val default = ElevenLabsConfig.DEFAULT_API_URL
+        fun same(url: String, other: String, key: String = "key") =
+            sameVoiceCatalog(" key ", url, key, other, default)
+        assertTrue(same("", " https://API.ELEVENLABS.IO:443/ "))
+        assertTrue(same("https://gateway.example/a/", "https://gateway.example/a"))
+        assertFalse(same("", "", "another"))
+        assertFalse(same("", "https://gateway.example"))
+        assertFalse(same("https://gateway.example/a", "https://gateway.example/b"))
+        assertFalse(same("https://", ""))
     }
 
     @Test

@@ -19,6 +19,13 @@ class VoiceFilterTest {
         }
     }
 
+    @Test fun recentSearchUsesLanguageDetailsButExactIdBypassesLanguage() {
+        assertEquals(listOf(english), filter.recentResults("英语", "en", null))
+        assertEquals(emptyList<VoiceInfo>(), filter.recentResults("英语", "zh", null))
+        assertEquals(listOf(english), filter.recentResults("aria", "zh", "aria"))
+        assertEquals(emptyList<VoiceInfo>(), filter.recentResults("ARIA", "zh", "ARIA"))
+    }
+
     @Test fun languageAndSearchAreIntersectedWithoutChangingCatalog() {
         assertEquals(listOf("zh", "en"), filter.languages)
         assertEquals(emptyList<VoiceInfo>(), filter.results("晓", "en"))

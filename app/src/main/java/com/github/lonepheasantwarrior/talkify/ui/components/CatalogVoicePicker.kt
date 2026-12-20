@@ -1,6 +1,8 @@
 package com.github.lonepheasantwarrior.talkify.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,28 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.github.lonepheasantwarrior.talkify.R
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceInfo
-
-/** 配置与角色配音共用已经加载的目录，不在这里发起远端搜索。 */
-internal class VoiceFilter(private val voices: List<VoiceInfo>) {
-    val languages = voices.flatMap { it.languages.tags }
-        .map { it.substringBefore('-').substringBefore('_').lowercase() }.distinct()
-
-    // 目录不变时复用本地化语言名，避免每输入一个字符就重复解析 Locale。
-    private val details by lazy(LazyThreadSafetyMode.NONE) { voices.associate { it.voiceId to it.voiceDetails() } }
-
-    fun results(query: String, language: String = ""): List<VoiceInfo> {
-        val term = query.trim()
-        if (term.isEmpty() && language.isEmpty()) return voices
-        return voices.filter { voice ->
-            (language.isEmpty() || voice.supportsLanguageTag(language)) && (
-                term.isEmpty() || voice.displayName.contains(term, ignoreCase = true) ||
-                    voice.voiceId.contains(term, ignoreCase = true) ||
-                    details.getValue(voice.voiceId).contains(term, ignoreCase = true) ||
-                    voice.languages.tags.any { it.contains(term, ignoreCase = true) }
-                )
-        }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -162,10 +142,17 @@ internal fun CatalogVoicePicker(
                             stringResource(R.string.immersive_voice_empty),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        filtered.isEmpty() -> Text(
-                            stringResource(R.string.voice_search_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        filtered.isEmpty() -> Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(stringResource(R.string.voice_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = {
+                                query = ""
+                                language = ""
+                                focus.clearFocus()
+                            }) { Text(stringResource(R.string.voice_filter_reset)) }
+                        }
                         else -> key(query.trim(), language) {
                             val initial = remember(filtered, selectedId) {
                                 filtered.indexOfFirst { it.voiceId == selectedId }.coerceAtLeast(0)

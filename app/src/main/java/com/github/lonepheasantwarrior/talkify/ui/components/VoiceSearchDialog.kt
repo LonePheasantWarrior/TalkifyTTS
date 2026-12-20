@@ -1,6 +1,8 @@
 package com.github.lonepheasantwarrior.talkify.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -165,6 +167,7 @@ private fun VoiceSearchDialogContent(
     val sources = remember(recentVoices.isEmpty(), repository) {
         if (recentVoices.isEmpty()) repository.sources else repository.sources + VoiceSource.RECENT
     }
+    val recentFilter = remember(recentVoices) { VoiceFilter(recentVoices) }
     var query by remember { mutableStateOf("") }
     var source by remember {
         mutableStateOf(if (recentVoices.isEmpty()) sources.first() else VoiceSource.RECENT)
@@ -182,11 +185,7 @@ private fun VoiceSearchDialogContent(
     LaunchedEffect(repository, apiKey, apiUrl, proxy, connectionError, trimmedQuery, source, language, page, retry, recentVoices) {
         if (source == VoiceSource.RECENT) {
             val id = repository.exactVoiceId(trimmedQuery)
-            val filtered = recentVoices.filter {
-                if (id != null) it.voiceId == id
-                else language.matches(it) && (it.displayName.contains(trimmedQuery, ignoreCase = true) ||
-                    it.voiceId.contains(trimmedQuery, ignoreCase = true))
-            }
+            val filtered = recentFilter.recentResults(trimmedQuery, language.tag, id)
             ui = VoiceSearchUiState(voices = filtered, loading = false, loaded = true)
             revision++
             return@LaunchedEffect
@@ -330,12 +329,12 @@ private fun VoiceSearchDialogContent(
                     val listState = rememberLazyListState()
                     when {
                         source != VoiceSource.RECENT && connectionError != null -> Column(
-                            Modifier.fillMaxSize().padding(top = 12.dp)
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)
                         ) {
                             Text(connectionError, color = colors.error)
                         }
                         errorRes != null -> Column(
-                            Modifier.fillMaxSize().padding(vertical = 24.dp),
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -355,7 +354,7 @@ private fun VoiceSearchDialogContent(
                             CircularProgressIndicator()
                         }
                         ui.voices.isEmpty() -> Column(
-                            modifier = Modifier.fillMaxSize().padding(vertical = 24.dp),
+                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -376,8 +375,12 @@ private fun VoiceSearchDialogContent(
                                 }
                             }
                             if (trimmedQuery.isNotEmpty() || language != VoiceLanguage.ALL) {
-                                TextButton(onClick = { query = ""; language = VoiceLanguage.ALL }) {
-                                    Text(stringResource(R.string.online_voice_reset))
+                                TextButton(onClick = {
+                                    query = ""
+                                    language = VoiceLanguage.ALL
+                                    focus.clearFocus()
+                                }) {
+                                    Text(stringResource(R.string.voice_filter_reset))
                                 }
                             }
                         }
@@ -491,11 +494,11 @@ private fun LanguageChips(selected: VoiceLanguage, onSelect: (VoiceLanguage) -> 
             state.scrollToItem(selected.ordinal)
         }
     }
-    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyRow(state = state, modifier = Modifier.horizontalEdgeFade(state), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(VoiceLanguage.entries) { option ->
             FilterChip(
                 selected = selected == option,
-                onClick = { onSelect(option) },
+                onClick = { onSelect(if (option == selected) VoiceLanguage.ALL else option) },
                 label = { Text(option.filterLabel()) },
                 shape = CircleShape,
                 leadingIcon = if (selected != option) null else ({

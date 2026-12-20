@@ -115,80 +115,79 @@ fun ConfigEditor(
         )
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
         ) {
-            Text(
-                text = stringResource(R.string.config_title_format, providerName),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 基础配置项
-            regularItems.forEach { item ->
-                AnimatedConfigItem(item = item, allItems = configItems) {
-                    val change: (String) -> Unit = { newValue ->
-                        onItemValueChange(item, newValue)
-                    }
-                    if (item.isVoiceSelector && voicesLoading) {
-                        VoiceLoadingField(item)
-                    } else if (item.isVoiceSelector && voiceEditor != null) {
-                        voiceEditor(item, change)
-                    } else {
-                        ConfigItemEditor(
-                            item = item,
-                            availableVoices = availableVoices,
-                            onValueChange = change,
-                            onVoiceSelected = onVoiceSelected
-                        )
-                    }
-                    val downloadState = downloadingModelProgress
-                    if (item.key == "model_id" && downloadState != null && !downloadState.isCompleted) {
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = downloadState.progress / 100f,
-                            animationSpec = TalkifyMotion.effectsDefault,
-                            label = "model_download_progress"
-                        )
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.model_download_progress,
-                                downloadState.displayName,
-                                downloadState.progress
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            if (hasVisibleAdvancedItems) {
-                Spacer(modifier = Modifier.height(4.dp))
-
-                AdvancedSettingsSection(
-                    expanded = advancedExpanded,
-                    onToggle = { advancedExpanded = !advancedExpanded },
-                    advancedItems = advancedItems,
-                    allItems = configItems,
-                    availableVoices = availableVoices,
-                    voicesLoading = voicesLoading,
-                    onValueChange = { item, newValue ->
-                        onItemValueChange(item, newValue)
-                    },
-                    onVoiceSelected = onVoiceSelected
+            // 操作区保持可见，长表单和软键盘只改变字段区的可用高度。
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Text(
+                    text = stringResource(R.string.config_title_format, providerName),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
-            }
+                Spacer(modifier = Modifier.height(16.dp))
 
+                // 基础配置项
+                regularItems.forEach { item ->
+                    AnimatedConfigItem(item = item, allItems = configItems) {
+                        val change: (String) -> Unit = { newValue ->
+                            onItemValueChange(item, newValue)
+                        }
+                        if (item.isVoiceSelector && voicesLoading) {
+                            VoiceLoadingField(item)
+                        } else if (item.isVoiceSelector && voiceEditor != null) {
+                            voiceEditor(item, change)
+                        } else {
+                            ConfigItemEditor(
+                                item = item,
+                                availableVoices = availableVoices,
+                                onValueChange = change,
+                                onVoiceSelected = onVoiceSelected
+                            )
+                        }
+                        val downloadState = downloadingModelProgress
+                        if (item.key == "model_id" && downloadState != null && !downloadState.isCompleted) {
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = downloadState.progress / 100f,
+                                animationSpec = TalkifyMotion.effectsDefault,
+                                label = "model_download_progress"
+                            )
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.model_download_progress,
+                                    downloadState.displayName,
+                                    downloadState.progress
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (hasVisibleAdvancedItems) {
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    AdvancedSettingsSection(
+                        expanded = advancedExpanded,
+                        onToggle = { advancedExpanded = !advancedExpanded },
+                        advancedItems = advancedItems,
+                        allItems = configItems,
+                        availableVoices = availableVoices,
+                        voicesLoading = voicesLoading,
+                        onValueChange = { item, newValue ->
+                            onItemValueChange(item, newValue)
+                        },
+                        onVoiceSelected = onVoiceSelected
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             if (validationError != null) {

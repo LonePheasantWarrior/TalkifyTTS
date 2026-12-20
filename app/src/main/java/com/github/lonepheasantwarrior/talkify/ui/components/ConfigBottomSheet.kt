@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +57,7 @@ import com.github.lonepheasantwarrior.talkify.domain.repository.SearchableVoiceR
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceCatalog
 import com.github.lonepheasantwarrior.talkify.domain.repository.VoiceRepository
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.apiUrlError
+import com.github.lonepheasantwarrior.talkify.infrastructure.provider.sameVoiceCatalog
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppActionTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.app.telemetry.AppPageTracker
 import com.github.lonepheasantwarrior.talkify.infrastructure.provider.local.LocalModelManager
@@ -64,6 +66,7 @@ import com.github.lonepheasantwarrior.talkify.service.provider.TtsProviderApi
 import com.github.lonepheasantwarrior.talkify.ui.theme.LocalWindowLayout
 import com.github.lonepheasantwarrior.talkify.ui.viewmodel.localmodel.DownloadProgress
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * 配置底部弹窗
@@ -159,15 +162,21 @@ fun ConfigBottomSheet(
     var showDownloadDialog by remember { mutableStateOf(false) }
     var pendingModelId by remember { mutableStateOf("") }
 
+    val searchable = configForEdit as? SearchableVoiceConfig
+    fun isOriginalCatalog(key: String, url: String) = searchable == null ||
+        sameVoiceCatalog(key, url, searchable.apiKey, searchable.apiUrl, defaultApiUrl)
+
     LaunchedEffect(currentProvider) {
         isVoicesLoading = true
         try {
             val loaded = voiceRepository.catalogFor(currentProvider)
             originalCatalog = loaded
-            // 加载期间用户可能已改写草稿密钥：新密钥必须从空目录开始，不能用打开时读到的旧目录覆盖。
-            val currentKey = configItems.firstOrNull { it.key == "api_key" }?.value?.trim()
-            val savedKey = (configForEdit as? SearchableVoiceConfig)?.apiKey?.trim()
-            if (savedKey == null || currentKey == savedKey) catalog = loaded
+            // 异步读取结束时重新检查草稿，避免旧目录覆盖已切换的服务。
+            if (searchable == null || isOriginalCatalog(
+                    configItems.first { it.key == "api_key" }.value,
+                    configItems.first { it.key == "api_url" }.value,
+                )
+            ) catalog = loaded
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -180,7 +189,9 @@ fun ConfigBottomSheet(
 
     val persistConfig: (BaseProviderConfig) -> Unit = { newConfig ->
         configRepository.saveConfig(currentProvider.id, newConfig)
-        if (configForEdit is SearchableVoiceConfig && !isVoicesLoading) {
+        if (newConfig is SearchableVoiceConfig && !isVoicesLoading &&
+            (catalog.voices != originalCatalog.voices || !isOriginalCatalog(newConfig.apiKey, newConfig.apiUrl))
+        ) {
             (voiceRepository as? SearchableVoiceRepository)?.saveRecentCatalog(currentProvider, catalog.voices)
         }
         onConfigSaved?.invoke()
@@ -205,8 +216,19 @@ fun ConfigBottomSheet(
         }
     }
 
+    val modified = configItems != initialItems || voiceLanguage != initialLanguage ||
+        catalog.voices != originalCatalog.voices
+    val scope = rememberCoroutineScope()
+    var confirmDiscard by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (modified) {
+                // 面板可能已滑出屏幕。保持原组合，让用户能回到同一份草稿。
+                scope.launch { sheetState.show() }
+                confirmDiscard = true
+            } else onDismiss()
+        },
         sheetState = sheetState,
         sheetMaxWidth = LocalWindowLayout.current.contentMaxWidth,
         modifier = modifier
@@ -221,8 +243,7 @@ fun ConfigBottomSheet(
 
             ConfigEditor(
                 providerName = currentProvider.name,
-                isModified = configItems != initialItems || voiceLanguage != initialLanguage ||
-                    catalog.voices != originalCatalog.voices,
+                isModified = modified,
                 configItems = editorItems,
                 availableVoices = compatibleVoices,
                 validationError = connectionError ?: if (configForEdit is FishAudioConfig) {
@@ -250,11 +271,12 @@ fun ConfigBottomSheet(
                     }
                 } else null,
                 onItemValueChange = { changedItem, newValue ->
-                    val resetVoices = catalogKey != null && changedItem.key == "api_key" && newValue.trim() != catalogKey
-                    // 编辑密钥时隔离工作区；改回原密钥则恢复原来的选择和目录。
-                    val restored = (configForEdit as? SearchableVoiceConfig)?.takeIf {
-                        resetVoices && newValue.trim() == it.apiKey.trim()
-                    }
+                    val nextKey = if (changedItem.key == "api_key") newValue else catalogKey.orEmpty()
+                    val nextUrl = if (changedItem.key == "api_url") newValue else catalogUrl
+                    val resetVoices = catalogKey != null &&
+                        (changedItem.key == "api_key" || changedItem.key == "api_url") &&
+                        !sameVoiceCatalog(catalogKey, catalogUrl, nextKey, nextUrl, defaultApiUrl)
+                    val restored = searchable?.takeIf { resetVoices && isOriginalCatalog(nextKey, nextUrl) }
                     if (resetVoices) {
                         catalog = if (restored != null) originalCatalog else VoiceCatalog(emptyList())
                         voiceLanguage = restored?.voiceLanguage ?: VoiceLanguage.ALL
@@ -310,6 +332,19 @@ fun ConfigBottomSheet(
                 voicesLoading = isVoicesLoading,
             )
         }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.config_discard_title)) },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.config_discard)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.config_continue)) }
+            },
+        )
     }
 
     // 下载确认对话框
@@ -428,7 +463,7 @@ private fun buildConfigItems(
                     key = "api_url",
                     label = apiUrlLabel,
                     value = config.apiUrl,
-                    placeholder = defaultApiUrl
+                    placeholder = defaultApiUrl,
                 )
             )
         }

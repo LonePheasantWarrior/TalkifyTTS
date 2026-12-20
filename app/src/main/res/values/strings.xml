@@ -66,6 +66,10 @@
     <string name="label_api_spec">接口规范</string>
     <string name="api_spec_interactions">interactions</string>
     <string name="api_spec_generate_content">generateContent</string>
+    <string name="config_saved">配置已保存</string>
+    <string name="config_discard_title">放弃未保存的修改？</string>
+    <string name="config_discard">放弃修改</string>
+    <string name="config_continue">继续编辑</string>
     <string name="save_config">保存配置</string>
     <string name="advanced_settings">高级设置</string>
     <string name="expand">展开</string>
@@ -446,11 +450,11 @@
     <string name="online_voice_picker">音色选择</string>
     <string name="clear_voice_search">清空搜索</string>
     <string name="online_voice_search_online">在「%1$s」中查找</string>
-    <string name="online_voice_search_recent">搜索近期音色或 ID</string>
+    <string name="online_voice_search_recent">搜索近期音色、语言或 ID</string>
     <string name="online_voice_recent_count">共 %1$d 个音色</string>
     <string name="online_voice_count">本页 %1$d 个音色</string>
     <string name="online_voice_page">第 %1$d 页</string>
-    <string name="online_voice_reset">清除筛选</string>
+    <string name="voice_filter_reset">清除筛选</string>
     <string name="online_voice_all_languages">全部语言</string>
     <string name="online_voice_unknown_language">未标注语言</string>
     <string name="online_voice_search">搜索音色或粘贴音色 ID</string>
